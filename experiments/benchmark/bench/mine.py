@@ -154,6 +154,6 @@ def _finish(d: Path, task: dict, status: str, reason: str, t0: float, log_tail: 
     task["status"], task["reason"] = status, reason
     task["validate_seconds"] = round(time.time() - t0)
     if log_tail:
-        (d / "validate.log").write_text(log_tail, encoding="utf-8")
+        (d / "validate.log").write_text(log_tail, encoding="utf-8", newline="\n")
     save_json(d / "task.json", task)
     return task

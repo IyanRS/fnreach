@@ -47,7 +47,7 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
 
     log_path = out_dir / "transcripts" / f"{run_id}.jsonl"
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    log = log_path.open("w", encoding="utf-8")
+    log = log_path.open("w", encoding="utf-8", newline="\n")
     log.write(json.dumps({"kind": "start", "run": run_id, "model": model.model, "arm": arm,
                           "system_chars": len(system), "preload_chars": len(pre or ""),
                           "tools": [t["name"] for t in tools], "budget": budget}) + "\n")
@@ -134,7 +134,7 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
     }
     log.write(json.dumps({"kind": "result", **result}) + "\n")
     log.close()
-    with (out_dir / "results.jsonl").open("a", encoding="utf-8") as f:
+    with (out_dir / "results.jsonl").open("a", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(result) + "\n")
     if not keep_workspace:
         rmtree(ws)
