@@ -1,9 +1,11 @@
 # Agent benchmark: phase 0 (build)
 
-> **Paused (2026-12-08).** The WSL2 sandbox crashed the development PC twice under load
-> (bug check `HYPERVISOR_ERROR`). Do not run the sandbox, or any VM, on that machine. If the
-> benchmark resumes, it runs on a remote Linux machine. The Linux validation results were lost
-> in the crashes. `tasks/` holds the Windows validation only.
+> **Runs natively on Windows (2026-12-08).** The WSL2 sandbox (`sandbox/`) crashed the
+> development PC twice under load (bug check `HYPERVISOR_ERROR`): do not run it, or any VM, on
+> that machine. Instead the model's builds and tests run as a separate standard Windows account
+> with no network access; see [winagent/README.md](winagent/README.md). The Linux validation
+> results were lost in the crashes; `tasks/` holds the Windows validation only. First results:
+> `runs/pilot-sonnet55` (Sonnet 5.5, arms A/B/C, $3.38).
 
 [DESIGN.md](DESIGN.md) has the method and its reasons. This page covers how to run the
 phase 0 pieces.
