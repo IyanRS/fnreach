@@ -74,6 +74,11 @@ with `--seed`, so the arms are interleaved.
   `prefetch` now fetches the dependencies of all 15 distinct `Cargo.lock` files. Validation also
   builds the untouched parent first. If that fails, the task's status is `error` (environment)
   instead of `invalid`, and the next `validate` retries it.
+- **After a system crash.** Delete `work/` before the next run. The crash on 2026-12-07 left
+  damaged objects in the cargo target dirs, and `just` then failed to link (`LNK1120`) until the
+  cache was rebuilt. Every run now builds the untouched parent first. If that fails, the run
+  stops with an error and records nothing, instead of being scored as unresolved with every
+  test failing.
 - **Grading retry.** Tests that fail in the full run are run once more on their own (exact
   names, at most 200), because some of just's tests are timing-sensitive under load.
 - **Cost of the suite.** About 1,900 tests. Validating one task (one filtered run before the fix,

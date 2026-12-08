@@ -10,7 +10,8 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from .common import WORK, kill_agent_processes, load_json, make_workspace, rmtree, save_json
+from .common import (CARGO, WORK, cargo_env, kill_agent_processes, load_json, make_workspace, rmtree,
+                     run_code, save_json)
 from .grade import agent_patch, grade
 from .models import Usage, cost
 from .tools import ARMS, Toolbox, preload_text
@@ -36,6 +37,16 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
     kill_agent_processes()
     ws = make_workspace(task["parent"], WORK / f"ws-{worker}")
     target = WORK / f"target-{worker}"
+    # The untouched checkout must build before the model sees it. If it does not, the environment
+    # is broken (most often dependencies missing from the offline cache: run `prefetch`); grading
+    # would score that as an unresolved run with every test failing, so stop instead and record
+    # nothing. The build also warms the target dir, so the agent's first cargo call is not slower.
+    pre_build = run_code([CARGO, "test", "--test", "integration", "--no-run", "--quiet"], cwd=ws,
+                         env=cargo_env(target), timeout=1800)
+    if pre_build.returncode != 0:
+        raise EnvironmentError(f"{task_id}: the task's parent does not build, so the environment is "
+                               f"broken (try `python -m bench prefetch`):\n"
+                               + pre_build.stderr.decode(errors="replace")[-2000:])
     box = Toolbox(ws, arm, target)
     model = make_model(ws, task_dir, arm)
 
