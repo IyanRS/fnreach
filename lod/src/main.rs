@@ -15,6 +15,7 @@ mod parse;
 mod render;
 mod replay;
 mod scaffold;
+mod scip;
 mod spec;
 
 use std::path::PathBuf;
@@ -25,7 +26,7 @@ use check::Severity;
 const HELP: &str = "\
 lod: level-of-detail views of a Rust crate
 
-usage: lod [--root DIR] <command> [args]
+usage: lod [--root DIR] [--scip FILE] <command> [args]
 
 commands:
   tree [--from MOD] [--depth N] [--all] [--json]
@@ -44,6 +45,9 @@ commands:
 
 NODE is a path like crate::storage or crate::model::Note::new.
 DIR is the crate root (with Cargo.toml, src/ and lod.toml); default: current dir.
+FILE is a SCIP index of the crate (`rust-analyzer scip DIR`). With it, calls are
+resolved by rust-analyzer instead of by name, so effects and callers are exact
+for the code the index covers (the target it was made for).
 ";
 
 fn main() -> ExitCode {
@@ -61,6 +65,11 @@ fn run() -> Result<ExitCode, String> {
     let mut root = PathBuf::from(".");
     if let Some(i) = args.iter().position(|a| a == "--root") {
         root = PathBuf::from(args.get(i + 1).ok_or("--root needs a value")?);
+        args.drain(i..i + 2);
+    }
+    let mut scip_path = None;
+    if let Some(i) = args.iter().position(|a| a == "--scip") {
+        scip_path = Some(PathBuf::from(args.get(i + 1).ok_or("--scip needs a value")?));
         args.drain(i..i + 2);
     }
     let Some(cmd) = args.first().cloned() else {
@@ -108,7 +117,24 @@ fn run() -> Result<ExitCode, String> {
     }
 
     let mut k = parse::load_crate(&root)?;
-    analyze::analyze(&mut k, &spec.effect_rules);
+    let index = match &scip_path {
+        Some(p) => Some(scip::Index::load(p)?),
+        None => None,
+    };
+    if let Some(p) = &scip_path {
+        let made = std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        let newer = k.fns.values().map(|f| &f.file).collect::<std::collections::BTreeSet<_>>().into_iter().filter(|f| {
+            let m = std::fs::metadata(f).and_then(|m| m.modified()).ok();
+            matches!((m, made), (Some(m), Some(made)) if m > made)
+        }).count();
+        if newer > 0 {
+            eprintln!("lod: warning: {newer} source files changed after {} was made; it may be stale", p.display());
+        }
+    }
+    analyze::analyze(&mut k, &spec.effect_rules, index.as_ref());
+    for w in k.warnings.iter().filter(|w| w.starts_with("scip:")) {
+        eprintln!("lod: warning: {w}");
+    }
     let lock = lock::load_lock(&root)?;
     let issues = check::check(&k, &spec, lock.as_ref());
 

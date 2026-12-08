@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::model::*;
+use crate::scip;
 
 /// Path prefix -> effect. Longest matching prefix wins; matching is per path
 /// segment. Projects extend this with an `[effects]` table in `lod.toml`.
@@ -45,6 +46,18 @@ const RULES: &[(&str, &str)] = &[
     ("std::io::stderr", "stderr"),
 ];
 
+/// Rules for functions a SCIP index covers, applied before the project's own.
+/// There, method calls on std types resolve, so `process` can mean what it
+/// says (a child process is started) instead of "uses `std::process`". An
+/// empty effect means "no effect".
+const EXACT_RULES: &[(&str, &str)] = &[
+    ("std::process", ""),
+    ("std::process::Command::spawn", "process"),
+    ("std::process::Command::output", "process"),
+    ("std::process::Command::status", "process"),
+    ("std::os::unix::process::CommandExt::exec", "process"),
+];
+
 const PANIC_METHODS: &[&str] = &["unwrap", "expect", "unwrap_err", "expect_err"];
 
 /// Methods of std types. For `x.get()` with an unknown receiver type, a std
@@ -68,14 +81,21 @@ const COMMON_STD_METHODS: &[&str] = &[
     "with_capacity", "capacity", "truncate", "clear", "append", "deref", "deref_mut", "drop", "index",
 ];
 
-pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>) {
-    let mut rules: Vec<(String, String)> = RULES.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
-    rules.extend(extra_rules.iter().map(|(a, b)| (a.clone(), b.clone())));
+pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Option<&scip::Index>) {
+    let own = |base: &[&[(&str, &str)]]| -> Vec<(String, String)> {
+        let mut r: Vec<(String, String)> =
+            base.iter().flat_map(|t| t.iter()).map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        r.extend(extra_rules.iter().map(|(a, b)| (a.clone(), b.clone())));
+        r
+    };
+    let name_rules = own(&[RULES]);
+    let exact_rules = own(&[RULES, EXACT_RULES]);
 
-    // No type inference: `x.foo()` links to crate methods named `foo` (an
-    // over-approximation, the safe direction for "never does X" contracts),
-    // except that `self.foo()` links to the method of the enclosing type, and
-    // common std method names are not linked by name.
+    // Without a SCIP index there is no type inference: `x.foo()` links to
+    // crate methods named `foo` (an over-approximation, the safe direction
+    // for "never does X" contracts), except that `self.foo()` links to the
+    // method of the enclosing type, and common std method names are not
+    // linked by name. Functions the index covers use its resolution instead.
     let mut by_name: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut by_type: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     for f in k.fns.values() {
@@ -85,6 +105,16 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>) {
             if f.is_method {
                 by_name.entry(m).or_default().push(f.id.clone());
             }
+        }
+    }
+    let exact = scip.map(|ix| Exact::new(k, ix));
+    if let Some(x) = &exact {
+        let missed = k.fns.len() - x.covered.len();
+        if missed > 0 {
+            k.warnings.push(format!(
+                "scip: {missed} of {} functions are not in the index (cfg'd out for the indexed target, or the index is stale); their calls are resolved by name",
+                k.fns.len()
+            ));
         }
     }
 
@@ -99,22 +129,63 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>) {
                 for (e, src, line) in &f.direct {
                     effects.entry(e.clone()).or_insert(Reason::Direct { source: src.clone(), line: *line });
                 }
-                for (segs, line) in &f.refs {
+                let site = exact.as_ref().and_then(|x| x.covered.get(id).map(|&file| (x, file)));
+                let rules = if site.is_some() { &exact_rules } else { &name_rules };
+                for (segs, line, col) in &f.refs {
+                    let name = segs.last().map(String::as_str).unwrap_or("");
+                    if let Some(sym) = site.and_then(|(x, file)| x.ix.at(file, *line, *col, name)) {
+                        let (x, _) = site.unwrap();
+                        let targets = x.targets(k, sym);
+                        if !targets.is_empty() {
+                            for t in targets.into_iter().filter(|t| t != id) {
+                                callees.entry(t).or_insert(*line);
+                            }
+                            continue;
+                        }
+                        // External: the defining path, and the path as written
+                        // (re-exports such as `std::io::stdout` are only in the latter).
+                        if let Some(e) = x.ix.path(sym).and_then(|p| match_rule(rules, &p).map(|e| (e, p))) {
+                            effects.entry(e.0).or_insert(Reason::Direct { source: e.1, line: *line });
+                            continue;
+                        }
+                        let p = r.resolve(&f.module, f.self_ty.as_deref(), segs);
+                        if !p.starts_with("crate::") {
+                            if let Some(e) = match_rule(rules, &p) {
+                                effects.entry(e).or_insert(Reason::Direct { source: p.clone(), line: *line });
+                            }
+                        }
+                        continue;
+                    }
                     let p = r.resolve(&f.module, f.self_ty.as_deref(), segs);
                     let targets = fn_targets(k, &p, &by_type);
                     if !targets.is_empty() {
                         for t in targets.into_iter().filter(|t| t != id) {
                             callees.entry(t).or_insert(*line);
                         }
-                    } else if let Some(e) = match_rule(&rules, &p) {
+                    } else if let Some(e) = match_rule(rules, &p) {
                         effects.entry(e).or_insert(Reason::Direct { source: p.clone(), line: *line });
                     }
                 }
-                for (m, line, on_self) in &f.method_calls {
+                for (m, line, col, on_self) in &f.method_calls {
                     if PANIC_METHODS.contains(&m.as_str()) {
                         effects
                             .entry("panic".into())
                             .or_insert(Reason::Direct { source: format!(".{m}()"), line: *line });
+                    }
+                    if let Some((x, file)) = site {
+                        // Covered by the index: a method call it could not
+                        // resolve is not linked by name.
+                        let Some(sym) = x.ix.at(file, *line, *col, m) else { continue };
+                        let targets = x.targets(k, sym);
+                        if targets.is_empty() {
+                            if let Some(e) = x.ix.path(sym).and_then(|p| match_rule(rules, &p).map(|e| (e, p))) {
+                                effects.entry(e.0).or_insert(Reason::Direct { source: e.1, line: *line });
+                            }
+                        }
+                        for t in targets.into_iter().filter(|t| t != id) {
+                            callees.entry(t).or_insert(*line);
+                        }
+                        continue;
                     }
                     let own = match (on_self, &f.self_ty) {
                         (true, Some(ty)) => by_type.get(&(ty.clone(), m.clone())).cloned().unwrap_or_default(),
@@ -199,6 +270,62 @@ fn rollup(k: &mut Crate, path: &str) {
     m.effects = eff;
     m.errors = errors;
     m.todo = todo;
+}
+
+/// Call resolution from a SCIP index.
+struct Exact<'a> {
+    ix: &'a scip::Index,
+    /// Functions whose definition is in the index -> their document.
+    covered: HashMap<String, usize>,
+    /// Symbol -> the functions it defines (usually one).
+    by_sym: HashMap<scip::Sym, Vec<String>>,
+}
+
+impl<'a> Exact<'a> {
+    fn new(k: &Crate, ix: &'a scip::Index) -> Self {
+        let mut covered = HashMap::new();
+        let mut by_sym = HashMap::new();
+        let mut docs: HashMap<&std::path::Path, Option<usize>> = HashMap::new();
+        for f in k.fns.values() {
+            let Some(file) = *docs.entry(f.file.as_path()).or_insert_with(|| ix.file_index(&k.rel(&f.file))) else { continue };
+            let Some(sym) = ix.at(file, f.line, f.col, last_seg(&f.name)) else { continue };
+            if !ix.defs(sym).contains(&(file, f.line)) {
+                continue;
+            }
+            covered.insert(f.id.clone(), file);
+            by_sym.entry(sym).or_insert_with(Vec::new).push(f.id.clone());
+        }
+        Exact { ix, covered, by_sym }
+    }
+
+    /// The crate functions a symbol can run: the function itself, or for a
+    /// trait method, every implementation of it in the crate.
+    fn targets(&self, k: &Crate, sym: scip::Sym) -> Vec<String> {
+        if let Some(ids) = self.by_sym.get(&sym) {
+            return ids.clone();
+        }
+        let mut out: Vec<String> =
+            self.ix.implementations(sym).iter().filter_map(|s| self.by_sym.get(s)).flatten().cloned().collect();
+        if out.is_empty() && !self.ix.defs(sym).is_empty() {
+            // A trait method defined in this crate without relationship data:
+            // match implementations by trait and method name.
+            if let Some(owner) = self.ix.owner(sym) {
+                let name = self.ix.name(sym);
+                out = k
+                    .fns
+                    .values()
+                    .filter(|f| {
+                        f.trait_impl.as_deref().is_some_and(|t| last_seg(t.split('<').next().unwrap_or(t)) == owner)
+                            && last_seg(&f.name) == name
+                    })
+                    .map(|f| f.id.clone())
+                    .collect();
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
 }
 
 /// A resolved path names crate functions if it is a function id, or ends in
@@ -366,6 +493,7 @@ fn match_rule(rules: &[(String, String)], path: &str) -> Option<String> {
         .iter()
         .filter(|(prefix, _)| path == prefix || path.starts_with(&format!("{prefix}::")))
         .max_by_key(|(prefix, _)| prefix.len())
+        .filter(|(_, e)| !e.is_empty())
         .map(|(_, e)| e.clone())
 }
 
@@ -381,5 +509,11 @@ mod tests {
         assert_eq!(match_rule(&rules, "std::fs::set_permissions").as_deref(), Some("fs"));
         assert_eq!(match_rule(&rules, "std::fsx::read"), None);
         assert_eq!(match_rule(&rules, "std::env::args").as_deref(), Some("env"));
+        assert_eq!(match_rule(&rules, "std::process::Command::new").as_deref(), Some("process"));
+        let mut exact = rules.clone();
+        exact.extend(EXACT_RULES.iter().map(|(a, b)| (a.to_string(), b.to_string())));
+        assert_eq!(match_rule(&exact, "std::process::Command::new"), None);
+        assert_eq!(match_rule(&exact, "std::process::ExitStatus::code"), None);
+        assert_eq!(match_rule(&exact, "std::process::Command::status").as_deref(), Some("process"));
     }
 }

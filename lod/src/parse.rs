@@ -215,6 +215,7 @@ fn make_fn(
         todo: v.todo,
         file: file.to_path_buf(),
         line: sig.ident.span().start().line,
+        col: sig.ident.span().start().column,
         refs: v.refs,
         method_calls: v.methods,
         direct: v.direct,
@@ -226,8 +227,8 @@ fn make_fn(
 
 #[derive(Default)]
 struct BodyVisitor {
-    refs: Vec<(Segs, usize)>,
-    methods: Vec<(String, usize, bool)>,
+    refs: Vec<(Segs, usize, usize)>,
+    methods: Vec<(String, usize, usize, bool)>,
     direct: Vec<(String, String, usize)>,
     todo: bool,
 }
@@ -237,14 +238,16 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         // Covers both calls `f(x)` and function references `map(f)`.
         if e.qself.is_none() {
             let segs = e.path.segments.iter().map(|s| s.ident.to_string()).collect();
-            self.refs.push((segs, e.span().start().line));
+            let at = e.path.segments.last().map_or(e.span().start(), |s| s.ident.span().start());
+            self.refs.push((segs, at.line, at.column));
         }
         visit::visit_expr_path(self, e);
     }
 
     fn visit_expr_method_call(&mut self, e: &'ast syn::ExprMethodCall) {
         let on_self = matches!(&*e.receiver, syn::Expr::Path(p) if p.path.is_ident("self"));
-        self.methods.push((e.method.to_string(), e.method.span().start().line, on_self));
+        let at = e.method.span().start();
+        self.methods.push((e.method.to_string(), at.line, at.column, on_self));
         visit::visit_expr_method_call(self, e);
     }
 

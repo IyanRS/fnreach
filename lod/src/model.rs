@@ -71,9 +71,12 @@ pub struct Func {
     pub todo: bool,
     pub file: PathBuf,
     pub line: usize,
-    pub refs: Vec<(Segs, usize)>,
-    /// (method name, line, receiver is `self`)
-    pub method_calls: Vec<(String, usize, bool)>,
+    /// 0-based column of the function's name, for matching a SCIP index.
+    pub col: usize,
+    /// (path, line, 0-based column of the last segment)
+    pub refs: Vec<(Segs, usize, usize)>,
+    /// (method name, line, 0-based column of the name, receiver is `self`)
+    pub method_calls: Vec<(String, usize, usize, bool)>,
     pub direct: Vec<(String, String, usize)>,
     pub errors: BTreeSet<String>,
     // derived

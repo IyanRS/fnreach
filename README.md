@@ -80,6 +80,7 @@ doesn't) is an error before any code is written.
 | Module tree, items, uses | `parse.rs` | `syn`; follows `mod x;` to files; skips `#[cfg(test)]` |
 | Direct effects | `parse.rs`, `analyze.rs` | `println!`/`eprintln!`, `panic!`/`assert!`, `.unwrap()`, `unsafe`, and std/extern path rules (`std::fs::*`, `std::env`, `std::net`, `reqwest`, ...). Extend per project with an `[effects]` table in `lod.toml`, e.g. `"rusqlite" = "db"` |
 | Call graph + effect fixpoint | `analyze.rs` | Paths are resolved through `use`, `self`/`super`/`Self`, globs. Method calls resolve **by name** (no type inference), linking to every crate method with that name: an over-approximation, which is the safe direction for "never does X" contracts |
+| Exact resolution (optional) | `scip.rs`, `analyze.rs` | With `--scip FILE`, calls in functions the index covers resolve through rust-analyzer's own name resolution and type inference, including method calls on std types. `process` then means a child process is started (`Command::spawn`/`output`/`status`), not "uses `std::process`". Functions the index doesn't cover (cfg'd out for the indexed target) fall back to resolution by name |
 | Summary + early cutoff | `model.rs` (`Facts`), `lock.rs` | Summary = interface + effects + errors. Body hash is kept separately and is not part of the summary. Signatures and bodies are compared as token streams, so formatting and comments don't count |
 | Spec, contracts | `spec.rs`, `check.rs` | Effects are transitive; `fs` covers `fs.read`/`fs.write`; `[]` means pure |
 | Staleness | `lock.rs`, `check.rs` | Each node records the hash of its parent's spec when reviewed. Old spec versions are kept in the lock while referenced so the diff can be shown. Added interface items / newly allowed effects are compatible; intent changes, removals, signature changes and narrowed effects aren't |
@@ -103,11 +104,29 @@ summaries change. It uses no LLM. On `just`'s full history (1,135 commits that t
 caveats. The most important caveat: the coarse view holds less information than the files, so this
 measures the cost of keeping a map current, not task performance.
 
+### Exact call resolution with rust-analyzer
+
+```powershell
+rustup component add rust-src          # rust-analyzer needs the std source to infer types
+rust-analyzer scip path	o\crate --output crate.scip
+lod --root path	o\crate --scip crate.scip show crate::config::Config::command_color_stderr
+```
+
+Make the index from a checkout you trust: rust-analyzer runs the crate's build scripts and proc
+macros. `lod` warns when source files are newer than the index. On `just` (783 functions), the
+index removed 718 of the 2,199 call edges found by name (calls like `.error()` linked to unrelated
+methods with that name), and added 160 real ones (calls to methods named like std methods, such as
+`get` or `push`, which resolution by name skips). On the 20 effect questions in
+`experiments/benchmark/tasks/q-*`, `lod` went from 16 to 18 right. The two it still gets wrong are
+real call paths that a runtime check makes unreachable, which no call graph can see.
+
 ## Limits of the prototype
 
 - Whole-crate recompute on every run (fast for small crates). The *output* is incremental (what changed, where it
   stopped), but the computation isn't; a real version would sit on rust-analyzer's Salsa database, which already does
-  early-cutoff memoization, and use its type inference for method calls and trait dispatch.
+  early-cutoff memoization. A SCIP index (above) gives exact resolution today, but it is a snapshot for one target
+  and has to be remade after edits. rust-analyzer's index has no trait-implementation relationships, so a call
+  through a trait method of the crate links to every implementation of it.
 - Effects through trait objects, closures passed into other crates, and `Display`/`Drop` impls invoked implicitly
   are not tracked. Macro arguments are analysed only when they parse as comma-separated expressions.
 - One crate at a time; no workspace/service level yet. The same roll-up would work one level higher: a service's

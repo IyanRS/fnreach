@@ -218,6 +218,7 @@ pub fn json_dump(k: &Crate, spec: &Spec, issues: &[Issue]) -> String {
                 "depth": depth,
                 "parent": k.parent_of(&id),
                 "facts": facts,
+                "calls": k.fns.get(&id).map(|f| f.callees.keys().collect::<Vec<_>>()),
                 "spec": ns,
                 "issues": issues.iter().filter(|i| i.node == id).map(|i| json!({
                     "severity": format!("{:?}", i.severity), "kind": i.kind, "msg": i.msg, "detail": i.detail
