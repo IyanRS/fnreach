@@ -60,6 +60,8 @@ pub struct Func {
     pub name: String,
     pub self_ty: Option<String>,
     pub trait_impl: Option<String>,
+    /// A provided (default) method of the trait named in `self_ty`.
+    pub trait_default: bool,
     pub is_pub: bool,
     pub is_method: bool,
     /// Signature as a token string: whitespace- and comment-insensitive.

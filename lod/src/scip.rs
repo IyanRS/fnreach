@@ -94,10 +94,12 @@ impl Index {
                     _ => {}
                 }
             }
-            if symbol.is_empty() || symbol.starts_with("local ") || range.len() < 3 {
+            if symbol.is_empty() || range.len() < 3 {
                 continue;
             }
-            let sym = self.intern(symbol);
+            // Locals all share one symbol: what matters is that the name is a local
+            // binding, so it is not looked up as an item.
+            let sym = self.intern(if symbol.starts_with("local ") { "local" } else { symbol });
             let (line, col) = (range[0] as usize + 1, range[1] as usize);
             self.occ.entry((file, line)).or_default().push((col, sym));
             if roles & ROLE_DEFINITION != 0 {
@@ -176,6 +178,11 @@ impl Index {
         self.impls.get(&s).map_or(&[], Vec::as_slice)
     }
 
+    /// Is this a local binding (a variable, parameter or `self`)?
+    pub fn is_local(&self, s: Sym) -> bool {
+        self.symbol(s) == "local"
+    }
+
     pub fn symbol(&self, s: Sym) -> &str {
         &self.names[s as usize]
     }
@@ -196,6 +203,9 @@ impl Index {
     /// shown as `std`: `std::process::Command::status`.
     pub fn path(&self, s: Sym) -> Option<String> {
         let sym = self.symbol(s);
+        if sym == "local" {
+            return None;
+        }
         let mut parts = sym.splitn(5, ' ');
         let (_scheme, _manager, package, _version) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
         let rest = parts.next()?;

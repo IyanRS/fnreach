@@ -119,6 +119,9 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
     }
 
     let ids: Vec<String> = k.fns.keys().cloned().collect();
+    // Method calls in indexed functions that rust-analyzer could not resolve: they are not
+    // linked, so an effect behind one would be missed. `LOD_DEBUG_UNRESOLVED=1` lists them.
+    let unresolved: RefCell<Vec<String>> = RefCell::new(vec![]);
     let links: Vec<(BTreeMap<String, usize>, EffectMap)> = {
         let r = Resolver::new(k);
         ids.iter()
@@ -135,6 +138,9 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                     let name = segs.last().map(String::as_str).unwrap_or("");
                     if let Some(sym) = site.and_then(|(x, file)| x.ix.at(file, *line, *col, name)) {
                         let (x, _) = site.unwrap();
+                        if x.ix.is_local(sym) {
+                            continue;
+                        }
                         let targets = x.targets(k, sym);
                         if !targets.is_empty() {
                             for t in targets.into_iter().filter(|t| t != id) {
@@ -175,7 +181,10 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                     if let Some((x, file)) = site {
                         // Covered by the index: a method call it could not
                         // resolve is not linked by name.
-                        let Some(sym) = x.ix.at(file, *line, *col, m) else { continue };
+                        let Some(sym) = x.ix.at(file, *line, *col, m) else {
+                            unresolved.borrow_mut().push(format!("{id}:{line} .{m}()"));
+                            continue;
+                        };
                         let targets = x.targets(k, sym);
                         if targets.is_empty() {
                             if let Some(e) = x.ix.path(sym).and_then(|p| match_rule(rules, &p).map(|e| (e, p))) {
@@ -206,6 +215,18 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
             })
             .collect()
     };
+    let unresolved = unresolved.into_inner();
+    if !unresolved.is_empty() {
+        k.warnings.push(format!(
+            "scip: {} method calls in indexed functions were not resolved by rust-analyzer and are not linked",
+            unresolved.len()
+        ));
+        if std::env::var_os("LOD_DEBUG_UNRESOLVED").is_some() {
+            for u in &unresolved {
+                eprintln!("unresolved: {u}");
+            }
+        }
+    }
     for (id, (callees, effects)) in ids.iter().zip(links) {
         let f = k.fns.get_mut(id).unwrap();
         f.callees = callees;
@@ -301,8 +322,11 @@ impl<'a> Exact<'a> {
     /// The crate functions a symbol can run: the function itself, or for a
     /// trait method, every implementation of it in the crate.
     fn targets(&self, k: &Crate, sym: scip::Sym) -> Vec<String> {
-        if let Some(ids) = self.by_sym.get(&sym) {
-            return ids.clone();
+        let direct = self.by_sym.get(&sym).cloned().unwrap_or_default();
+        // A trait's provided method can be overridden: a call through the trait may run the
+        // default or any override, so it also gets the implementations.
+        if !direct.is_empty() && !direct.iter().any(|id| k.fns.get(id).is_some_and(|f| f.trait_default)) {
+            return direct;
         }
         let mut out: Vec<String> =
             self.ix.implementations(sym).iter().filter_map(|s| self.by_sym.get(s)).flatten().cloned().collect();
@@ -322,6 +346,7 @@ impl<'a> Exact<'a> {
                     .collect();
             }
         }
+        out.extend(direct);
         out.sort();
         out.dedup();
         out

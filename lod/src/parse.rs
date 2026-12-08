@@ -116,7 +116,29 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
             }
             syn::Item::Struct(s) => m.types.push(ty_item("struct", &s.ident, &s.vis)),
             syn::Item::Enum(s) => m.types.push(ty_item("enum", &s.ident, &s.vis)),
-            syn::Item::Trait(s) => m.types.push(ty_item("trait", &s.ident, &s.vis)),
+            syn::Item::Trait(s) => {
+                m.types.push(ty_item("trait", &s.ident, &s.vis));
+                if is_cfg_test(&s.attrs) {
+                    continue;
+                }
+                // Provided methods have a body like any other function: `Trait::method`. Calls
+                // through the trait that land on the default (and the default's own calls) go
+                // through this node.
+                let tr = s.ident.to_string();
+                for ti in &s.items {
+                    if let syn::TraitItem::Fn(f) = ti {
+                        if let Some(block) = &f.default {
+                            if is_test(&f.attrs) {
+                                continue;
+                            }
+                            let mut func = make_fn(&path, Some(&tr), None, &f.attrs, &s.vis, &f.sig, block, &cx.file);
+                            func.display = format!("{}  (default in trait)", func.display);
+                            func.trait_default = true;
+                            add_fn(k, &mut m, func);
+                        }
+                    }
+                }
+            }
             syn::Item::Type(s) => m.types.push(ty_item("type", &s.ident, &s.vis)),
             _ => {}
         }
@@ -206,6 +228,7 @@ fn make_fn(
         name,
         self_ty: self_ty.map(String::from),
         trait_impl: trait_impl.map(String::from),
+        trait_default: false,
         is_pub,
         is_method: sig.receiver().is_some(),
         sig_norm: sig.to_token_stream().to_string(),
@@ -236,7 +259,8 @@ struct BodyVisitor {
 impl<'ast> Visit<'ast> for BodyVisitor {
     fn visit_expr_path(&mut self, e: &'ast syn::ExprPath) {
         // Covers both calls `f(x)` and function references `map(f)`.
-        if e.qself.is_none() {
+        // A bare `self` is the receiver, not a path to the enclosing module.
+        if e.qself.is_none() && !e.path.is_ident("self") {
             let segs = e.path.segments.iter().map(|s| s.ident.to_string()).collect();
             let at = e.path.segments.last().map_or(e.span().start(), |s| s.ident.span().start());
             self.refs.push((segs, at.line, at.column));

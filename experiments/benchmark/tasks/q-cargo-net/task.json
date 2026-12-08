@@ -1,0 +1,31 @@
+{
+  "id": "q-cargo-net",
+  "kind": "question",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "3839da725f038617bb0907b53fb39b0d386d6ea9",
+  "parent": "3839da725f038617bb0907b53fb39b0d386d6ea9",
+  "scip": "scip-cargo/index.scip",
+  "date": "2026-12-08",
+  "title": "Which functions can use the network?",
+  "src_files": [],
+  "test_files": [],
+  "other_files": [],
+  "stratum": "question",
+  "status": "question",
+  "answers": {
+    "ops::cargo_clean::clean": true,
+    "ops::cargo_metadata::output_metadata": true,
+    "ops::registry::cargo_login::registry_login": true,
+    "ops::cargo_fix::fix_exec_rustc": true,
+    "ops::cargo_tree::build_and_print": true,
+    "ops::cargo_update::print_lockfile_changes": true,
+    "ops::registry::cargo_logout::registry_logout": false,
+    "ops::cargo_new::new": false,
+    "ops::cargo_pkgid::pkgid": false,
+    "ops::cargo_tree::graph::build": false,
+    "ops::resolve::get_resolved_packages": false,
+    "ops::cargo_install::install_list": false
+  },
+  "note": "Answers checked by hand against the code at `parent`; the true ones with a call chain read hop by hop. `print_lockfile_changes` queries the registry for newer versions, which can update the index (its doc says so)."
+}

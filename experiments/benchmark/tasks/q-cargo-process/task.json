@@ -1,0 +1,31 @@
+{
+  "id": "q-cargo-process",
+  "kind": "question",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "3839da725f038617bb0907b53fb39b0d386d6ea9",
+  "parent": "3839da725f038617bb0907b53fb39b0d386d6ea9",
+  "scip": "scip-cargo/index.scip",
+  "date": "2026-12-08",
+  "title": "Which functions can start a child process?",
+  "src_files": [],
+  "test_files": [],
+  "other_files": [],
+  "stratum": "question",
+  "status": "question",
+  "answers": {
+    "ops::cargo_new::new": true,
+    "ops::registry::cargo_logout::registry_logout": true,
+    "ops::cargo_report::timings::report_timings": true,
+    "ops::cargo_update::print_lockfile_changes": true,
+    "ops::cargo_clean::clean": true,
+    "ops::cargo_fix::fix_exec_rustc": true,
+    "ops::cargo_pkgid::pkgid": false,
+    "ops::cargo_tree::graph::build": false,
+    "ops::lockfile::load_pkg_lockfile": false,
+    "ops::cargo_install::install_list": false,
+    "ops::cargo_remove::remove": false,
+    "ops::resolve::get_resolved_packages": false
+  },
+  "note": "Answers checked by hand against the code at `parent`; the true ones with a call chain read hop by hop."
+}

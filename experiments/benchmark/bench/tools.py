@@ -71,6 +71,18 @@ LOD_TOOLS = [
      "input_schema": _s("", node=_p("string", "Path like `crate::parser` or `crate::parser::Parser::parse_recipe`."))},
 ]
 
+EXACT_NOTE = (" Calls are resolved by rust-analyzer with type information (not by name), so callers, "
+              "callees and the call chains behind effects are exact for this platform.")
+
+
+def arm_tools(arm: str, exact: bool) -> list[dict]:
+    """The arm's tools; with an index, the lod tools say their call graph is exact."""
+    if not exact:
+        return ARMS[arm]["tools"]
+    return [{**t, "description": t["description"] + EXACT_NOTE} if t["name"].startswith("lod_") else t
+            for t in ARMS[arm]["tools"]]
+
+
 ARMS = {
     "A": {"tools": BASE_TOOLS, "preload": None},
     "B": {"tools": BASE_TOOLS + LOD_TOOLS, "preload": None},
@@ -90,10 +102,11 @@ class ToolError(Exception):
 
 
 class Toolbox:
-    def __init__(self, ws: Path, arm: str, target_dir: Path):
+    def __init__(self, ws: Path, arm: str, target_dir: Path, scip: Path | None = None):
         self.ws = ws.resolve()
         self.arm = arm
         self.target_dir = target_dir
+        self.scip = scip
         self.names = {t["name"] for t in ARMS[arm]["tools"]}
         self.schemas = {t["name"]: t["input_schema"] for t in ARMS[arm]["tools"]}
         self.bytes_read = 0        # source text returned by read_file / grep (navigation cost)
@@ -217,7 +230,7 @@ class Toolbox:
 
     # -- lod tools --
     def _lod(self, *args: str) -> str:
-        r = run_lod(self.ws, *args)
+        r = run_lod(self.ws, *args, scip=self.scip)
         out = r.stdout.decode(errors="replace")
         if r.returncode not in (0, 1):
             raise ToolError((r.stderr.decode(errors="replace") or out).strip()[:2000])
@@ -235,9 +248,11 @@ class Toolbox:
         return self._lod("show", node)
 
 
-def run_lod(ws: Path, *args: str):
+def run_lod(ws: Path, *args: str, scip: Path | None = None):
+    """`scip`: a rust-analyzer index of the task's parent commit, for exact call resolution."""
     env = {"PATH": "/usr/bin:/bin", "HOME": f"/home/{RUN_AS}"} if RUN_AS and os.name != "nt" else None
-    return run_code([str(LOD), "--root", str(ws), *args], cwd=ws, env=env, timeout=120)
+    index = ["--scip", str(scip)] if scip else []
+    return run_code([str(LOD), "--root", str(ws), *index, *args], cwd=ws, env=env, timeout=120)
 
 
 def _walk(root: Path):
@@ -247,11 +262,11 @@ def _walk(root: Path):
             yield Path(d) / f
 
 
-def preload_text(ws: Path, arm: str) -> str | None:
+def preload_text(ws: Path, arm: str, scip: Path | None = None) -> str | None:
     """The context an arm gets in its system prompt before the first turn."""
     kind = ARMS[arm]["preload"]
     if kind == "lod_tree":
-        r = run_lod(ws, "tree")
+        r = run_lod(ws, "tree", scip=scip)
         return ("## Crate map (`lod tree`, computed from the code at the start of the task)\n\n"
                 "```\n" + r.stdout.decode(errors="replace").rstrip() + "\n```")
     if kind == "source":

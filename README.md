@@ -126,7 +126,8 @@ real call paths that a runtime check makes unreachable, which no call graph can 
   stopped), but the computation isn't; a real version would sit on rust-analyzer's Salsa database, which already does
   early-cutoff memoization. A SCIP index (above) gives exact resolution today, but it is a snapshot for one target
   and has to be remade after edits. rust-analyzer's index has no trait-implementation relationships, so a call
-  through a trait method of the crate links to every implementation of it.
+  through a trait method of the crate links to every implementation of it (and to the trait's default body, if it
+  has one).
 - Effects through trait objects, closures passed into other crates, and `Display`/`Drop` impls invoked implicitly
   are not tracked. Macro arguments are analysed only when they parse as comma-separated expressions.
 - One crate at a time; no workspace/service level yet. The same roll-up would work one level higher: a service's

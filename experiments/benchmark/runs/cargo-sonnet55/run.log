@@ -1,0 +1,24 @@
+﻿ok   control: network works for the signed-in user
+ok   runs as the agent account: desktop-b8sv3hu\lodagent
+ok   cannot read the user's files: Acceso denegado.
+ok   cannot list the user's profile: No se encuentra el archivo
+ok   cannot change the toolchain copy: Acceso denegado.
+ok   can write its work dir: exit 0
+ok   no network (HTTPS): curl: (7) Failed to connect to example.com:443 after 18 ms: Could not connect to server
+ok   no network (raw IP): curl: (7) Failed to connect to 1.1.1.1:80 after 1 ms: Could not connect to server
+ok   cargo runs: cargo 1.100.1 (3acc79c0c 2026-11-05)
+ok   lod runs: lod: no src/lib.rs or src/main.rs in .
+all checks passed
+12 runs to do (0 already done) -> C:\Users\Proton\Documents\Rust-experiment\experiments\benchmark\runs\runs\cargo-sonnet55
+[1/12] q-cargo-net.A.1              finished   resolved=True  turns=24  in=   637255 out=   5749 $0.239 grade=0s
+[2/12] q-cargo-process.B.0          finished   resolved=True  turns=3   in=    29675 out=   1999 $0.060 grade=0s
+[3/12] q-cargo-process.A.2          finished   resolved=True  turns=30  in=   843315 out=   5741 $0.261 grade=0s
+[4/12] q-cargo-net.B.2              finished   resolved=True  turns=6   in=   105694 out=   2557 $0.094 grade=0s
+[5/12] q-cargo-process.B.1          finished   resolved=True  turns=3   in=    29714 out=   1982 $0.033 grade=0s
+[6/12] q-cargo-net.A.2              finished   resolved=True  turns=27  in=   589700 out=   6281 $0.227 grade=0s
+[7/12] q-cargo-net.B.0              finished   resolved=True  turns=4   in=    59744 out=   2284 $0.073 grade=0s
+[8/12] q-cargo-process.A.1          finished   resolved=True  turns=29  in=   809155 out=   6604 $0.281 grade=0s
+[9/12] q-cargo-net.B.1              finished   resolved=True  turns=4   in=    50987 out=   1857 $0.065 grade=0s
+[10/12] q-cargo-net.A.0              finished   resolved=True  turns=24  in=   508851 out=   5844 $0.207 grade=0s
+[11/12] q-cargo-process.B.2          finished   resolved=True  turns=3   in=    29675 out=   1987 $0.060 grade=0s
+[12/12] q-cargo-process.A.0          finished   resolved=True  turns=39  in=  1411007 out=   8773 $0.390 grade=0s

@@ -9,6 +9,8 @@
             [--effort high] [--seed 0] [--keep]
             M: claude-opus-5-5 | claude-sonnet-5-5 | claude-haiku-5-5 | scripted-oracle | scripted-noop
   summary   --out NAME                         per-arm table from runs/NAME/results.jsonl
+  scip      --repo R --commit SHA --out NAME   rust-analyzer index of repos/R at SHA, at work/NAME/index.scip
+                                               (a task uses it with "scip": "NAME/index.scip")
 """
 from __future__ import annotations
 
@@ -38,6 +40,7 @@ def main(argv=None) -> int:
     ap.add_argument("--samples", type=int, default=1), ap.add_argument("--effort", default="high")
     ap.add_argument("--seed", type=int, default=0), ap.add_argument("--keep", action="store_true")
     ap.add_argument("--worker", type=int, default=0)
+    ap.add_argument("--repo", default="just"), ap.add_argument("--commit")
     ap.add_argument("--per-stratum", type=int, help="validate: the N newest tasks of each size stratum")
     a = ap.parse_args(argv)
     if a.ids is not None:  # accept "x y" and "x,y" alike
@@ -71,6 +74,11 @@ def main(argv=None) -> int:
         print("\n" + "  ".join(f"{s}/{k}: {n}" for (s, k), n in sorted(by.items())))
     elif a.cmd == "run":
         return run(a)
+    elif a.cmd == "scip":
+        from .common import make_index
+        if not (a.commit and a.out):
+            ap.error("scip needs --commit and --out")
+        print(make_index(a.repo, a.commit, a.out))
     elif a.cmd == "summary":
         summary(RUNS / a.out)
     else:

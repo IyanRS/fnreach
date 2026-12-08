@@ -6,6 +6,7 @@ there is no context editing or compaction, so context strategy is a property of 
 from __future__ import annotations
 
 import json
+import shutil
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -14,7 +15,7 @@ from .common import (CARGO, WORK, cargo_env, kill_agent_processes, load_json, ma
                      run_code, save_json)
 from .grade import agent_patch, grade
 from .models import Usage, cost
-from .tools import ARMS, Toolbox, preload_text
+from .tools import ARMS, Toolbox, arm_tools, preload_text
 
 SYSTEM = """\
 You are a software engineer working in a checkout of the `just` command runner, a Rust project. \
@@ -24,7 +25,7 @@ breaking other tests. You work alone: nobody will answer questions. When the cha
 complete, reply with a short summary and stop calling tools."""
 
 SYSTEM_QUESTION = """\
-You are a software engineer working in a checkout of the `just` command runner, a Rust project. \
+You are a software engineer working in a checkout of {project}, a Rust project. \
 The repository root is your working directory; use the tools to explore it (you may also run \
 cargo). Answer the user's question about the code accurately. You work alone: nobody will \
 answer questions. When you are done, reply with your answer in the requested format and stop \
@@ -60,7 +61,15 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
     task = load_json(task_dir / "task.json")
     run_id = f"{task_id}.{arm}.{sample}"
     kill_agent_processes()
-    ws = make_workspace(task["parent"], WORK / f"ws-{worker}")
+    ws = make_workspace(task["parent"], WORK / f"ws-{worker}", task["repo"].split("/")[-1])
+    if (task_dir / "lod.toml").exists():
+        # Project effect rules for lod (e.g. which helper-crate calls start a process). Every arm
+        # gets the file so the workspaces only differ in the tools.
+        shutil.copyfile(task_dir / "lod.toml", ws / "lod.toml")
+    # A rust-analyzer index of the parent commit (made with `python -m bench scip`), under WORK.
+    scip = WORK / task["scip"] if task.get("scip") else None
+    if scip and not scip.exists():
+        raise EnvironmentError(f"{task_id}: index {scip} is missing")
     target = WORK / f"target-{worker}"
     question = task.get("kind") == "question"
     # The untouched checkout must build before the model sees it. If it does not, the environment
@@ -73,12 +82,13 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
         raise EnvironmentError(f"{task_id}: the task's parent does not build, so the environment is "
                                f"broken (try `python -m bench prefetch`):\n"
                                + pre_build.stderr.decode(errors="replace")[-2000:])
-    box = Toolbox(ws, arm, target)
+    box = Toolbox(ws, arm, target, scip)
     model = make_model(ws, task_dir, arm)
 
-    pre = preload_text(ws, arm)
-    system = (SYSTEM_QUESTION if question else SYSTEM) + ("\n\n" + pre if pre else "")
-    tools = ARMS[arm]["tools"]
+    pre = preload_text(ws, arm, scip)
+    system = (SYSTEM_QUESTION.format(project=task.get("project", "the `just` command runner"))
+              if question else SYSTEM) +("\n\n" + pre if pre else "")
+    tools = arm_tools(arm, scip is not None)
     statement = (task_dir / "statement.md").read_text(encoding="utf-8")
     messages: list = [{"role": "user", "content": statement}]
 

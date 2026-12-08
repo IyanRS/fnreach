@@ -140,12 +140,12 @@ def cargo_env(target_dir: Path) -> dict:
 
 # --- workspaces -------------------------------------------------------------------------------
 
-def make_workspace(commit: str, dest: Path) -> Path:
-    """A fresh copy of `commit` with a one-commit git repo: no history to peek at."""
+def make_workspace(commit: str, dest: Path, repo: str = "just") -> Path:
+    """A fresh copy of `commit` of `repos/<repo>` with a one-commit git repo: no history to peek at."""
     if dest.exists():
         rmtree(dest)
     dest.mkdir(parents=True)
-    data = sh(["git", "archive", "--format=tar", commit], cwd=REPO).stdout
+    data = sh(["git", "archive", "--format=tar", commit], cwd=REPO.parent / repo).stdout
     with tarfile.open(fileobj=io.BytesIO(data)) as t:
         t.extractall(dest, filter="data")
     if RUN_AS and not WIN_AGENT:   # the "data" filter drops group write; the agent's group needs it
@@ -154,6 +154,22 @@ def make_workspace(commit: str, dest: Path) -> Path:
               ["-c", "user.name=bench", "-c", "user.email=bench@localhost", "commit", "-q", "-m", "base"]):
         git(*a, cwd=dest)
     return dest
+
+
+def make_index(repo: str, commit: str, name: str) -> Path:
+    """A rust-analyzer SCIP index of `commit` of `repos/<repo>`, at WORK/<name>/index.scip.
+
+    rust-analyzer runs the crate's build scripts and proc macros, so it runs as the agent account
+    (offline; dependencies must be in the agent's cargo cache) like any other code from the repo.
+    It needs the std source (`rustup component add rust-src`) in the toolchain it uses."""
+    ws = make_workspace(commit, WORK / name, repo)
+    ra = AGENT_CARGO.parent / "rust-analyzer.exe" if WIN_AGENT else Path(shutil.which("rust-analyzer") or "rust-analyzer")
+    r = run_code([str(ra), "scip", ".", "--output", "index.scip", "--num-threads", "2"],
+                 cwd=ws, env=cargo_env(WORK / f"target-{name}"), timeout=3600)
+    out = ws / "index.scip"
+    if r.returncode != 0 or not out.exists():
+        raise RuntimeError(f"rust-analyzer scip failed ({r.returncode}): " + r.stderr.decode(errors="replace")[-3000:])
+    return out
 
 
 def apply_patch(ws: Path, patch: str) -> None:

@@ -9,6 +9,14 @@
 > `kind: "question"`: true/false per function, graded against `answers` in `task.json`, no
 > build): `runs/effects-sonnet55` (arms A/B, A 6/6 perfect, B 5/6, $1.04) and
 > `runs/effects-haiku55` (A 9/10, B 10/10, $1.10). Neither shows a gain from `lod`.
+> On a large crate it does: `tasks/q-cargo-*` ask the same kind of questions about cargo
+> (105k lines; `repo`, `scip` and `lod.toml` in `task.json`/the task folder; index made with
+> `python -m bench scip --repo cargo --commit ... --out scip-cargo`). `runs/cargo-sonnet55`
+> (Sonnet 5.5, 3 samples): both arms 6/6 perfect, but A averaged 29 turns, 800k input tokens
+> and $0.27 a run, B 4 turns, 51k tokens and $0.064 (4.2x cheaper). B answered from 12
+> `lod_show` calls and rarely checked the source, so its accuracy is lod's: lod with the index
+> gets all 24 items right, after a fix (trait default methods were missing from the graph)
+> found while checking the answers.
 
 [DESIGN.md](DESIGN.md) has the method and its reasons. This page covers how to run the
 phase 0 pieces.
