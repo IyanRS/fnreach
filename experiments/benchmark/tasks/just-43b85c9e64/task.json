@@ -1,0 +1,24 @@
+{
+  "id": "just-43b85c9e64",
+  "repo": "casey/just",
+  "commit": "43b85c9e641785f4a43992ca6604fe24f9f09836",
+  "parent": "0c3a45024c18d1ea14b95c4b7c03231f566a02fa",
+  "date": "2026-06-14",
+  "title": "Add `bool()` function",
+  "pr": 3391,
+  "src_files": [
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/function.rs",
+    "src/list_feature.rs",
+    "src/parser.rs"
+  ],
+  "test_files": [
+    "tests/booleans.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

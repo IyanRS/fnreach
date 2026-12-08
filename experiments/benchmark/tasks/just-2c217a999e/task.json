@@ -1,0 +1,25 @@
+{
+  "id": "just-2c217a999e",
+  "repo": "casey/just",
+  "commit": "2c217a999e7fc7eeddda84ce0033f89260474351",
+  "parent": "f1f7906108fbf60f69aa404e65969f5a5f2a03b8",
+  "date": "2026-06-10",
+  "title": "Preserve variadic arguments as lists of strings",
+  "pr": 3362,
+  "src_files": [
+    "src/binding.rs",
+    "src/command_ext.rs",
+    "src/evaluator.rs",
+    "src/justfile.rs",
+    "src/lib.rs",
+    "src/recipe.rs",
+    "src/scope.rs",
+    "src/value.rs"
+  ],
+  "test_files": [
+    "tests/parameters.rs"
+  ],
+  "other_files": [],
+  "stratum": "5+",
+  "status": "candidate"
+}

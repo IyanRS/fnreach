@@ -1,0 +1,18 @@
+{
+  "id": "just-8caeffae09",
+  "repo": "casey/just",
+  "commit": "8caeffae090043ad125cb52c672e6aa4019a74ab",
+  "parent": "959f258a482d5928f880d4383cacf645bb736cd9",
+  "date": "2026-06-14",
+  "title": "Check structural equality in `!=` and `==`",
+  "pr": 3402,
+  "src_files": [
+    "src/evaluator.rs"
+  ],
+  "test_files": [
+    "tests/comparison.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

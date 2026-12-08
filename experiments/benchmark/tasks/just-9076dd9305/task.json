@@ -1,0 +1,18 @@
+{
+  "id": "just-9076dd9305",
+  "repo": "casey/just",
+  "commit": "9076dd93057df1286a1bab8d4f2d050d9f8ed850",
+  "parent": "da658b8203ef95e3c5e1384c831226f828dc234b",
+  "date": "2026-09-25",
+  "title": "Yield module and recipe paths in tree order",
+  "pr": 3717,
+  "src_files": [
+    "src/completer.rs"
+  ],
+  "test_files": [
+    "tests/completions.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

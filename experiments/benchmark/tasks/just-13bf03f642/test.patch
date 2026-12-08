@@ -1,0 +1,43 @@
+diff --git a/tests/timestamps.rs b/tests/timestamps.rs
+index b2fb5df1..e51c52e9 100644
+--- a/tests/timestamps.rs
++++ b/tests/timestamps.rs
+@@ -62,6 +62,38 @@ fn attribute() {
+     .success();
+ }
+ 
++#[test]
++fn attribute_format() {
++  Test::new()
++    .justfile(
++      "
++        [timestamp('%H:%M:%S%.3f')]
++        recipe:
++          echo foo
++      ",
++    )
++    .stderr_regex(concat!(r"\[\d\d:\d\d:\d\d\.\d\d\d\] echo foo", "\n"))
++    .stdout("foo\n")
++    .success();
++}
++
++#[test]
++fn attribute_format_expression() {
++  Test::new()
++    .justfile(
++      "
++        format := '%H:%M:%S' + '%.3f'
++
++        [timestamp(format)]
++        recipe:
++          echo foo
++      ",
++    )
++    .stderr_regex(concat!(r"\[\d\d:\d\d:\d\d\.\d\d\d\] echo foo", "\n"))
++    .stdout("foo\n")
++    .success();
++}
++
+ #[test]
+ fn attribute_script() {
+   Test::new()

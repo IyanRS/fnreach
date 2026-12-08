@@ -1,0 +1,114 @@
+diff --git a/src/analyzer.rs b/src/analyzer.rs
+index 70957039..8b9b648a 100644
+--- a/src/analyzer.rs
++++ b/src/analyzer.rs
+@@ -189,7 +189,8 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+       functions.insert(function.clone());
+     }
+ 
+-    let bindings = VariableResolver::resolve_assignments(&mut assignments, &mut functions)?;
++    let (bindings, evaluation_order) =
++      VariableResolver::resolve_assignments(&mut assignments, &mut functions)?;
+ 
+     let variable_resolver = VariableResolver::new(&assignments, bindings, &functions);
+ 
+@@ -430,6 +431,7 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+       disabled_aliases,
+       disabled_recipes,
+       doc: doc.filter(|doc| !doc.is_empty()),
++      evaluation_order,
+       functions,
+       groups: groups.into(),
+       loaded: loaded.into(),
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index da18ca14..638cb5f7 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -221,7 +221,8 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+       scope: parent.child(),
+     };
+ 
+-    for assignment in module.assignments.values() {
++    for assignment in &module.evaluation_order {
++      let assignment = module.assignments.get(assignment.lexeme()).unwrap();
+       if assignment.eager
+         || assignment.export
+         || module.settings.export
+diff --git a/src/justfile.rs b/src/justfile.rs
+index 805d0206..abda6bb0 100644
+--- a/src/justfile.rs
++++ b/src/justfile.rs
+@@ -22,6 +22,8 @@ pub(crate) struct Justfile<'src> {
+   pub(crate) disabled_recipes: Table<'src, Disabled<'src>>,
+   pub(crate) doc: Option<String>,
+   #[serde(skip)]
++  pub(crate) evaluation_order: Vec<Name<'src>>,
++  #[serde(skip)]
+   pub(crate) functions: Table<'src, FunctionDefinition<'src>>,
+   pub(crate) groups: Vec<StringLiteral<'src>>,
+   #[serde(skip)]
+diff --git a/src/variable_resolver.rs b/src/variable_resolver.rs
+index 08d06098..a3504c94 100644
+--- a/src/variable_resolver.rs
++++ b/src/variable_resolver.rs
+@@ -4,6 +4,7 @@ pub(crate) struct VariableResolver<'src: 'run, 'run> {
+   assignments: &'run Table<'src, Assignment<'src>>,
+   bindings: HashMap<&'src str, Number>,
+   evaluated: BTreeSet<&'src str>,
++  evaluation_order: Vec<Name<'src>>,
+   functions: &'run Table<'src, FunctionDefinition<'src>>,
+   stack: Vec<&'src str>,
+ }
+@@ -12,12 +13,13 @@ impl<'src: 'run, 'run> VariableResolver<'src, 'run> {
+   pub(crate) fn resolve_assignments(
+     assignments: &mut Table<'src, Assignment<'src>>,
+     functions: &mut Table<'src, FunctionDefinition<'src>>,
+-  ) -> CompileResult<'src, HashMap<&'src str, Number>> {
+-    {
++  ) -> CompileResult<'src, (HashMap<&'src str, Number>, Vec<Name<'src>>)> {
++    let evaluation_order = {
+       let mut resolver = VariableResolver {
+         assignments,
+         bindings: HashMap::new(),
+         evaluated: BTreeSet::new(),
++        evaluation_order: Vec::new(),
+         functions,
+         stack: Vec::new(),
+       };
+@@ -32,7 +34,9 @@ impl<'src: 'run, 'run> VariableResolver<'src, 'run> {
+           resolver.resolve_reference(&context, reference)?;
+         }
+       }
+-    }
++
++      resolver.evaluation_order
++    };
+ 
+     let bindings = constants()
+       .keys()
+@@ -55,7 +59,7 @@ impl<'src: 'run, 'run> VariableResolver<'src, 'run> {
+         .resolve_variables(Some(&function.parameters.as_slice().into()), &bindings);
+     }
+ 
+-    Ok(bindings)
++    Ok((bindings, evaluation_order))
+   }
+ 
+   pub(crate) fn new(
+@@ -67,6 +71,7 @@ impl<'src: 'run, 'run> VariableResolver<'src, 'run> {
+       assignments,
+       bindings,
+       evaluated: BTreeSet::new(),
++      evaluation_order: Vec::new(),
+       functions,
+       stack: Vec::new(),
+     }
+@@ -152,6 +157,8 @@ impl<'src: 'run, 'run> VariableResolver<'src, 'run> {
+ 
+     self.evaluated.insert(name);
+ 
++    self.evaluation_order.push(assignment.name);
++
+     self.stack.pop();
+ 
+     Ok(())

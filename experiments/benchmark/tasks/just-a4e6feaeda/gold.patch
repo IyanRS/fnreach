@@ -1,0 +1,474 @@
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index c73d8859..4687d0ab 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -95,6 +95,7 @@ impl Display for CompileError<'_> {
+           )
+         }
+       }
++      ConstEval(error) => write!(f, "{error}"),
+       DependencyArgumentCountMismatch {
+         dependency,
+         found,
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index 2d2f1879..8a5e35a4 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -30,6 +30,7 @@ pub(crate) enum CompileErrorKind<'src> {
+     variable: &'src str,
+     circle: Vec<&'src str>,
+   },
++  ConstEval(ConstEvalError<'src>),
+   DependencyArgumentCountMismatch {
+     dependency: Namepath<'src>,
+     found: usize,
+diff --git a/src/const_error.rs b/src/const_error.rs
+index 6bb55177..f3785ec8 100644
+--- a/src/const_error.rs
++++ b/src/const_error.rs
+@@ -1,6 +1,6 @@
+ use super::*;
+ 
+-#[derive(Clone, Copy, Debug)]
++#[derive(Clone, Copy, Debug, PartialEq)]
+ pub(crate) enum ConstError<'src> {
+   Backtick(Token<'src>),
+   FunctionCall(Name<'src>),
+diff --git a/src/const_eval_error.rs b/src/const_eval_error.rs
+new file mode 100644
+index 00000000..be719f51
+--- /dev/null
++++ b/src/const_eval_error.rs
+@@ -0,0 +1,88 @@
++use super::*;
++
++#[derive(Debug, PartialEq)]
++pub(crate) enum ConstEvalError<'src> {
++  Assert {
++    message: String,
++    name: Name<'src>,
++  },
++  Const(ConstError<'src>),
++  EmptyInterpreter {
++    setting: Name<'src>,
++  },
++  ListInStringContext {
++    context: StringContext<'src>,
++    value: Value,
++  },
++  ListOperation {
++    lhs: Value,
++    operator: ListOperator,
++    rhs: Value,
++    token: Token<'src>,
++  },
++  RegexCompile {
++    source: regex::Error,
++    token: Token<'src>,
++  },
++}
++
++impl<'src> ConstEvalError<'src> {
++  pub(crate) fn context(&self) -> Token<'src> {
++    match self {
++      Self::Assert { name, .. } => name.token,
++      Self::Const(const_error) => const_error.context(),
++      Self::EmptyInterpreter { setting } => setting.token,
++      Self::ListInStringContext { context, .. } => context.token(),
++      Self::ListOperation { token, .. } | Self::RegexCompile { token, .. } => *token,
++    }
++  }
++
++  pub(crate) fn into_compile_error(self) -> CompileError<'src> {
++    self.context().error(CompileErrorKind::ConstEval(self))
++  }
++}
++
++impl Display for ConstEvalError<'_> {
++  fn fmt(&self, f: &mut Formatter) -> fmt::Result {
++    match self {
++      Self::Assert { message, .. } => write!(f, "assert failed: {message}"),
++      Self::Const(const_error) => write!(f, "{const_error}"),
++      Self::EmptyInterpreter { setting } => write!(
++        f,
++        "`{setting}` setting requires at least one element but evaluated to empty list"
++      ),
++      Self::ListInStringContext { context, value } => {
++        write!(
++          f,
++          "list value {} {context}",
++          value.color_display(Color::never())
++        )?;
++
++        if matches!(context, StringContext::Function { .. }) {
++          write!(
++            f,
++            "\nthe behavior of lists with many built-in functions is undecided\n\
++            see https://github.com/casey/just#lists",
++          )?;
++        }
++
++        Ok(())
++      }
++      Self::ListOperation {
++        operator, lhs, rhs, ..
++      } => {
++        if lhs.is_empty() || rhs.is_empty() {
++          write!(f, "operator `{operator}` cannot be applied to empty lists")
++        } else {
++          write!(
++            f,
++            "operator `{operator}` cannot be applied to lists of different lengths: {} {operator} {}",
++            lhs.color_display(Color::never()),
++            rhs.color_display(Color::never()),
++          )
++        }
++      }
++      Self::RegexCompile { source, .. } => write!(f, "{source}"),
++    }
++  }
++}
+diff --git a/src/error.rs b/src/error.rs
+index 8facf726..9224c197 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -128,9 +128,6 @@ pub(crate) enum Error<'src> {
+     editor: OsString,
+     status: ExitStatus,
+   },
+-  EmptyInterpreter {
+-    setting: Name<'src>,
+-  },
+   EmptyListArgument {
+     parameter: &'src str,
+     recipe: &'src str,
+@@ -235,6 +232,7 @@ pub(crate) enum Error<'src> {
+   },
+   RegexCompile {
+     source: regex::Error,
++    token: Token<'src>,
+   },
+   RuntimeDirIo {
+     io_error: io::Error,
+@@ -354,11 +352,10 @@ impl<'src> Error<'src> {
+         Some(module.token)
+       }
+       Self::Assert { name, .. } => Some(**name),
+-      Self::Backtick { token, .. } => Some(*token),
++      Self::Backtick { token, .. } | Self::RegexCompile { token, .. } => Some(*token),
+       Self::Compile { compile_error } => Some(compile_error.context()),
+       Self::Const { const_error } => Some(const_error.context()),
+       Self::FunctionCall { function, .. } => Some(function.token),
+-      Self::EmptyInterpreter { setting } => Some(**setting),
+       Self::ListInStringContext { context, .. } => Some(context.token()),
+       Self::ListOperation { token, .. } => Some(**token),
+       Self::MissingImportFile { path } => Some(*path),
+@@ -419,6 +416,32 @@ impl<'src> Error<'src> {
+       _ => None,
+     }
+   }
++
++  pub(crate) fn unwrap_const(self) -> ConstEvalError<'src> {
++    match self {
++      Self::Assert { message, name } => ConstEvalError::Assert { message, name },
++      Self::Const { const_error } => ConstEvalError::Const(const_error),
++      Self::ListInStringContext { context, value } => {
++        ConstEvalError::ListInStringContext { context, value }
++      }
++      Self::ListOperation {
++        lhs,
++        operator,
++        rhs,
++        token,
++      } => ConstEvalError::ListOperation {
++        lhs,
++        operator,
++        rhs,
++        token: *token,
++      },
++      Self::RegexCompile { source, token } => ConstEvalError::RegexCompile { source, token },
++      error => unreachable!(
++        "non-const error in const evaluation: {}",
++        error.color_display(Color::never()),
++      ),
++    }
++  }
+ }
+ 
+ impl<'src> From<CompileError<'src>> for Error<'src> {
+@@ -686,12 +709,6 @@ impl ColorDisplay for Error<'_> {
+         let editor = editor.to_string_lossy();
+         write!(f, "editor `{editor}` failed: {status}")?;
+       }
+-      EmptyInterpreter { setting } => {
+-        write!(
+-          f,
+-          "`{setting}` setting requires at least one element but evaluated to empty list"
+-        )?;
+-      }
+       EmptyListArgument { parameter, recipe } => {
+         write!(
+           f,
+@@ -880,7 +897,7 @@ impl ColorDisplay for Error<'_> {
+         f,
+         "maximum recursion depth of {RECURSION_LIMIT} exceeded while calling function {last}"
+       )?,
+-      RegexCompile { source } => write!(f, "{source}")?,
++      RegexCompile { source, .. } => write!(f, "{source}")?,
+       RuntimeDirIo { io_error, path } => {
+         write!(
+           f,
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index e6ffc8da..40081974 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -26,7 +26,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+     overrides: &'run HashMap<Number, String>,
+     scope: &'run Scope<'src, 'run>,
+     sets: Table<'src, Set<'src>>,
+-  ) -> RunResult<'src, Settings> {
++  ) -> CompileResult<'src, Settings> {
+     let lists = sets
+       .values()
+       .any(|set| matches!(set.value, Setting::Lists(true)));
+@@ -59,9 +59,12 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+ 
+     for assignment in assignments.values() {
+       if variable_references.contains(assignment.name.lexeme()) {
+-        match evaluator.evaluate_assignment(assignment) {
+-          Err(Error::Const { .. }) => evaluator.non_const_assignments.insert(assignment.name),
+-          Err(err) => return Err(err),
++        match evaluator
++          .evaluate_assignment(assignment)
++          .map_err(Error::unwrap_const)
++        {
++          Err(ConstEvalError::Const(_)) => evaluator.non_const_assignments.insert(assignment.name),
++          Err(error) => return Err(error.into_compile_error()),
+           Ok(_) => {}
+         }
+       }
+@@ -70,7 +73,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+     evaluator.evaluate_sets(sets)
+   }
+ 
+-  fn evaluate_sets(&mut self, sets: Table<'src, Set<'src>>) -> RunResult<'src, Settings> {
++  fn evaluate_sets(&mut self, sets: Table<'src, Set<'src>>) -> CompileResult<'src, Settings> {
+     let mut settings = Settings::default();
+ 
+     for (_name, set) in sets {
+@@ -88,16 +91,16 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+           settings.default_script = value;
+         }
+         Setting::DotenvCommand(value) => {
+-          settings.dotenv_command = self.evaluate_value(&value)?;
++          settings.dotenv_command = self.evaluate_value_const(&value)?;
+         }
+         Setting::DotenvFilename(value) => {
+-          settings.dotenv_filename = self.evaluate_value(&value)?;
++          settings.dotenv_filename = self.evaluate_value_const(&value)?;
+         }
+         Setting::DotenvLoad(value) => {
+           settings.dotenv_load = value;
+         }
+         Setting::DotenvPath(value) => {
+-          settings.dotenv_path = self.evaluate_value(&value)?;
++          settings.dotenv_path = self.evaluate_value_const(&value)?;
+         }
+         Setting::DotenvOverride(value) => {
+           settings.dotenv_override = value;
+@@ -152,12 +155,13 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+           settings.windows_shell = Some(self.evaluate_interpreter(&value, set.name)?);
+         }
+         Setting::Tempdir(value) => {
+-          settings.tempdir = Some(self.evaluate_string(&value, StringContext::Setting(set.name))?);
++          settings.tempdir =
++            Some(self.evaluate_string_const(&value, StringContext::Setting(set.name))?);
+         }
+         Setting::WorkingDirectory(value) => {
+           settings.working_directory = Some(
+             self
+-              .evaluate_string(&value, StringContext::Setting(set.name))?
++              .evaluate_string_const(&value, StringContext::Setting(set.name))?
+               .into(),
+           );
+         }
+@@ -171,16 +175,18 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+     &mut self,
+     interpreter: &Interpreter<Expression<'src>>,
+     setting: Name<'src>,
+-  ) -> RunResult<'src, Interpreter<String>> {
+-    let mut elements = self.evaluate_value(&interpreter.command)?.into_elements();
++  ) -> CompileResult<'src, Interpreter<String>> {
++    let mut elements = self
++      .evaluate_value_const(&interpreter.command)?
++      .into_elements();
+     for argument in &interpreter.arguments {
+-      elements.extend(self.evaluate_value(argument)?.into_elements());
++      elements.extend(self.evaluate_value_const(argument)?.into_elements());
+     }
+ 
+     let mut elements = elements.into_iter();
+ 
+     let Some(command) = elements.next() else {
+-      return Err(Error::EmptyInterpreter { setting });
++      return Err(ConstEvalError::EmptyInterpreter { setting }.into_compile_error());
+     };
+ 
+     Ok(Interpreter {
+@@ -453,6 +459,24 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+     Ok(value.join())
+   }
+ 
++  fn evaluate_value_const(&mut self, expression: &Expression<'src>) -> CompileResult<'src, Value> {
++    assert!(self.context.is_none());
++    self
++      .evaluate_value(expression)
++      .map_err(|error| error.unwrap_const().into_compile_error())
++  }
++
++  fn evaluate_string_const(
++    &mut self,
++    expression: &Expression<'src>,
++    context: StringContext<'src>,
++  ) -> CompileResult<'src, String> {
++    assert!(self.context.is_none());
++    self
++      .evaluate_string(expression, context)
++      .map_err(|error| error.unwrap_const().into_compile_error())
++  }
++
+   pub(crate) fn evaluate_value(&mut self, expression: &Expression<'src>) -> RunResult<'src, Value> {
+     match expression {
+       Expression::And { lhs, rhs } => {
+@@ -606,7 +630,13 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+   }
+ 
+   fn evaluate_boolean(&mut self, condition: &Expression<'src>) -> RunResult<'src, bool> {
+-    let Expression::Comparison { lhs, operator, rhs } = condition else {
++    let Expression::Comparison {
++      lhs,
++      operator,
++      rhs,
++      token,
++    } = condition
++    else {
+       return Ok(self.evaluate_value(condition)?.is_truthy());
+     };
+     let condition = match operator {
+@@ -621,7 +651,10 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+           .iter()
+           .map(|regex| Regex::new(regex))
+           .collect::<Result<Vec<Regex>, regex::Error>>()
+-          .map_err(|source| Error::RegexCompile { source })?;
++          .map_err(|source| Error::RegexCompile {
++            source,
++            token: *token,
++          })?;
+ 
+         let matched = lhs
+           .elements()
+diff --git a/src/expression.rs b/src/expression.rs
+index 3db885dc..623483c1 100644
+--- a/src/expression.rs
++++ b/src/expression.rs
+@@ -31,6 +31,7 @@ pub(crate) enum Expression<'src> {
+     lhs: Box<Self>,
+     operator: ConditionalOperator,
+     rhs: Box<Self>,
++    token: Token<'src>,
+   },
+   /// `lhs + rhs`
+   Concatenation {
+@@ -108,7 +109,9 @@ impl Display for Expression<'_> {
+         }
+         write!(f, ")")
+       }
+-      Self::Comparison { lhs, operator, rhs } => write!(f, "{lhs} {operator} {rhs}"),
++      Self::Comparison {
++        lhs, operator, rhs, ..
++      } => write!(f, "{lhs} {operator} {rhs}"),
+       Self::Concatenation { lhs, rhs, .. } => write!(f, "{lhs} + {rhs}"),
+       Self::ListConcatenation { lhs, rhs, .. } => write!(f, "{lhs} ++ {rhs}"),
+       Self::Conditional {
+@@ -197,7 +200,9 @@ impl Serialize for Expression<'_> {
+         }
+         seq.end()
+       }
+-      Self::Comparison { lhs, operator, rhs } => {
++      Self::Comparison {
++        lhs, operator, rhs, ..
++      } => {
+         let mut seq = serializer.serialize_seq(None)?;
+         seq.serialize_element(&operator.to_string())?;
+         seq.serialize_element(lhs)?;
+diff --git a/src/lib.rs b/src/lib.rs
+index 84cb7046..4102d932 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -34,6 +34,7 @@ pub(crate) use {
+     config::Config,
+     config_error::ConfigError,
+     const_error::ConstError,
++    const_eval_error::ConstEvalError,
+     constants::constants,
+     count::Count,
+     delimiter::Delimiter,
+@@ -243,6 +244,7 @@ mod conditional_operator;
+ mod config;
+ mod config_error;
+ mod const_error;
++mod const_eval_error;
+ mod constants;
+ mod count;
+ mod delimiter;
+diff --git a/src/list_operator.rs b/src/list_operator.rs
+index 9072f4fa..b6294914 100644
+--- a/src/list_operator.rs
++++ b/src/list_operator.rs
+@@ -1,6 +1,6 @@
+ use super::*;
+ 
+-#[derive(Clone, Copy, Debug)]
++#[derive(Clone, Copy, Debug, PartialEq)]
+ pub(crate) enum ListOperator {
+   Concatenate,
+   Join,
+diff --git a/src/node.rs b/src/node.rs
+index 8079ea72..e5d0c494 100644
+--- a/src/node.rs
++++ b/src/node.rs
+@@ -138,7 +138,9 @@ impl<'src> Node<'src> for Expression<'src> {
+         }
+         tree
+       }
+-      Self::Comparison { lhs, operator, rhs } => Tree::atom(operator.to_string())
++      Self::Comparison {
++        lhs, operator, rhs, ..
++      } => Tree::atom(operator.to_string())
+         .push(lhs.tree())
+         .push(rhs.tree()),
+       Self::Concatenation { lhs, rhs, .. } => Tree::atom("+").push(lhs.tree()).push(rhs.tree()),
+diff --git a/src/parser.rs b/src/parser.rs
+index cb5ee6ab..a1a78e12 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -771,6 +771,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+       lhs: lhs.into(),
+       operator,
+       rhs: rhs.into(),
++      token,
+     })
+   }
+ 
+diff --git a/src/string_context.rs b/src/string_context.rs
+index 2b2163b6..f144894d 100644
+--- a/src/string_context.rs
++++ b/src/string_context.rs
+@@ -1,6 +1,6 @@
+ use super::*;
+ 
+-#[derive(Clone, Copy, Debug)]
++#[derive(Clone, Copy, Debug, PartialEq)]
+ pub(crate) enum StringContext<'src> {
+   EnvKey(Name<'src>),
+   Function(Name<'src>),

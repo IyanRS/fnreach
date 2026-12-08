@@ -1,0 +1,35 @@
+{
+  "id": "just-c716a272ef",
+  "repo": "casey/just",
+  "commit": "c716a272efbfb9796e86fd33a088a70fb2bab951",
+  "parent": "168c8e288dc8a591ca851b4ef070cada64f43c35",
+  "date": "2026-11-13",
+  "title": "Ignore comments inside delimiters",
+  "pr": 3778,
+  "src_files": [
+    "src/ast.rs",
+    "src/compiler.rs",
+    "src/error.rs",
+    "src/lex.rs",
+    "src/lexer.rs",
+    "src/lib.rs",
+    "src/parser.rs",
+    "src/subcommand.rs",
+    "src/testing.rs"
+  ],
+  "test_files": [
+    "tests/delimiters.rs",
+    "tests/format.rs",
+    "tests/interpolation.rs"
+  ],
+  "other_files": [
+    "GRAMMAR.md",
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "valid",
+  "n_f2p": 2,
+  "n_p2p": 1859,
+  "reason": "",
+  "validate_seconds": 256
+}

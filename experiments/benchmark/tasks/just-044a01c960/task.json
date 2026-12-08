@@ -1,0 +1,18 @@
+{
+  "id": "just-044a01c960",
+  "repo": "casey/just",
+  "commit": "044a01c9609a4ac1a8be8b556445706f5b084b51",
+  "parent": "e7905a4d74e5716f4ffd55acea22b4ed87552b05",
+  "date": "2026-07-10",
+  "title": "Return search errors other than `NotFound` during fallback",
+  "pr": 3617,
+  "src_files": [
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/fallback.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

@@ -1,0 +1,22 @@
+{
+  "id": "just-9d77745b91",
+  "repo": "casey/just",
+  "commit": "9d77745b91107c21081518b3c0a27843c649024e",
+  "parent": "ab475b4d975b81e77720a51b5537fb9a9b0d9d6e",
+  "date": "2026-06-15",
+  "title": "Make `env()` functions work with lists",
+  "pr": 3416,
+  "src_files": [
+    "src/evaluator.rs",
+    "src/function.rs",
+    "src/lib.rs"
+  ],
+  "test_files": [
+    "tests/lists.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

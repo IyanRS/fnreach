@@ -1,0 +1,13 @@
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index 5b898b50..109cba24 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -266,7 +266,7 @@ impl Subcommand {
+         recipe.min_arguments() == 0
+           && (groups.is_empty() || groups.intersection(&recipe.groups()).next().is_some())
+       }));
+-      stack.extend(module.modules.values());
++      stack.extend(module.public_modules(config));
+     }
+ 
+     if recipes.is_empty() {

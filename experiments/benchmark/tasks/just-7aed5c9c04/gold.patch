@@ -1,0 +1,109 @@
+diff --git a/src/arguments.rs b/src/arguments.rs
+index b70fd5d4..e8872f53 100644
+--- a/src/arguments.rs
++++ b/src/arguments.rs
+@@ -340,9 +340,8 @@ pub struct Arguments {
+   #[arg(
+     add = ArgValueCompleter::new(PathCompleter::dir()),
+     env = "JUST_WORKING_DIRECTORY",
+-    help = "Use <WORKING-DIRECTORY> as working directory. --justfile must also be set",
++    help = "Use <WORKING-DIRECTORY> as working directory",
+     long,
+-    requires = "justfile",
+     short = 'd',
+   )]
+   pub(crate) working_directory: Option<Utf8PathBuf>,
+diff --git a/src/config.rs b/src/config.rs
+index 9413cb4e..91f52dd1 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -142,9 +142,9 @@ impl Config {
+             Ok(SearchConfig::WithJustfile { justfile })
+           }
+         }
+-        (None, Some(_)) => Err(ConfigError::internal(
+-          "--working-directory set without --justfile",
+-        )),
++        (None, Some(working_directory)) => {
++          Ok(SearchConfig::FromWorkingDirectory { working_directory })
++        }
+       }
+     }
+   }
+@@ -1086,6 +1086,14 @@ mod tests {
+     },
+   }
+ 
++  test! {
++    name: search_config_from_working_directory,
++    args: ["--working-directory", "foo"],
++    search_config: SearchConfig::FromWorkingDirectory {
++      working_directory: Utf8PathBuf::from("foo"),
++    },
++  }
++
+   test! {
+     name: search_config_justfile_long,
+     args: ["--justfile", "foo"],
+diff --git a/src/search.rs b/src/search.rs
+index 116e2358..3049a76e 100644
+--- a/src/search.rs
++++ b/src/search.rs
+@@ -67,6 +67,11 @@ impl Search {
+             .clone(),
+         })
+       }
++      SearchConfig::FromWorkingDirectory { working_directory } => {
++        let working_directory = Self::clean(config, working_directory);
++        let justfile = Self::justfile(config, &working_directory)?;
++        Self::with_justfile(config, justfile, working_directory)
++      }
+       SearchConfig::GlobalJustfile => Ok(Self {
+         justfile: Self::find_global_justfile()?,
+         tempdir: None,
+@@ -211,6 +216,15 @@ impl Search {
+           working_directory,
+         })
+       }
++      SearchConfig::FromWorkingDirectory { working_directory } => {
++        let working_directory = Self::clean(config, working_directory);
++        let justfile = working_directory.join(default_justfile_name());
++        Ok(Self {
++          justfile,
++          tempdir: None,
++          working_directory,
++        })
++      }
+       SearchConfig::GlobalJustfile => Err(SearchError::GlobalJustfileInit),
+       SearchConfig::WithJustfile { justfile } => {
+         let justfile = Self::clean(config, justfile);
+diff --git a/src/search_config.rs b/src/search_config.rs
+index 458ec75d..f9f3097e 100644
+--- a/src/search_config.rs
++++ b/src/search_config.rs
+@@ -3,9 +3,8 @@ use super::*;
+ /// Controls how `just` will search for the justfile.
+ #[derive(Debug, Default, PartialEq)]
+ pub(crate) enum SearchConfig {
+-  /// Recursively search for the justfile upwards from the invocation directory
+-  /// to the root, setting the working directory to the directory in which the
+-  /// justfile is found.
++  /// Recursively search for the justfile upwards from the invocation directory to the root, setting
++  /// the working directory to the directory in which the justfile is found.
+   #[default]
+   FromInvocationDirectory,
+   /// As in `Invocation`, but start from `search_directory`.
+@@ -14,10 +13,11 @@ pub(crate) enum SearchConfig {
+   FromStandardInput {
+     working_directory: Option<Utf8PathBuf>,
+   },
++  /// Use user-specified working directory, searching upwards from that directory for the justfile.
++  FromWorkingDirectory { working_directory: Utf8PathBuf },
+   /// Search for global justfile
+   GlobalJustfile,
+-  /// Use user-specified justfile, with the working directory set to the
+-  /// directory that contains it.
++  /// Use user-specified justfile, with the working directory set to the directory that contains it.
+   WithJustfile { justfile: Utf8PathBuf },
+   /// Use user-specified justfile and working directory.
+   WithJustfileAndWorkingDirectory {

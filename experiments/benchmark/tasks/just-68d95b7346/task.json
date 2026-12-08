@@ -1,0 +1,38 @@
+{
+  "id": "just-68d95b7346",
+  "repo": "casey/just",
+  "commit": "68d95b73462694efe974132f16f448f34943cb42",
+  "parent": "be42c62dbb563e4b6d9dc9ae5cda2e60bcae296f",
+  "date": "2026-06-22",
+  "title": "Add cached recipes",
+  "pr": 3437,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/attribute.rs",
+    "src/cache.rs",
+    "src/cache_entry.rs",
+    "src/cache_status.rs",
+    "src/error.rs",
+    "src/justfile.rs",
+    "src/lib.rs",
+    "src/parser.rs",
+    "src/ran.rs",
+    "src/recipe.rs",
+    "src/search.rs",
+    "src/subcommand.rs",
+    "src/unstable_feature.rs"
+  ],
+  "test_files": [
+    "tests/cache.rs",
+    "tests/fallback.rs",
+    "tests/lib.rs",
+    "tests/misc.rs",
+    "tests/modules.rs"
+  ],
+  "other_files": [
+    "README.md",
+    "justfile"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

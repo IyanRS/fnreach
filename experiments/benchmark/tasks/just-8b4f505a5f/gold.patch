@@ -1,0 +1,153 @@
+diff --git a/README.md b/README.md
+index f797fd2a..d83fea40 100644
+--- a/README.md
++++ b/README.md
+@@ -4284,6 +4284,21 @@ the
+ [`chrono` library docs](https://docs.rs/chrono/latest/chrono/format/strftime/index.html)
+ for details.
+ 
++The `[timestamp]` attribute<sup>master</sup> can be used to enable timestamps
++for a specific recipe:
++
++```just
++[timestamp]
++foo:
++  echo hello
++```
++
++```
++$ just foo
++[07:28:46] echo hello
++hello
++```
++
+ ### Signal Handling
+ 
+ [Signals](https://en.wikipedia.org/wiki/Signal_(IPC)) are messages sent to
+@@ -4743,6 +4758,7 @@ change their behavior.
+ | `[script(COMMAND)]`<sup>1.32.0</sup> | recipe | Execute recipe as a script interpreted by `COMMAND`. See [script recipes](#script-recipes) for more details. |
+ | `[script]`<sup>1.33.0</sup> | recipe | Execute recipe as script. See [script recipes](#script-recipes) for more details. |
+ | `[shell]`<sup>1.52.0</sup> | recipe | Execute recipe as a shell recipe, overriding `set default-script`. |
++| `[timestamp]`<sup>master</sup> | recipe | Print command timestamps. |
+ | `[unix]`<sup>1.8.0</sup> | any<sup>1.56.0</sup> | Enable item on unixes. (Includes macOS). |
+ | `[windows]`<sup>1.8.0</sup> | any<sup>1.56.0</sup> | Enable item on Windows. |
+ | `[working-directory(PATH)]`<sup>1.38.0</sup> | recipe | Set recipe working directory. `PATH` may be an expression<sup>1.51.0</sup> whose value is relative or absolute. If relative, it is interpreted relative to the default working directory. |
+diff --git a/src/attribute.rs b/src/attribute.rs
+index 8c188993..a9f5cbc8 100644
+--- a/src/attribute.rs
++++ b/src/attribute.rs
+@@ -65,6 +65,7 @@ pub(crate) enum Attribute<'src> {
+   Private,
+   Script(Option<Interpreter<StringLiteral<'src>>>),
+   Shell,
++  Timestamp,
+   Unix,
+   Windows,
+   WorkingDirectory(Expression<'src>),
+@@ -116,6 +117,7 @@ impl AttributeKind {
+       | Self::PositionalArguments
+       | Self::Private
+       | Self::Shell
++      | Self::Timestamp
+       | Self::Unix
+       | Self::Windows => 0..=0,
+       Self::Confirm | Self::Doc => 0..=1,
+@@ -274,6 +276,7 @@ impl<'src> Attribute<'src> {
+         })
+       }),
+       AttributeKind::Shell => Self::Shell,
++      AttributeKind::Timestamp => Self::Timestamp,
+       AttributeKind::Unix => Self::Unix,
+       AttributeKind::Windows => Self::Windows,
+     };
+@@ -593,6 +596,7 @@ impl Display for Attribute<'_> {
+       | Self::Private
+       | Self::Script(None)
+       | Self::Shell
++      | Self::Timestamp
+       | Self::Unix
+       | Self::Windows => {}
+       Self::Cache {
+diff --git a/src/config.rs b/src/config.rs
+index 9c6b217d..1983e477 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -149,15 +149,6 @@ impl Config {
+     }
+   }
+ 
+-  pub(crate) fn timestamp(&self) -> RunResult<'static, Option<String>> {
+-    self
+-      .timestamp
+-      .then(|| {
+-        datetime_format(chrono::Local::now(), &self.timestamp_format).map_err(Error::DatetimeFormat)
+-      })
+-      .transpose()
+-  }
+-
+   fn parse_override(path: &str) -> ConfigResult<(Modulepath, String)> {
+     let mut path = Modulepath::try_from([path].as_slice())
+       .map_err(|()| ConfigError::OverridePath { path: path.into() })?;
+diff --git a/src/recipe.rs b/src/recipe.rs
+index 7412ff95..060b9a1b 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -201,6 +201,15 @@ impl<'src> Recipe<'src> {
+     self.attributes.contains(AttributeKind::NoQuiet)
+   }
+ 
++  fn timestamp(&self, config: &Config) -> RunResult<'static, Option<String>> {
++    (config.timestamp || self.attributes.contains(AttributeKind::Timestamp))
++      .then(|| {
++        datetime_format(chrono::Local::now(), &config.timestamp_format)
++          .map_err(Error::DatetimeFormat)
++      })
++      .transpose()
++  }
++
+   pub(crate) fn run<'run>(
+     &self,
+     context: &ExecutionContext<'src, 'run>,
+@@ -321,9 +330,11 @@ impl<'src> Recipe<'src> {
+       let infallible = sigils.contains(&Sigil::Infallible);
+       let quiet = sigils.contains(&Sigil::Quiet);
+ 
++      let timestamp = self.timestamp(config)?;
++
+       if config.dry_run
+         || config.verbosity.loquacious()
+-        || config.timestamp
++        || timestamp.is_some()
+         || !((quiet ^ self.quiet)
+           || (settings.quiet && !self.no_quiet())
+           || config.verbosity.quiet())
+@@ -335,7 +346,7 @@ impl<'src> Recipe<'src> {
+         }
+         .stderr();
+ 
+-        if let Some(timestamp) = config.timestamp()? {
++        if let Some(timestamp) = timestamp {
+           eprint!("[{}] ", color.paint(&timestamp));
+         }
+ 
+@@ -437,7 +448,7 @@ impl<'src> Recipe<'src> {
+   ) -> RunResult<'src> {
+     let config = &context.config;
+ 
+-    if let Some(timestamp) = config.timestamp()? {
++    if let Some(timestamp) = self.timestamp(config)? {
+       let color = if config.highlight {
+         config.color.command(config.command_color)
+       } else {
+diff --git a/src/unresolved_recipe.rs b/src/unresolved_recipe.rs
+index afbf3558..0cf3a19d 100644
+--- a/src/unresolved_recipe.rs
++++ b/src/unresolved_recipe.rs
+@@ -134,6 +134,7 @@ impl<'src> UnresolvedRecipe<'src> {
+           | Attribute::Private
+           | Attribute::Script(_)
+           | Attribute::Shell
++          | Attribute::Timestamp
+           | Attribute::Unix
+           | Attribute::Windows => {}
+         }

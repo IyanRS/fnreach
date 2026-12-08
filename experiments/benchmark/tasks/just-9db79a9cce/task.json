@@ -1,0 +1,18 @@
+{
+  "id": "just-9db79a9cce",
+  "repo": "casey/just",
+  "commit": "9db79a9ccee93b9c78f69955e17585c81c0ea2f7",
+  "parent": "0f6082016fc073a7bb010fe4ac973fd46554c20b",
+  "date": "2026-07-11",
+  "title": "Serialize dependency path in JSON",
+  "pr": 3651,
+  "src_files": [
+    "src/dependency.rs"
+  ],
+  "test_files": [
+    "tests/json.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

@@ -1,0 +1,26 @@
+diff --git a/justfile b/justfile
+index e74e9142..1b9ea12d 100755
+--- a/justfile
++++ b/justfile
+@@ -30,7 +30,7 @@ run:
+ 
+ # only run tests matching `PATTERN`
+ [group: 'test']
+-filter PATTERN: (watch f'ltest --tests --all --all-targets {{PATTERN}}')
++filter PATTERN: (watch f'ltest --tests --all --all-targets {{ PATTERN }}')
+ 
+ [group: 'misc']
+ build:
+diff --git a/src/expression.rs b/src/expression.rs
+index cee39836..4a879f2e 100644
+--- a/src/expression.rs
++++ b/src/expression.rs
+@@ -202,7 +202,7 @@ impl Display for Expression<'_> {
+         write!(f, "{start}")?;
+ 
+         for (expression, string) in expressions {
+-          write!(f, "{expression}{string}")?;
++          write!(f, " {expression} {string}")?;
+         }
+ 
+         Ok(())

@@ -1,0 +1,21 @@
+{
+  "id": "just-2650f3415f",
+  "repo": "casey/just",
+  "commit": "2650f3415f78627dbaceed16af67c5375af07c98",
+  "parent": "b0a2b3faca706752b905805f7ece4e5b9e87c913",
+  "date": "2026-06-07",
+  "title": "Allow search directory with more subcommands",
+  "pr": 3353,
+  "src_files": [
+    "src/config.rs",
+    "src/positional.rs"
+  ],
+  "test_files": [
+    "tests/list.rs",
+    "tests/show.rs",
+    "tests/usage.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

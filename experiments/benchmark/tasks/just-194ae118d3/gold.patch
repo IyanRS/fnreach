@@ -1,0 +1,68 @@
+diff --git a/README.md b/README.md
+index d486240f..bf1741b6 100644
+--- a/README.md
++++ b/README.md
+@@ -1168,7 +1168,9 @@ set dotenv-command := 'sops -d .enc.env'
+ ```
+ 
+ The command-line option `--dotenv-command` can be used to set or override
+-`dotenv-command` at runtime.
++`dotenv-command` at runtime, and may be passed multiple times. Each value is
++run as a command, with variables from later commands taking precedence over
++variables from earlier commands.
+ 
+ For example, if your `.env` file contains:
+ 
+diff --git a/src/arguments.rs b/src/arguments.rs
+index c716504c..7a25f5b6 100644
+--- a/src/arguments.rs
++++ b/src/arguments.rs
+@@ -115,7 +115,7 @@ pub struct Arguments {
+     long,
+     value_name = "COMMAND"
+   )]
+-  pub(crate) dotenv_command: Option<String>,
++  pub(crate) dotenv_command: Vec<String>,
+   #[arg(
+     conflicts_with = "dotenv_path",
+     help = "Search for an environment file named <DOTENV-FILENAME> instead of `.env`",
+diff --git a/src/config.rs b/src/config.rs
+index ca75988d..618ae40d 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -11,7 +11,7 @@ pub(crate) struct Config {
+   pub(crate) complete_aliases: bool,
+   pub(crate) cygpath: PathBuf,
+   pub(crate) default_list: bool,
+-  pub(crate) dotenv_command: Option<String>,
++  pub(crate) dotenv_command: Vec<String>,
+   pub(crate) dotenv_filename: Vec<String>,
+   pub(crate) dotenv_path: Vec<String>,
+   pub(crate) dry_run: bool,
+@@ -55,7 +55,7 @@ impl Config {
+       complete_aliases: false,
+       cygpath: Arguments::DEFAULT_CYGPATH.into(),
+       default_list: false,
+-      dotenv_command: None,
++      dotenv_command: Vec::new(),
+       dotenv_filename: Vec::new(),
+       dotenv_path: Vec::new(),
+       dry_run: false,
+diff --git a/src/load_dotenv.rs b/src/load_dotenv.rs
+index 3f6b732c..24bbadc3 100644
+--- a/src/load_dotenv.rs
++++ b/src/load_dotenv.rs
+@@ -5,9 +5,10 @@ pub(crate) fn load_dotenv(
+   settings: &Settings,
+   working_directory: &Path,
+ ) -> RunResult<'static, BTreeMap<String, String>> {
+-  let commands = match &config.dotenv_command {
+-    Some(command) => slice::from_ref(command),
+-    None => settings.dotenv_command.elements(),
++  let commands = if config.dotenv_command.is_empty() {
++    settings.dotenv_command.elements()
++  } else {
++    &config.dotenv_command
+   };
+ 
+   if !commands.is_empty() {

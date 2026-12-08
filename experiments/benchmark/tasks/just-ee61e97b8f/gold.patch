@@ -1,0 +1,29 @@
+diff --git a/src/lexer.rs b/src/lexer.rs
+index bfaf55c4..322648f2 100644
+--- a/src/lexer.rs
++++ b/src/lexer.rs
+@@ -832,11 +832,6 @@ impl<'src> Lexer<'src> {
+   /// Cooked string: "[^"]*" # also processes escape sequences
+   /// Raw string:    '[^']*'
+   fn lex_string(&mut self, format_string_kind: Option<StringKind>) -> CompileResult<'src> {
+-    let format = format_string_kind.is_some()
+-      || self.tokens.last().is_some_and(|token| {
+-        token.kind == TokenKind::Identifier && token.lexeme() == Keyword::F.lexeme()
+-      });
+-
+     let kind = if let Some(kind) = format_string_kind {
+       self.presume_str(Self::INTERPOLATION_END)?;
+       kind
+@@ -849,6 +844,12 @@ impl<'src> Lexer<'src> {
+       kind
+     };
+ 
++    let format = format_string_kind.is_some()
++      || kind.delimiter != StringDelimiter::Backtick
++        && self.tokens.last().is_some_and(|token| {
++          token.kind == TokenKind::Identifier && token.lexeme() == Keyword::F.lexeme()
++        });
++
+     let mut escape = false;
+ 
+     loop {

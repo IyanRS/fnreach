@@ -1,0 +1,140 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 4b606342..114cb8a2 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -71,6 +71,7 @@ unreachable_pub = "deny"
+ all = { level = "deny", priority = -1 }
+ arbitrary_source_item_ordering = "deny"
+ enum_glob_use = "allow"
++format-push-string = "allow"
+ ignore_without_reason = "allow"
+ needless_pass_by_value = "allow"
+ pedantic = { level = "deny", priority = -1 }
+diff --git a/src/justfile.rs b/src/justfile.rs
+index d659a8b5..0ab6c79f 100644
+--- a/src/justfile.rs
++++ b/src/justfile.rs
+@@ -200,15 +200,20 @@ impl<'src> Justfile<'src> {
+         let mut variable_references = HashSet::new();
+ 
+         let mut stack = Vec::new();
++        let mut visited = HashSet::new();
+ 
+         for invocation in &invocations {
+-          stack.push(invocation.recipe);
++          if visited.insert(invocation.recipe.number) {
++            stack.push(invocation.recipe);
++          }
+         }
+ 
+         while let Some(recipe) = stack.pop() {
+           variable_references.extend(&recipe.variable_references);
+           for dependency in &recipe.dependencies {
+-            stack.push(&dependency.recipe);
++            if visited.insert(dependency.recipe.number) {
++              stack.push(&dependency.recipe);
++            }
+           }
+         }
+ 
+diff --git a/src/numerator.rs b/src/numerator.rs
+index 8909bce3..aab7c2db 100644
+--- a/src/numerator.rs
++++ b/src/numerator.rs
+@@ -1,15 +1,27 @@
+ use super::*;
+ 
+-pub(crate) struct Numerator(u32);
++pub(crate) struct Numerator {
++  bindings: u32,
++  recipes: u32,
++}
+ 
+ impl Numerator {
+   pub(crate) fn new() -> Self {
+-    Self(constants().len().try_into().unwrap())
++    Self {
++      bindings: constants().len().try_into().unwrap(),
++      recipes: 0,
++    }
++  }
++
++  pub(crate) fn next_binding(&mut self) -> Number {
++    let id = self.bindings;
++    self.bindings += 1;
++    Number(id)
+   }
+ 
+-  pub(crate) fn next(&mut self) -> Number {
+-    let id = self.0;
+-    self.0 += 1;
++  pub(crate) fn next_recipe(&mut self) -> Number {
++    let id = self.recipes;
++    self.recipes += 1;
+     Number(id)
+   }
+ 
+diff --git a/src/parser.rs b/src/parser.rs
+index abd2a635..ae97c137 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -640,7 +640,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+ 
+     let mut parameters = Vec::new();
+     while !self.next_is(ParenR) {
+-      parameters.push((self.parse_name()?, self.numerator.next()));
++      parameters.push((self.parse_name()?, self.numerator.next_binding()));
+       if !self.accepted(Comma)? {
+         break;
+       }
+@@ -681,7 +681,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+       export,
+       file_depth: self.file_depth,
+       name,
+-      number: self.numerator.next(),
++      number: self.numerator.next_binding(),
+       prelude: false,
+       private: private || name.lexeme().starts_with('_'),
+       value,
+@@ -1422,6 +1422,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+       import_offsets: self.import_offsets.clone(),
+       module_path: None,
+       name,
++      number: self.numerator.next_recipe(),
+       parameters: positional.into_iter().chain(variadic).collect(),
+       priors,
+       private,
+@@ -1492,7 +1493,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+       min: min.map(|(_key, min)| min),
+       multiple,
+       name,
+-      number: self.numerator.next(),
++      number: self.numerator.next_binding(),
+       pattern,
+       short,
+       value,
+diff --git a/src/recipe.rs b/src/recipe.rs
+index 9ffdb68f..b2567a24 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -14,6 +14,8 @@ pub(crate) struct Recipe<'src, D = Dependency<'src>> {
+   #[serde(skip)]
+   pub(crate) module_path: Option<Modulepath>,
+   pub(crate) name: Name<'src>,
++  #[serde(skip)]
++  pub(crate) number: Number,
+   pub(crate) parameters: Vec<Parameter<'src>>,
+   pub(crate) priors: usize,
+   pub(crate) private: bool,
+diff --git a/src/unresolved_recipe.rs b/src/unresolved_recipe.rs
+index f4280ebd..62ea9274 100644
+--- a/src/unresolved_recipe.rs
++++ b/src/unresolved_recipe.rs
+@@ -222,6 +222,7 @@ impl<'src> UnresolvedRecipe<'src> {
+       import_offsets: self.import_offsets,
+       module_path: Some(modulepath.clone()),
+       name: self.name,
++      number: self.number,
+       parameters: self.parameters,
+       priors: self.priors,
+       private: self.private,

@@ -1,0 +1,18 @@
+{
+  "id": "just-253f72f42a",
+  "repo": "casey/just",
+  "commit": "253f72f42adaa218a3bbd32ad0ab6658f8d52145",
+  "parent": "9db79a9ccee93b9c78f69955e17585c81c0ea2f7",
+  "date": "2026-07-11",
+  "title": "Accept override paths containing module aliases",
+  "pr": 3652,
+  "src_files": [
+    "src/compiler.rs"
+  ],
+  "test_files": [
+    "tests/overrides.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

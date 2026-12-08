@@ -1,0 +1,314 @@
+diff --git a/README.md b/README.md
+index 5dfceebd..418f4081 100644
+--- a/README.md
++++ b/README.md
+@@ -4128,7 +4128,7 @@ and skip the invocation.
+ 
+ Input files can be provided with `[cache(inputs = FILES)]`, where `FILES` is an
+ expression that is evaluated with recipe arguments in scope and whose evaluated
+-elements are paths. Pahts may be absolute or relative to the recipe's working
++elements are paths. Paths may be absolute or relative to the recipe's working
+ directory.
+ 
+ Each input file is hashed with BLAKE3 and added to the `inputs` cache key,
+@@ -4151,6 +4151,36 @@ build:
+   cc lib.c main.c -o main
+ ```
+ 
++#### Output Files
++
++Output files can be provided with `[cache(outputs = FILES)]`, where `FILES` is
++an expression that is evaluated with recipe arguments in scope and whose
++evaluated elements are paths. Paths may be absolute or relative to the recipe's
++working directory.
++
++Outputs are not part of the cache key.
++
++All output files must exist for an invocation to be skipped, and after an
++invocation runs successfully, it is an error if any output file does not exist.
++
++In this example, `build` re-runs whenever `main` is missing, and errors if it
++runs without producing `main`:
++
++```just
++set unstable
++set lists
++
++[script]
++[cache(inputs = ["lib.c", "main.c"], outputs = "main")]
++build:
++  cc lib.c main.c -o main
++
++clean:
++  rm -f main
++```
++
++This forces `build` to re-run if `main` is deleted by `clean`.
++
+ #### Friendly Admonitions
+ 
+ `just` will happily skip cached recipes, but it is your responsibility to make
+diff --git a/src/attribute.rs b/src/attribute.rs
+index 95f5d719..215d3c69 100644
+--- a/src/attribute.rs
++++ b/src/attribute.rs
+@@ -25,6 +25,7 @@ pub(crate) enum Attribute<'src> {
+   },
+   Cache {
+     inputs: Option<Expression<'src>>,
++    outputs: Option<Expression<'src>>,
+   },
+   Confirm(Option<Expression<'src>>),
+   Continue(BTreeSet<Signal>),
+@@ -267,6 +268,8 @@ impl<'src> Attribute<'src> {
+       AttributeDiscriminant::Cache => Self::Cache {
+         inputs: Self::remove_required(&mut keyword_arguments, "inputs")?
+           .map(|(_key, expression)| expression),
++        outputs: Self::remove_required(&mut keyword_arguments, "outputs")?
++          .map(|(_key, expression)| expression),
+       },
+       AttributeDiscriminant::Continue => Self::Continue(
+         arguments
+@@ -415,7 +418,6 @@ impl Display for Attribute<'_> {
+         write!(f, ")")?;
+       }
+       Self::Android
+-      | Self::Cache { inputs: None }
+       | Self::Confirm(None)
+       | Self::Default
+       | Self::Doc(None)
+@@ -436,9 +438,18 @@ impl Display for Attribute<'_> {
+       | Self::Shell
+       | Self::Unix
+       | Self::Windows => {}
+-      Self::Cache {
+-        inputs: Some(inputs),
+-      } => write!(f, "(inputs={inputs})")?,
++      Self::Cache { inputs, outputs } => {
++        let mut arguments = Vec::new();
++        if let Some(inputs) = inputs {
++          arguments.push(format!("inputs={inputs}"));
++        }
++        if let Some(outputs) = outputs {
++          arguments.push(format!("outputs={outputs}"));
++        }
++        if !arguments.is_empty() {
++          write!(f, "({})", arguments.join(", "))?;
++        }
++      }
+       Self::Confirm(Some(argument)) | Self::WorkingDirectory(argument) => {
+         write!(f, "({argument})")?;
+       }
+diff --git a/src/cache.rs b/src/cache.rs
+index c7f89b72..9c6218f0 100644
+--- a/src/cache.rs
++++ b/src/cache.rs
+@@ -8,7 +8,11 @@ pub(crate) struct Cache {
+ }
+ 
+ impl Cache {
+-  pub(crate) fn status(&self, key: CacheKey) -> RunResult<'static, CacheStatus> {
++  pub(crate) fn status(
++    &self,
++    key: CacheKey,
++    outputs: &BTreeMap<String, PathBuf>,
++  ) -> RunResult<'static, CacheStatus> {
+     let mut hasher = blake3::Hasher::new();
+ 
+     serde_json::to_writer(&mut hasher, &key)
+@@ -33,13 +37,17 @@ impl Cache {
+ 
+     file.lock().map_err(context)?;
+ 
+-    let len = file.metadata().map_err(context)?.len();
++    if file.metadata().map_err(context)?.len() == 0 {
++      return Ok(CacheStatus::Miss(CacheEntry { file, path }));
++    }
+ 
+-    if len > 0 {
+-      Ok(CacheStatus::Hit)
+-    } else {
+-      Ok(CacheStatus::Miss(CacheEntry { file, path }))
++    for output in outputs.values() {
++      if !filesystem::exists(output)? {
++        return Ok(CacheStatus::Miss(CacheEntry { file, path }));
++      }
+     }
++
++    Ok(CacheStatus::Hit)
+   }
+ 
+   pub(crate) fn new(search: &Search) -> Self {
+@@ -63,20 +71,14 @@ impl Cache {
+     Ok(self.path.join(format!("{key}.json")))
+   }
+ 
+-  pub(crate) fn inputs<'src>(
+-    context: &ExecutionContext,
++  pub(crate) fn inputs(
+     value: Value,
+-    working_directory: Option<&Path>,
+-  ) -> RunResult<'src, BTreeMap<String, blake3::Hash>> {
+-    let base = match working_directory {
+-      Some(working_directory) => working_directory.to_owned(),
+-      None => context.working_directory(),
+-    };
+-
++    working_directory: &Path,
++  ) -> RunResult<'static, BTreeMap<String, blake3::Hash>> {
+     let mut inputs = BTreeMap::new();
+ 
+     for input in value.elements() {
+-      let path = base.join(input);
++      let path = working_directory.join(input);
+ 
+       let metadata = match fs::metadata(&path) {
+         Ok(metadata) => metadata,
+diff --git a/src/error.rs b/src/error.rs
+index 79058a17..6a12feb8 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -33,6 +33,10 @@ pub(crate) enum Error<'src> {
+   CacheKeySerialize {
+     source: serde_json::Error,
+   },
++  CacheOutputMissing {
++    recipe: &'src str,
++    output: String,
++  },
+   ChooserInvoke {
+     shell_binary: String,
+     shell_arguments: String,
+@@ -501,6 +505,12 @@ impl ColorDisplay for Error<'_> {
+         write!(f, "cache input does not exist: `{}`", path.display())?;
+       }
+       CacheKeySerialize { source } => write!(f, "failed to serialize cache key: {source}")?,
++      CacheOutputMissing { recipe, output } => {
++        write!(
++          f,
++          "recipe `{recipe}` failed to create cache output `{output}`",
++        )?;
++      }
+       ChooserInvoke {
+         shell_binary,
+         shell_arguments,
+diff --git a/src/filesystem.rs b/src/filesystem.rs
+index 6a6d27c8..b39ad106 100644
+--- a/src/filesystem.rs
++++ b/src/filesystem.rs
+@@ -1,5 +1,21 @@
+ use super::*;
+ 
++pub(crate) fn exists(path: &Path) -> RunResult<'static, bool> {
++  match path.metadata() {
++    Ok(_) => Ok(true),
++    Err(source) => {
++      if source.kind() == io::ErrorKind::NotFound {
++        Ok(false)
++      } else {
++        Err(Error::FilesystemIo {
++          path: path.into(),
++          source,
++        })
++      }
++    }
++  }
++}
++
+ pub(crate) fn is_file(path: &Path) -> RunResult<'static, bool> {
+   match path.metadata() {
+     Ok(metadata) => Ok(metadata.is_file()),
+diff --git a/src/recipe.rs b/src/recipe.rs
+index 7dc09e11..76e1f727 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -564,20 +564,41 @@ impl<'src> Recipe<'src> {
+         .insert(name.clone(), Some(value.clone()));
+     }
+ 
+-    let entry = if self.attributes.contains(AttributeDiscriminant::Cache) {
+-      let Some(Attribute::Cache { inputs }) = self.attributes.get(AttributeDiscriminant::Cache)
++    let (entry, outputs) = if self.attributes.contains(AttributeDiscriminant::Cache) {
++      let Some(Attribute::Cache { inputs, outputs }) =
++        self.attributes.get(AttributeDiscriminant::Cache)
+       else {
+         unreachable!()
+       };
+ 
++      let working_directory = match &working_directory {
++        Some(working_directory) => working_directory.to_owned(),
++        None => context.working_directory(),
++      };
++
+       let inputs = inputs
+         .as_ref()
+         .map(|inputs| {
+           let inputs = evaluator.evaluate_value(inputs)?;
+-          Cache::inputs(context, inputs, working_directory.as_deref())
++          Cache::inputs(inputs, &working_directory)
+         })
+         .transpose()?;
+ 
++      let outputs = outputs
++        .as_ref()
++        .map(|outputs| -> RunResult<BTreeMap<String, PathBuf>> {
++          let outputs = evaluator.evaluate_value(outputs)?;
++          Ok(
++            outputs
++              .into_elements()
++              .into_iter()
++              .map(|output| (output.clone(), working_directory.join(output)))
++              .collect(),
++          )
++        })
++        .transpose()?
++        .unwrap_or_default();
++
+       let key = CacheKey {
+         body: &evaluated_lines,
+         environment: &environment,
+@@ -587,10 +608,10 @@ impl<'src> Recipe<'src> {
+           .takes_positional_arguments(&context.module.settings)
+           .then_some(positional),
+         recipe: self.recipe_path(),
+-        working_directory: working_directory.as_deref(),
++        working_directory: Some(&working_directory),
+       };
+ 
+-      match cache.status(key)? {
++      let entry = match cache.status(key, &outputs)? {
+         CacheStatus::Hit => {
+           if config.verbosity.loquacious() {
+             eprintln!(
+@@ -605,10 +626,12 @@ impl<'src> Recipe<'src> {
+           }
+           return Ok(());
+         }
+-        CacheStatus::Miss(entry) => Some(entry),
+-      }
++        CacheStatus::Miss(entry) => entry,
++      };
++
++      (Some(entry), outputs)
+     } else {
+-      None
++      (None, BTreeMap::new())
+     };
+ 
+     let tempdir = context.tempdir(self)?;
+@@ -685,6 +708,15 @@ impl<'src> Recipe<'src> {
+       }
+     }
+ 
++    for (output, path) in outputs {
++      if !filesystem::exists(&path)? {
++        return Err(Error::CacheOutputMissing {
++          recipe: self.name(),
++          output,
++        });
++      }
++    }
++
+     if let Some(entry) = entry {
+       entry.save()?;
+     }

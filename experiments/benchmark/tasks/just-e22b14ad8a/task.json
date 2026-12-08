@@ -1,0 +1,19 @@
+{
+  "id": "just-e22b14ad8a",
+  "repo": "casey/just",
+  "commit": "e22b14ad8aecbb694fb722b23e5d01e96cb8934f",
+  "parent": "d268aad156866b0cd83de8f18b1bb8ce6e9adad1",
+  "date": "2026-07-11",
+  "title": "Truncate cache entry before writing",
+  "pr": 3603,
+  "src_files": [
+    "src/cache_lock.rs",
+    "src/lib.rs"
+  ],
+  "test_files": [
+    "tests/cache.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

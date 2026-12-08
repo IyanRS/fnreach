@@ -1,0 +1,72 @@
+diff --git a/src/error.rs b/src/error.rs
+index 1e87d7df..943d968d 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -336,6 +336,7 @@ pub(crate) enum Error<'src> {
+   },
+   UnknownSubmodule {
+     path: String,
++    suggestion: Option<Suggestion<'src>>,
+   },
+   UnstableFeature {
+     unstable_feature: UnstableFeature,
+@@ -448,7 +449,8 @@ impl<'src> Error<'src> {
+     match self {
+       Self::EvalUnknownSubmodule { suggestion, .. }
+       | Self::EvalUnknownSubmoduleOrVariable { suggestion, .. }
+-      | Self::UnknownRecipe { suggestion, .. } => suggestion.as_ref(),
++      | Self::UnknownRecipe { suggestion, .. }
++      | Self::UnknownSubmodule { suggestion, .. } => suggestion.as_ref(),
+       _ => None,
+     }
+   }
+@@ -1086,7 +1088,7 @@ impl ColorDisplay for Error<'_> {
+       UnknownRecipe { recipe, .. } => {
+         write!(f, "justfile does not contain recipe `{recipe}`")?;
+       }
+-      UnknownSubmodule { path } => {
++      UnknownSubmodule { path, .. } => {
+         write!(f, "justfile does not contain submodule `{path}`")?;
+       }
+       UnstableFeature { unstable_feature } => {
+diff --git a/src/invocation_parser.rs b/src/invocation_parser.rs
+index 314625d0..37da8a02 100644
+--- a/src/invocation_parser.rs
++++ b/src/invocation_parser.rs
+@@ -278,6 +278,7 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+         if modulepath && i + 1 < args.len() {
+           return Err(Error::UnknownSubmodule {
+             path: path.join("::"),
++            suggestion: current.suggest_submodule(arg),
+           });
+         }
+ 
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index 5619fef2..e00f9e6e 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -610,7 +610,7 @@ impl Subcommand {
+     Ok(())
+   }
+ 
+-  fn list(config: &Config, root: &Justfile, path: &Modulepath) -> RunResult<'static> {
++  fn list<'src>(config: &Config, root: &Justfile<'src>, path: &Modulepath) -> RunResult<'src> {
+     let mut module = root;
+ 
+     for name in &path.components {
+@@ -625,6 +625,7 @@ impl Subcommand {
+       } else {
+         return Err(Error::UnknownSubmodule {
+           path: path.to_string(),
++          suggestion: module.suggest_submodule(name),
+         });
+       }
+     }
+@@ -1073,6 +1074,7 @@ impl Subcommand {
+       } else {
+         return Err(Error::UnknownSubmodule {
+           path: path.to_string(),
++          suggestion: module.suggest_submodule(name),
+         });
+       }
+     }

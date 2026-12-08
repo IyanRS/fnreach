@@ -1,0 +1,48 @@
+diff --git a/src/analyzer.rs b/src/analyzer.rs
+index d3bc425b..d2a7b1a7 100644
+--- a/src/analyzer.rs
++++ b/src/analyzer.rs
+@@ -284,10 +284,9 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+             return Err(
+               recipe
+                 .name
+-                .error(InvalidAttribute {
+-                  item_kind: "recipe",
+-                  item_name: recipe.name.lexeme(),
++                .error(InvalidShellRecipeAttribute {
+                   attribute: Box::new(attribute.clone()),
++                  recipe: recipe.name.lexeme(),
+                 })
+                 .into(),
+             );
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index ead9c43a..c3a5965c 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -254,6 +254,11 @@ impl Display for CompileError<'_> {
+           _ => character.escape_default().collect(),
+         }
+       ),
++      InvalidShellRecipeAttribute { attribute, recipe } => write!(
++        f,
++        "shell recipe `{recipe}` has script recipe attribute `{}`",
++        attribute.name(),
++      ),
+       InvalidSignal { signal } => write!(
+         f,
+         "invalid signal `{signal}`: expected `SIGHUP`, `SIGINT`, or `SIGQUIT`"
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index 39695dd1..7cd7a38e 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -119,6 +119,10 @@ pub(crate) enum CompileErrorKind<'src> {
+   InvalidEscapeSequence {
+     character: char,
+   },
++  InvalidShellRecipeAttribute {
++    attribute: Box<Attribute<'src>>,
++    recipe: &'src str,
++  },
+   InvalidSignal {
+     signal: String,
+   },

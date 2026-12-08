@@ -1,0 +1,38 @@
+{
+  "id": "just-c7f3757bc5",
+  "repo": "casey/just",
+  "commit": "c7f3757bc5ad00958a70592d5be47962ef9b9199",
+  "parent": "af477e1ff49446a6fc5515fc8eb6679692b53f47",
+  "date": "2026-06-13",
+  "title": "Allow conditions to be used in arbitrary expressions",
+  "pr": 3387,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/ast.rs",
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/condition.rs",
+    "src/evaluator.rs",
+    "src/expression.rs",
+    "src/lib.rs",
+    "src/node.rs",
+    "src/parser.rs",
+    "src/references.rs",
+    "src/tree.rs",
+    "src/value.rs"
+  ],
+  "test_files": [
+    "tests/booleans.rs",
+    "tests/comparison.rs",
+    "tests/conditional.rs",
+    "tests/ignore_comments.rs",
+    "tests/lib.rs",
+    "tests/shell_expansion.rs"
+  ],
+  "other_files": [
+    "GRAMMAR.md",
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

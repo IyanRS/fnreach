@@ -1,0 +1,18 @@
+{
+  "id": "just-3612162933",
+  "repo": "casey/just",
+  "commit": "3612162933dd0efeea1195de936908d3815b1820",
+  "parent": "619c893b5f6e56eebe449cedbb0853b36f86d0ca",
+  "date": "2026-07-11",
+  "title": "Use recipe path in usage hint",
+  "pr": 3635,
+  "src_files": [
+    "src/error.rs"
+  ],
+  "test_files": [
+    "tests/modules.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

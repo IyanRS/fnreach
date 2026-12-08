@@ -1,0 +1,13 @@
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index 66053fe6..b3442084 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -278,7 +278,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+       assignments: Some(&context.module.assignments),
+       context: Some(context),
+       env: BTreeMap::new(),
+-      is_dependency: false,
++      is_dependency: self.is_dependency,
+       non_const_assignments: Table::new(),
+       overrides: self.overrides,
+       recursion_depth,

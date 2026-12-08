@@ -1,0 +1,22 @@
+{
+  "id": "just-b37224e5fc",
+  "repo": "casey/just",
+  "commit": "b37224e5fc793eff755ce319a6df805ead967dae",
+  "parent": "e1e368160cef5d5c34d7649e7e3e1f30ad47f427",
+  "date": "2026-07-06",
+  "title": "Add `num_jobs()` function",
+  "pr": 3537,
+  "src_files": [
+    "src/function.rs",
+    "src/list_feature.rs",
+    "src/parser.rs"
+  ],
+  "test_files": [
+    "tests/functions.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

@@ -1,0 +1,47 @@
+diff --git a/src/attribute.rs b/src/attribute.rs
+index b52bd769..9762b7b3 100644
+--- a/src/attribute.rs
++++ b/src/attribute.rs
+@@ -353,6 +353,11 @@ impl<'src> Attribute<'src> {
+             parameter: arg.cooked.clone(),
+           }));
+         }
++        if pattern_property.is_some() {
++          return Err(key.error(CompileErrorKind::FlagAndPatternArgAttribute {
++            parameter: arg.cooked.clone(),
++          }));
++        }
+         Ok(*key)
+       })
+       .transpose()?;
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index e9031137..1202fb1f 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -200,6 +200,12 @@ impl Display for CompileError<'_> {
+       ExtraneousAttributes { count } => {
+         write!(f, "extraneous {}", Count::unnumbered("attribute", count))
+       }
++      FlagAndPatternArgAttribute { parameter } => {
++        write!(
++          f,
++          "argument `{parameter}` may not have both `flag` and `pattern` attributes"
++        )
++      }
+       FlagAndValueArgAttribute { parameter } => {
+         write!(
+           f,
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index f812e326..c7312a4b 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -104,6 +104,9 @@ pub(crate) enum CompileErrorKind<'src> {
+   ExtraneousAttributes {
+     count: usize,
+   },
++  FlagAndPatternArgAttribute {
++    parameter: String,
++  },
+   FlagAndValueArgAttribute {
+     parameter: String,
+   },

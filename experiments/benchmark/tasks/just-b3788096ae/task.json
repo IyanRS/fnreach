@@ -1,0 +1,18 @@
+{
+  "id": "just-b3788096ae",
+  "repo": "casey/just",
+  "commit": "b3788096aed2a86e1da7f68d4ffe44986c309733",
+  "parent": "91b5b99d3358fdebb3682aa12dba5675c656aa4d",
+  "date": "2026-07-07",
+  "title": "Skip private modules when choosing",
+  "pr": 3557,
+  "src_files": [
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/choose.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

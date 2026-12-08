@@ -1,0 +1,34 @@
+{
+  "id": "just-8da6a8e013",
+  "repo": "casey/just",
+  "commit": "8da6a8e01361a4189b1ad64a08f8583bc5e36d9e",
+  "parent": "62bc0996aadd2575d75ff50c40045a611e024889",
+  "date": "2026-06-12",
+  "title": "Add `set lists`",
+  "pr": 3372,
+  "src_files": [
+    "src/command_ext.rs",
+    "src/evaluator.rs",
+    "src/function.rs",
+    "src/justfile.rs",
+    "src/keyword.rs",
+    "src/node.rs",
+    "src/parser.rs",
+    "src/setting.rs",
+    "src/settings.rs",
+    "src/unstable_feature.rs",
+    "src/value.rs"
+  ],
+  "test_files": [
+    "tests/json.rs",
+    "tests/lib.rs",
+    "tests/lists.rs",
+    "tests/unstable.rs"
+  ],
+  "other_files": [
+    "GRAMMAR.md",
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

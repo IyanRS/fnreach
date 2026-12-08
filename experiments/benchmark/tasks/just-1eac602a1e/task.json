@@ -1,0 +1,35 @@
+{
+  "id": "just-1eac602a1e",
+  "repo": "casey/just",
+  "commit": "1eac602a1e8b8602d8e7955ba925011f5c64bb69",
+  "parent": "d7c2000b47223ffa5d2709a147f13dfb9b6cfe95",
+  "date": "2026-06-23",
+  "title": "Remove temptree dependency",
+  "pr": 3473,
+  "src_files": [
+    "src/compiler.rs"
+  ],
+  "test_files": [
+    "tests/choose.rs",
+    "tests/dotenv.rs",
+    "tests/edit.rs",
+    "tests/fallback.rs",
+    "tests/format.rs",
+    "tests/functions.rs",
+    "tests/imports.rs",
+    "tests/init.rs",
+    "tests/lib.rs",
+    "tests/no_cd.rs",
+    "tests/search.rs",
+    "tests/shell.rs",
+    "tests/tempdir.rs",
+    "tests/test.rs",
+    "tests/working_directory.rs"
+  ],
+  "other_files": [
+    "Cargo.lock",
+    "Cargo.toml"
+  ],
+  "stratum": "1",
+  "status": "candidate"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "just-8b4f505a5f",
+  "repo": "casey/just",
+  "commit": "8b4f505a5f80b0e4aea8ce487b0a15aa2349f0ab",
+  "parent": "f9c974b2230c19de5ae0e61b362785001c4f13cf",
+  "date": "2026-07-26",
+  "title": "Add `[timestamp]` recipe attribute",
+  "pr": 3680,
+  "src_files": [
+    "src/attribute.rs",
+    "src/config.rs",
+    "src/recipe.rs",
+    "src/unresolved_recipe.rs"
+  ],
+  "test_files": [
+    "tests/timestamps.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

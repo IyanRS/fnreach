@@ -1,0 +1,20 @@
+{
+  "id": "just-91993c57b4",
+  "repo": "casey/just",
+  "commit": "91993c57b41776bcea04cf2857826c293d045b4d",
+  "parent": "7ae4ac6f793fdbf70398bc7e2516955b0b6d903b",
+  "date": "2026-06-29",
+  "title": "Add stream gates to `style()`",
+  "pr": 3503,
+  "src_files": [
+    "src/function.rs"
+  ],
+  "test_files": [
+    "tests/style.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "1",
+  "status": "candidate"
+}

@@ -1,0 +1,19 @@
+{
+  "id": "just-557feb488b",
+  "repo": "casey/just",
+  "commit": "557feb488ba8bae8a585bab62c5709969e0bb0ab",
+  "parent": "231be79debffae1e3f2b4d24e43c9aca534e9aa3",
+  "date": "2026-07-07",
+  "title": "Resolve module aliases in `--show`, `--list`, and `--usage`",
+  "pr": 3580,
+  "src_files": [
+    "src/justfile.rs",
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/alias.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

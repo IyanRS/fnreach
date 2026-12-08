@@ -1,0 +1,193 @@
+diff --git a/src/config.rs b/src/config.rs
+index b6e4a5ff..eae30c23 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -151,12 +151,13 @@ impl Config {
+     }
+   }
+ 
+-  pub(crate) fn timestamp(&self) -> Option<String> {
+-    self.timestamp.then(|| {
+-      chrono::Local::now()
+-        .format(&self.timestamp_format)
+-        .to_string()
+-    })
++  pub(crate) fn timestamp(&self) -> RunResult<'static, Option<String>> {
++    self
++      .timestamp
++      .then(|| {
++        datetime_format(chrono::Local::now(), &self.timestamp_format).map_err(Error::DatetimeFormat)
++      })
++      .transpose()
+   }
+ 
+   fn parse_override(path: &str) -> ConfigResult<(Modulepath, String)> {
+diff --git a/src/datetime_format.rs b/src/datetime_format.rs
+new file mode 100644
+index 00000000..55dbc4c6
+--- /dev/null
++++ b/src/datetime_format.rs
+@@ -0,0 +1,28 @@
++use super::*;
++
++pub(crate) fn datetime_format<T>(
++  datetime: DateTime<T>,
++  format: &str,
++) -> Result<String, DatetimeFormatError>
++where
++  T: TimeZone,
++  T::Offset: Display,
++{
++  let items = StrftimeItems::new(format)
++    .parse()
++    .map_err(|source| DatetimeFormatError::Parse {
++      format: format.into(),
++      source,
++    })?;
++
++  let mut result = String::new();
++
++  datetime
++    .format_with_items(items.iter())
++    .write_to(&mut result)
++    .map_err(|fmt::Error| DatetimeFormatError::Format {
++      format: format.into(),
++    })?;
++
++  Ok(result)
++}
+diff --git a/src/datetime_format_error.rs b/src/datetime_format_error.rs
+new file mode 100644
+index 00000000..1e7ef9ab
+--- /dev/null
++++ b/src/datetime_format_error.rs
+@@ -0,0 +1,25 @@
++use super::*;
++
++#[derive(Debug)]
++pub(crate) enum DatetimeFormatError {
++  Format {
++    format: String,
++  },
++  Parse {
++    format: String,
++    source: chrono::ParseError,
++  },
++}
++
++impl Display for DatetimeFormatError {
++  fn fmt(&self, f: &mut Formatter) -> fmt::Result {
++    match self {
++      Self::Format { format } => {
++        write!(f, "failed to format time with format string `{format}`")
++      }
++      Self::Parse { source, format } => {
++        write!(f, "failed to parse time format string `{format}`: {source}")
++      }
++    }
++  }
++}
+diff --git a/src/error.rs b/src/error.rs
+index f84abde1..2fbcd938 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -111,6 +111,7 @@ pub(crate) enum Error<'src> {
+     recipe: &'src str,
+     output_error: OutputError,
+   },
++  DatetimeFormat(DatetimeFormatError),
+   DefaultRecipeRequiresArguments {
+     recipe: &'src str,
+     min_arguments: usize,
+@@ -700,6 +701,7 @@ impl ColorDisplay for Error<'_> {
+           "cygpath successfully translated recipe `{recipe}` shebang interpreter path, but output was not utf8: {utf8_error}",
+         )?,
+       },
++      DatetimeFormat(source) => write!(f, "{source}")?,
+       DefaultRecipeRequiresArguments {
+         recipe,
+         min_arguments,
+diff --git a/src/function.rs b/src/function.rs
+index f909d981..884c511b 100644
+--- a/src/function.rs
++++ b/src/function.rs
+@@ -293,25 +293,11 @@ fn dir(name: &'static str, f: fn() -> Option<PathBuf>) -> StringResult {
+ }
+ 
+ fn datetime(_context: Context, format: &str) -> StringResult {
+-  Ok(
+-    chrono::Local::now()
+-      .format_with_items(datetime_parse(format)?.iter())
+-      .to_string(),
+-  )
+-}
+-
+-fn datetime_parse(format: &str) -> Result<Vec<chrono::format::Item>, String> {
+-  chrono::format::StrftimeItems::new(format)
+-    .parse()
+-    .map_err(|err| format!("invalid format string `{format}`: {err}"))
++  datetime_format(Local::now(), format).map_err(|err| err.to_string())
+ }
+ 
+ fn datetime_utc(_context: Context, format: &str) -> StringResult {
+-  Ok(
+-    chrono::Utc::now()
+-      .format_with_items(datetime_parse(format)?.iter())
+-      .to_string(),
+-  )
++  datetime_format(Utc::now(), format).map_err(|err| err.to_string())
+ }
+ 
+ fn encode_uri_component(_context: Context, s: &str) -> StringResult {
+diff --git a/src/lib.rs b/src/lib.rs
+index 87c968e4..dea3b319 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -37,6 +37,8 @@ pub(crate) use {
+     const_eval_error::ConstEvalError,
+     constants::constants,
+     count::Count,
++    datetime_format::datetime_format,
++    datetime_format_error::DatetimeFormatError,
+     delimiter::Delimiter,
+     dependency::Dependency,
+     dependency_argument::DependencyArgument,
+@@ -136,6 +138,7 @@ pub(crate) use {
+     which::which,
+   },
+   camino::Utf8Path,
++  chrono::{DateTime, Local, TimeZone, Utc, format::StrftimeItems},
+   clap::{CommandFactory, FromArgMatches, Parser as _, ValueEnum},
+   clap_complete::{ArgValueCompleter, CompletionCandidate, PathCompleter, engine::ValueCompleter},
+   digest_io::HashWriter,
+@@ -251,6 +254,8 @@ mod const_error;
+ mod const_eval_error;
+ mod constants;
+ mod count;
++mod datetime_format;
++mod datetime_format_error;
+ mod delimiter;
+ mod dependency;
+ mod dependency_argument;
+diff --git a/src/recipe.rs b/src/recipe.rs
+index 3b654045..fb06185f 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -340,7 +340,7 @@ impl<'src> Recipe<'src> {
+         }
+         .stderr();
+ 
+-        if let Some(timestamp) = config.timestamp() {
++        if let Some(timestamp) = config.timestamp()? {
+           eprint!("[{}] ", color.paint(&timestamp));
+         }
+ 
+@@ -442,7 +442,7 @@ impl<'src> Recipe<'src> {
+   ) -> RunResult<'src> {
+     let config = &context.config;
+ 
+-    if let Some(timestamp) = config.timestamp() {
++    if let Some(timestamp) = config.timestamp()? {
+       let color = if config.highlight {
+         config.color.command(config.command_color)
+       } else {

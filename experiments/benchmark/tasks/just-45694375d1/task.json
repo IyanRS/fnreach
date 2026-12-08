@@ -1,0 +1,20 @@
+{
+  "id": "just-45694375d1",
+  "repo": "casey/just",
+  "commit": "45694375d199a95a959d33710f6de3d0d24a5ecf",
+  "parent": "3c46015c64e4d39f2b805965cecee78947bb80a1",
+  "date": "2026-07-11",
+  "title": "Trim and ignore empty doc comments",
+  "pr": 3612,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/parser.rs",
+    "src/unresolved_recipe.rs"
+  ],
+  "test_files": [
+    "tests/list.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

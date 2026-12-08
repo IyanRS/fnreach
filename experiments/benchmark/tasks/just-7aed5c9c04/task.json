@@ -1,0 +1,22 @@
+{
+  "id": "just-7aed5c9c04",
+  "repo": "casey/just",
+  "commit": "7aed5c9c04d6c6516e525b7801b8b9e0ce24500a",
+  "parent": "5d5742cbcc50f19c99c356bc7e085acaa5f4665d",
+  "date": "2026-09-26",
+  "title": "Allow `--working-directory` without `--justfile`",
+  "pr": 3720,
+  "src_files": [
+    "src/arguments.rs",
+    "src/config.rs",
+    "src/search.rs",
+    "src/search_config.rs"
+  ],
+  "test_files": [
+    "tests/init.rs",
+    "tests/working_directory.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

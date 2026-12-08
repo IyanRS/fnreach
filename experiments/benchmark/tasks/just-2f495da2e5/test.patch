@@ -1,0 +1,21 @@
+diff --git a/tests/completions.rs b/tests/completions.rs
+index ef6dfb79..3278a43f 100644
+--- a/tests/completions.rs
++++ b/tests/completions.rs
+@@ -427,6 +427,16 @@ fn usage_recipes() {
+     .success();
+ }
+ 
++#[test]
++fn rejects_unexpected_arguments() {
++  Test::new()
++    .justfile("")
++    .args(["--completions", "bash", "extra"])
++    .stdout_regex(".*")
++    .stderr("error: `--completions` used with unexpected argument: `extra`\n")
++    .failure();
++}
++
+ #[test]
+ fn recipes_with_invalid_config() {
+   Test::new()

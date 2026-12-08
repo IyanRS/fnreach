@@ -1,0 +1,448 @@
+diff --git a/README.md b/README.md
+index 05d25d46..7b288c18 100644
+--- a/README.md
++++ b/README.md
+@@ -1019,6 +1019,18 @@ mod foo
+ alias baz := foo::bar
+ ```
+ 
++Or a module<sup>master</sup>:
++
++```justfile
++mod frontend
++
++alias f := frontend
++```
++
++```console
++$ just f build
++```
++
+ ### Settings
+ 
+ Settings control interpretation and execution. Each setting may be specified at
+diff --git a/src/analyzer.rs b/src/analyzer.rs
+index 72646fcd..6a004e93 100644
+--- a/src/analyzer.rs
++++ b/src/analyzer.rs
+@@ -302,36 +302,56 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+       deduplicated_recipes,
+     )?;
+ 
+-    let mut aliases = Table::new();
++    let mut recipe_aliases = Table::new();
++    let mut module_aliases = Table::new();
+     let mut disabled_aliases = Table::new();
+-    while let Some(alias) = self.aliases.pop() {
+-      match Resolution::resolve(
++    for alias in self.aliases.into_values() {
++      if let Some(resolution) =
++        Resolution::resolve_module(&alias.target, &absent_modules, &self.modules)
++      {
++        match resolution {
++          Resolution::Resolved(target) => {
++            module_aliases.insert(ModuleAlias {
++              attributes: alias.attributes,
++              name: alias.name,
++              target,
++            });
++          }
++          Resolution::Disabled(modules) => {
++            disabled_aliases.insert(Disabled {
++              modules,
++              name: alias.name,
++            });
++          }
++        }
++      } else if let Some(resolution) = Resolution::resolve_recipe(
+         &alias.target,
+-        &self.modules,
+         &absent_modules,
+-        &recipes,
+         &disabled_recipes,
++        &self.modules,
++        &recipes,
+       ) {
+-        Some(Resolution::Resolved(target)) => {
+-          aliases.insert(alias.resolve(target));
+-        }
+-        Some(Resolution::Disabled(modules)) => {
+-          disabled_aliases.insert(Disabled {
+-            modules,
+-            name: alias.name,
+-          });
+-        }
+-        None => {
+-          return Err(
+-            alias
+-              .name
+-              .error(UnknownAliasTarget {
+-                alias: alias.name.lexeme(),
+-                target: alias.target,
+-              })
+-              .into(),
+-          );
++        match resolution {
++          Resolution::Resolved(target) => {
++            recipe_aliases.insert(alias.resolve(target));
++          }
++          Resolution::Disabled(modules) => {
++            disabled_aliases.insert(Disabled {
++              modules,
++              name: alias.name,
++            });
++          }
+         }
++      } else {
++        return Err(
++          alias
++            .name
++            .error(UnknownAliasTarget {
++              alias: alias.name.lexeme(),
++              target: alias.target,
++            })
++            .into(),
++        );
+       }
+     }
+ 
+@@ -372,7 +392,6 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+ 
+     Ok(Justfile {
+       absent_modules,
+-      aliases,
+       assignments,
+       default,
+       disabled_aliases,
+@@ -381,10 +400,12 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+       functions,
+       groups: groups.into(),
+       loaded: loaded.into(),
++      module_aliases,
+       module_path: ast.module_path.clone(),
+       modules: self.modules,
+       name,
+       private,
++      recipe_aliases,
+       recipes,
+       settings,
+       source,
+diff --git a/src/invocation_parser.rs b/src/invocation_parser.rs
+index 738cea96..fe8d5cc0 100644
+--- a/src/invocation_parser.rs
++++ b/src/invocation_parser.rs
+@@ -266,7 +266,9 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+ 
+       if let Some(module) = current.modules.get(arg) {
+         current = module;
+-      } else if let Some(recipe) = current.get_recipe(arg) {
++      } else if let Some(alias) = current.module_aliases.get(arg) {
++        current = self.root.submodule(&alias.target).unwrap();
++      } else if let Some(recipe) = current.recipe(arg) {
+         if modulepath && i + 1 < args.len() {
+           return Err(Error::ExpectedSubmoduleButFoundRecipe {
+             path: path.join("::"),
+@@ -428,6 +430,28 @@ mod tests {
+     assert!(invocations[0].arguments.is_empty());
+   }
+ 
++  #[test]
++  fn module_alias() {
++    let tempdir = tempfile::tempdir().unwrap();
++    tempdir.write("justfile", "mod foo\nalias f := foo");
++    tempdir.write("foo.just", "bar:");
++
++    let loader = Loader::new();
++    let compilation = Compiler::compile(
++      &Config::new().unwrap(),
++      &loader,
++      &tempdir.path().join("justfile"),
++    )
++    .unwrap();
++
++    let invocations =
++      InvocationParser::parse_invocations(&compilation.justfile, &["f", "bar"]).unwrap();
++
++    assert_eq!(invocations.len(), 1);
++    assert_eq!(invocations[0].recipe.recipe_path().to_string(), "foo::bar");
++    assert!(invocations[0].arguments.is_empty());
++  }
++
+   #[test]
+   fn recipe_in_submodule_unknown() {
+     let loader = Loader::new();
+diff --git a/src/justfile.rs b/src/justfile.rs
+index f04855f3..0e727d5c 100644
+--- a/src/justfile.rs
++++ b/src/justfile.rs
+@@ -13,7 +13,6 @@ type Scopes<'src, 'run> = BTreeMap<
+ pub(crate) struct Justfile<'src> {
+   #[serde(skip)]
+   pub(crate) absent_modules: BTreeSet<String>,
+-  pub(crate) aliases: Table<'src, Alias<'src>>,
+   pub(crate) assignments: Table<'src, Assignment<'src>>,
+   #[serde(rename = "first", serialize_with = "keyed::serialize_option")]
+   pub(crate) default: Option<Arc<Recipe<'src>>>,
+@@ -27,12 +26,16 @@ pub(crate) struct Justfile<'src> {
+   pub(crate) groups: Vec<StringLiteral<'src>>,
+   #[serde(skip)]
+   pub(crate) loaded: Vec<PathBuf>,
++  #[serde(skip)]
++  pub(crate) module_aliases: Table<'src, ModuleAlias<'src>>,
+   pub(crate) module_path: Modulepath,
+   pub(crate) modules: Table<'src, Self>,
+   #[serde(skip)]
+   pub(crate) name: Option<Name<'src>>,
+   #[serde(skip)]
+   pub(crate) private: bool,
++  #[serde(rename = "aliases")]
++  pub(crate) recipe_aliases: Table<'src, Alias<'src>>,
+   pub(crate) recipes: Table<'src, Arc<Recipe<'src>>>,
+   pub(crate) settings: Settings,
+   pub(crate) source: PathBuf,
+@@ -69,7 +72,7 @@ impl<'src> Justfile<'src> {
+         })
+         .chain(
+           self
+-            .aliases
++            .recipe_aliases
+             .values()
+             .filter(|alias| alias.is_public())
+             .map(|alias| Suggestion {
+@@ -416,16 +419,17 @@ impl<'src> Justfile<'src> {
+     Ok(())
+   }
+ 
+-  pub(crate) fn get_alias(&self, name: &str) -> Option<&Alias<'src>> {
+-    self.aliases.get(name)
++  pub(crate) fn recipe_alias(&self, name: &str) -> Option<&Alias<'src>> {
++    self.recipe_aliases.get(name)
+   }
+ 
+-  pub(crate) fn get_recipe(&self, name: &str) -> Option<&Recipe<'src>> {
+-    self
+-      .recipes
+-      .get(name)
+-      .map(Arc::as_ref)
+-      .or_else(|| self.aliases.get(name).map(|alias| alias.target.as_ref()))
++  pub(crate) fn recipe(&self, name: &str) -> Option<&Recipe<'src>> {
++    self.recipes.get(name).map(Arc::as_ref).or_else(|| {
++      self
++        .recipe_aliases
++        .get(name)
++        .map(|alias| alias.target.as_ref())
++    })
+   }
+ 
+   pub(crate) fn is_submodule(&self) -> bool {
+@@ -664,7 +668,7 @@ impl<'src> Justfile<'src> {
+ 
+     let mut stack = vec![self];
+     while let Some(current) = stack.pop() {
+-      for alias in current.aliases.values() {
++      for alias in current.recipe_aliases.values() {
+         if alias.is_public() {
+           aliases.push((alias, &current.module_path));
+         }
+@@ -719,7 +723,7 @@ impl<'src> Justfile<'src> {
+ 
+ impl ColorDisplay for Justfile<'_> {
+   fn fmt(&self, f: &mut Formatter, color: Color) -> fmt::Result {
+-    let mut items = self.recipes.len() + self.assignments.len() + self.aliases.len();
++    let mut items = self.recipes.len() + self.assignments.len() + self.recipe_aliases.len();
+     for (name, assignment) in &self.assignments {
+       if assignment.export {
+         write!(f, "export ")?;
+@@ -730,7 +734,7 @@ impl ColorDisplay for Justfile<'_> {
+         write!(f, "\n\n")?;
+       }
+     }
+-    for alias in self.aliases.values() {
++    for alias in self.recipe_aliases.values() {
+       write!(f, "{alias}")?;
+       items -= 1;
+       if items != 0 {
+diff --git a/src/lib.rs b/src/lib.rs
+index 9e1e3ff6..34a90321 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -69,6 +69,7 @@ pub(crate) use {
+     list_operator::ListOperator,
+     load_dotenv::load_dotenv,
+     loader::Loader,
++    module_alias::ModuleAlias,
+     modulepath::Modulepath,
+     name::Name,
+     namepath::Namepath,
+@@ -272,6 +273,7 @@ mod list_feature;
+ mod list_operator;
+ mod load_dotenv;
+ mod loader;
++mod module_alias;
+ mod modulepath;
+ mod name;
+ mod namepath;
+diff --git a/src/module_alias.rs b/src/module_alias.rs
+new file mode 100644
+index 00000000..c6efdc80
+--- /dev/null
++++ b/src/module_alias.rs
+@@ -0,0 +1,14 @@
++use super::*;
++
++#[derive(Debug, PartialEq, Clone)]
++pub(crate) struct ModuleAlias<'src> {
++  pub(crate) attributes: AttributeSet<'src>,
++  pub(crate) name: Name<'src>,
++  pub(crate) target: Modulepath,
++}
++
++impl<'src> Keyed<'src> for ModuleAlias<'src> {
++  fn key(&self) -> &'src str {
++    self.name.lexeme()
++  }
++}
+diff --git a/src/recipe_resolver.rs b/src/recipe_resolver.rs
+index c2915a80..a4d915c6 100644
+--- a/src/recipe_resolver.rs
++++ b/src/recipe_resolver.rs
+@@ -45,7 +45,7 @@ impl<'src: 'run, 'run> RecipeResolver<'src, 'run> {
+     &mut self,
+     stack: &mut Vec<&'src str>,
+     recipe: UnresolvedRecipe<'src>,
+-  ) -> CompileResult<'src, Resolution<'src>> {
++  ) -> CompileResult<'src, Resolution<Arc<Recipe<'src>>>> {
+     if let Some(resolved) = self.resolved_recipes.get(recipe.name()) {
+       return Ok(Resolution::Resolved(Arc::clone(resolved)));
+     }
+@@ -99,17 +99,17 @@ impl<'src: 'run, 'run> RecipeResolver<'src, 'run> {
+     dependency: &UnresolvedDependency<'src>,
+     recipe: &UnresolvedRecipe<'src>,
+     stack: &mut Vec<&'src str>,
+-  ) -> CompileResult<'src, Option<Resolution<'src>>> {
++  ) -> CompileResult<'src, Option<Resolution<Arc<Recipe<'src>>>>> {
+     let name = dependency.recipe.last().lexeme();
+ 
+     if dependency.recipe.components() > 1 {
+       // recipe is in a submodule and is thus already resolved
+-      Ok(Resolution::resolve(
++      Ok(Resolution::resolve_recipe(
+         &dependency.recipe,
+-        self.modules,
+         self.absent_modules,
+-        &self.resolved_recipes,
+         &self.disabled_recipes,
++        self.modules,
++        &self.resolved_recipes,
+       ))
+     } else if let Some(resolved) = self.resolved_recipes.get(name) {
+       // recipe is the current module and has already been resolved
+diff --git a/src/resolution.rs b/src/resolution.rs
+index 9f36aa6d..614e8ddd 100644
+--- a/src/resolution.rs
++++ b/src/resolution.rs
+@@ -1,17 +1,17 @@
+ use super::*;
+ 
+-pub(crate) enum Resolution<'src> {
++pub(crate) enum Resolution<T> {
+   Disabled(BTreeSet<Modulepath>),
+-  Resolved(Arc<Recipe<'src>>),
++  Resolved(T),
+ }
+ 
+-impl<'src> Resolution<'src> {
+-  pub(crate) fn resolve<'a>(
++impl<'src> Resolution<Arc<Recipe<'src>>> {
++  pub(crate) fn resolve_recipe<'a>(
+     path: &Namepath<'src>,
+-    mut modules: &'a Table<'src, Justfile<'src>>,
+     mut absent_modules: &'a BTreeSet<String>,
+-    mut recipes: &'a Table<'src, Arc<Recipe<'src>>>,
+     mut disabled_recipes: &'a Table<'src, Disabled<'src>>,
++    mut modules: &'a Table<'src, Justfile<'src>>,
++    mut recipes: &'a Table<'src, Arc<Recipe<'src>>>,
+   ) -> Option<Self> {
+     let (name, prefix) = path.split_last();
+ 
+@@ -45,3 +45,36 @@ impl<'src> Resolution<'src> {
+     }
+   }
+ }
++
++impl<'src> Resolution<Modulepath> {
++  pub(crate) fn resolve_module<'a>(
++    path: &Namepath<'src>,
++    mut absent: &'a BTreeSet<String>,
++    mut modules: &'a Table<'src, Justfile<'src>>,
++  ) -> Option<Self> {
++    let (name, prefix) = path.split_last();
++
++    let mut walked = Vec::new();
++
++    for component in prefix {
++      let module = modules.get(component.lexeme())?;
++      modules = &module.modules;
++      absent = &module.absent_modules;
++      walked.push(component.lexeme().to_string());
++    }
++
++    let lexeme = name.lexeme();
++
++    if let Some(module) = modules.get(lexeme) {
++      Some(Self::Resolved(module.module_path.clone()))
++    } else if absent.contains(lexeme) {
++      walked.push(lexeme.to_string());
++      Some(Self::Disabled(BTreeSet::from([Modulepath {
++        components: walked,
++        spaced: false,
++      }])))
++    } else {
++      None
++    }
++  }
++}
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index ed4efad4..25f34471 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -680,7 +680,11 @@ impl Subcommand {
+       BTreeMap::new()
+     } else {
+       let mut aliases = BTreeMap::<&str, Vec<&str>>::new();
+-      for alias in module.aliases.values().filter(|alias| alias.is_public()) {
++      for alias in module
++        .recipe_aliases
++        .values()
++        .filter(|alias| alias.is_public())
++      {
+         aliases
+           .entry(alias.target.name.lexeme())
+           .or_default()
+@@ -985,9 +989,9 @@ impl Subcommand {
+ 
+     let name = path.components.last().unwrap();
+ 
+-    if let Some(alias) = module.get_alias(name) {
++    if let Some(alias) = module.recipe_alias(name) {
+       Ok((Some(alias), &alias.target))
+-    } else if let Some(recipe) = module.get_recipe(name) {
++    } else if let Some(recipe) = module.recipe(name) {
+       Ok((None, recipe))
+     } else {
+       Err(Error::UnknownRecipe {
+diff --git a/src/table.rs b/src/table.rs
+index a16e601c..cc7c18e7 100644
+--- a/src/table.rs
++++ b/src/table.rs
+@@ -25,6 +25,10 @@ impl<'key, V: Keyed<'key>> Table<'key, V> {
+     self.map.get(key)
+   }
+ 
++  pub(crate) fn into_values(self) -> btree_map::IntoValues<&'key str, V> {
++    self.map.into_values()
++  }
++
+   pub(crate) fn is_empty(&self) -> bool {
+     self.map.is_empty()
+   }

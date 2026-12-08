@@ -1,0 +1,21 @@
+{
+  "id": "just-0c527217c3",
+  "repo": "casey/just",
+  "commit": "0c527217c338797afa72dc7e00330ee92a996096",
+  "parent": "476f0ea45678d99ae826f311f336a72cb95dba6e",
+  "date": "2026-06-22",
+  "title": "Improve invalid shell recipe attribute error message",
+  "pr": 3458,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs"
+  ],
+  "test_files": [
+    "tests/attributes.rs",
+    "tests/cache.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

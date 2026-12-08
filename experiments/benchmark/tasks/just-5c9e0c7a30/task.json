@@ -1,0 +1,18 @@
+{
+  "id": "just-5c9e0c7a30",
+  "repo": "casey/just",
+  "commit": "5c9e0c7a30d1be0724b88e872533ee38b3351c8b",
+  "parent": "8159bb64a5fae0317f4628ad876c2bfae2694978",
+  "date": "2026-07-11",
+  "title": "Fix line number in error message after multi-line interpolation",
+  "pr": 3646,
+  "src_files": [
+    "src/recipe.rs"
+  ],
+  "test_files": [
+    "tests/interpolation.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

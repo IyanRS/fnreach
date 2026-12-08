@@ -1,0 +1,21 @@
+{
+  "id": "just-c2f8e8a686",
+  "repo": "casey/just",
+  "commit": "c2f8e8a6863825fefc2e69fc4d5332f6d02c9f21",
+  "parent": "0349a62c185b24afa42144b999e3124809b3345e",
+  "date": "2026-06-15",
+  "title": "Allow lists as regex operands of `=~` and `!~`",
+  "pr": 3414,
+  "src_files": [
+    "src/evaluator.rs",
+    "src/string_context.rs"
+  ],
+  "test_files": [
+    "tests/comparison.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

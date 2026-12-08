@@ -1,0 +1,19 @@
+diff --git a/src/recipe.rs b/src/recipe.rs
+index 85b2b191..bfa8b4b5 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -230,13 +230,7 @@ impl<'src> Recipe<'src> {
+       eprintln!("{prefix}#### {doc}{suffix}");
+     }
+ 
+-    let evaluator = Evaluator::new(
+-      context,
+-      BTreeMap::new(),
+-      is_dependency,
+-      Some(self.name),
+-      scope,
+-    );
++    let evaluator = Evaluator::new(context, env.clone(), is_dependency, Some(self.name), scope);
+ 
+     let start = Instant::now();
+     let result = if self.is_script(&context.module.settings) {

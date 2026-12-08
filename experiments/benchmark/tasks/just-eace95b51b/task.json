@@ -1,0 +1,24 @@
+{
+  "id": "just-eace95b51b",
+  "repo": "casey/just",
+  "commit": "eace95b51b68992ec31bb409192c8efa4fbbc13e",
+  "parent": "71e518e89d111c5cb95bd8603e0dd7c5b746e3a3",
+  "date": "2026-06-10",
+  "title": "Add `recipe_name()` function",
+  "pr": 3366,
+  "src_files": [
+    "src/evaluator.rs",
+    "src/function.rs",
+    "src/justfile.rs",
+    "src/recipe.rs"
+  ],
+  "test_files": [
+    "tests/function_definitions.rs",
+    "tests/functions.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

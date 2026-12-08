@@ -1,0 +1,19 @@
+{
+  "id": "just-5b49278605",
+  "repo": "casey/just",
+  "commit": "5b49278605dbd55103e2ff4f1be0fc10dd4b05a7",
+  "parent": "b536d11072049d42f6102ceb2293ca7f09d91eb8",
+  "date": "2026-07-10",
+  "title": "Don't accept option arguments starting with `-=` or `--=`",
+  "pr": 3607,
+  "src_files": [
+    "src/error.rs",
+    "src/invocation_parser.rs"
+  ],
+  "test_files": [
+    "tests/options.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

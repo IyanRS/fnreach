@@ -1,0 +1,259 @@
+diff --git a/src/color.rs b/src/color.rs
+index 12e186d0..84f4739d 100644
+--- a/src/color.rs
++++ b/src/color.rs
+@@ -142,6 +142,10 @@ impl Color {
+     self.restyle(Style::new().fg(Green))
+   }
+ 
++  pub(crate) fn string_escape(self) -> Self {
++    self.restyle(Style::new().fg(Cyan))
++  }
++
+   pub(crate) fn suffix(&self) -> Suffix {
+     self.effective_style().suffix()
+   }
+diff --git a/src/element.rs b/src/element.rs
+new file mode 100644
+index 00000000..7ec7d797
+--- /dev/null
++++ b/src/element.rs
+@@ -0,0 +1,45 @@
++use super::*;
++
++pub(crate) struct Element<'a>(pub(crate) &'a str);
++
++impl ColorDisplay for Element<'_> {
++  fn fmt(&self, f: &mut Formatter, color: Color) -> fmt::Result {
++    let string = color.string();
++    let string_escape = color.string_escape();
++
++    write!(f, "{}\"", string.prefix())?;
++
++    let mut escaped = false;
++
++    for c in self.0.chars() {
++      let sequence = match c {
++        '\\' => Some("\\\\"),
++        '"' => Some("\\\""),
++        '\n' => Some("\\n"),
++        '\r' => Some("\\r"),
++        '\t' => Some("\\t"),
++        _ => None,
++      };
++
++      if let Some(sequence) = sequence {
++        if !escaped {
++          write!(f, "{}", string_escape.prefix())?;
++          escaped = true;
++        }
++        write!(f, "{sequence}")?;
++      } else {
++        if escaped {
++          write!(f, "{}", string.prefix())?;
++          escaped = false;
++        }
++        write!(f, "{c}")?;
++      }
++    }
++
++    if escaped {
++      write!(f, "{}", string.prefix())?;
++    }
++
++    write!(f, "\"{}", string.suffix())
++  }
++}
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index d1d5edbe..b27e73b0 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -378,7 +378,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+     &mut self,
+     expression: &Expression<'src>,
+   ) -> RunResult<'src, String> {
+-    Ok(self.evaluate_value(expression)?.into_string())
++    Ok(self.evaluate_value(expression)?.join())
+   }
+ 
+   pub(crate) fn evaluate_value(&mut self, expression: &Expression<'src>) -> RunResult<'src, Value> {
+@@ -645,13 +645,13 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+       if parameter.kind.is_variadic() {
+         positional.extend(value.elements().iter().cloned());
+       } else {
+-        positional.push(value.join().into_owned());
++        positional.push(value.join());
+       }
+ 
+       let value = if context.module.settings.lists {
+         value
+       } else {
+-        value.into_string().into()
++        value.join().into()
+       };
+ 
+       evaluator.scope.bind(Binding {
+diff --git a/src/justfile.rs b/src/justfile.rs
+index 6a09699f..9dba6656 100644
+--- a/src/justfile.rs
++++ b/src/justfile.rs
+@@ -312,7 +312,7 @@ impl<'src> Justfile<'src> {
+         let scope = scopes.get(&module.module_path).unwrap().1;
+ 
+         if let Some(variable) = variable {
+-          print!("{}", scope.value(variable).unwrap());
++          print!("{}", scope.value(variable).unwrap().join());
+         } else {
+           let width = scope.names().fold(0, |max, name| name.len().max(max));
+ 
+@@ -320,7 +320,12 @@ impl<'src> Justfile<'src> {
+             if !binding.private {
+               match format {
+                 EvaluateFormat::Just => {
+-                  println!("{0:1$} := \"{2}\"", binding.name, width, binding.value);
++                  println!(
++                    "{0:1$} := {2}",
++                    binding.name,
++                    width,
++                    binding.value.color_display(config.color.stdout()),
++                  );
+                 }
+                 EvaluateFormat::Shell => {
+                   if binding.export || module.settings.export {
+diff --git a/src/lib.rs b/src/lib.rs
+index 02b6160d..5a98dbfd 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -37,6 +37,7 @@ pub(crate) use {
+     dependency_argument::DependencyArgument,
+     disabled::Disabled,
+     dump_format::DumpFormat,
++    element::Element,
+     enclosure::Enclosure,
+     error::Error,
+     evaluate_format::EvaluateFormat,
+@@ -235,6 +236,7 @@ mod dependency;
+ mod dependency_argument;
+ mod disabled;
+ mod dump_format;
++mod element;
+ mod enclosure;
+ mod error;
+ mod evaluate_format;
+diff --git a/src/recipe.rs b/src/recipe.rs
+index 4bdf4504..b2cf8202 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -131,7 +131,7 @@ impl<'src> Recipe<'src> {
+   pub(crate) fn confirm(&self, evaluator: &mut Evaluator<'src, '_>) -> RunResult<'src, bool> {
+     if let Some(Attribute::Confirm(prompt)) = self.attributes.get(AttributeDiscriminant::Confirm) {
+       if let Some(expression) = prompt {
+-        eprint!("{} ", evaluator.evaluate_value(expression)?);
++        eprint!("{} ", evaluator.evaluate_string(expression)?);
+       } else {
+         eprint!("Run recipe `{}`? ", self.name);
+       }
+diff --git a/src/value.rs b/src/value.rs
+index 88df82f2..65a348e7 100644
+--- a/src/value.rs
++++ b/src/value.rs
+@@ -18,25 +18,14 @@ impl Value {
+     self.elements.push(element.into());
+   }
+ 
+-  pub(crate) fn join(&self) -> Cow<'_, str> {
+-    match self.elements.as_slice() {
+-      [element] => Cow::Borrowed(element),
+-      elements => Cow::Owned(elements.join(" ")),
+-    }
++  pub(crate) fn join(&self) -> String {
++    self.elements.join(" ")
+   }
+ 
+   pub(crate) fn into_elements(self) -> Vec<String> {
+     self.elements
+   }
+ 
+-  pub(crate) fn into_string(self) -> String {
+-    if self.elements.len() == 1 {
+-      self.elements.into_iter().next().unwrap()
+-    } else {
+-      self.elements.join(" ")
+-    }
+-  }
+-
+   pub(crate) fn is_empty(&self) -> bool {
+     self.elements.is_empty()
+   }
+@@ -46,15 +35,23 @@ impl Value {
+   }
+ }
+ 
+-impl Display for Value {
+-  fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+-    for (i, element) in self.elements.iter().enumerate() {
+-      if i > 0 {
+-        write!(f, " ")?;
++impl ColorDisplay for Value {
++  fn fmt(&self, f: &mut Formatter, color: Color) -> fmt::Result {
++    if self.elements.len() == 1 {
++      write!(f, "{}", Element(&self.elements[0]).color_display(color))
++    } else {
++      write!(f, "[")?;
++
++      for (i, element) in self.elements.iter().enumerate() {
++        if i > 0 {
++          write!(f, ", ")?;
++        }
++
++        write!(f, "{}", Element(element).color_display(color))?;
+       }
+-      write!(f, "{element}")?;
++
++      write!(f, "]")
+     }
+-    Ok(())
+   }
+ }
+ 
+@@ -113,8 +110,6 @@ mod tests {
+     fn case(elements: &[&str], expected: &str) {
+       let value = elements.iter().map(ToString::to_string).collect::<Value>();
+       assert_eq!(value.join(), expected);
+-      assert_eq!(value.to_string(), expected);
+-      assert_eq!(value.clone().into_string(), expected);
+       assert_eq!(
+         serde_json::to_string(&value).unwrap(),
+         format!("{expected:?}")
+@@ -129,6 +124,31 @@ mod tests {
+     case(&["", ""], " ");
+   }
+ 
++  #[test]
++  fn display() {
++    #[track_caller]
++    fn case(elements: &[&str], expected: &str) {
++      let value = elements.iter().map(ToString::to_string).collect::<Value>();
++      assert_eq!(value.color_display(Color::never()).to_string(), expected);
++    }
++
++    case(&[], "[]");
++    case(&["foo"], r#""foo""#);
++    case(&["foo", "bar"], r#"["foo", "bar"]"#);
++    case(&["a\tb\"c"], r#""a\tb\"c""#);
++    case(&["\\", "\n"], r#"["\\", "\n"]"#);
++  }
++
++  #[test]
++  fn color_display() {
++    assert_eq!(
++      Value::from("abc\t\r\nxyz")
++        .color_display(Color::always())
++        .to_string(),
++      "\u{1b}[32m\"abc\u{1b}[36m\\t\\r\\n\u{1b}[32mxyz\"\u{1b}[0m",
++    );
++  }
++
+   #[test]
+   fn is_truthy() {
+     #[track_caller]

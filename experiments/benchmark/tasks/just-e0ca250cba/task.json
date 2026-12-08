@@ -1,0 +1,27 @@
+{
+  "id": "just-e0ca250cba",
+  "repo": "casey/just",
+  "commit": "e0ca250cbadcb87433d8f6ffb992edec7aede111",
+  "parent": "08539130d92472cce6c8b57b1a9895f1cac608b4",
+  "date": "2026-06-30",
+  "title": "Allow `[doc]` to be const expression",
+  "pr": 3516,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/attribute.rs",
+    "src/parser.rs",
+    "src/table.rs",
+    "src/unresolved_recipe.rs"
+  ],
+  "test_files": [
+    "tests/attributes.rs",
+    "tests/format.rs",
+    "tests/json.rs",
+    "tests/modules.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

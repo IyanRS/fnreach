@@ -1,0 +1,18 @@
+{
+  "id": "just-68302be5fe",
+  "repo": "casey/just",
+  "commit": "68302be5fe1b24012812ace95cff65fe275f8c5f",
+  "parent": "8da6a8e01361a4189b1ad64a08f8583bc5e36d9e",
+  "date": "2026-06-12",
+  "title": "Improve list tests",
+  "pr": 3373,
+  "src_files": [
+    "src/evaluator.rs"
+  ],
+  "test_files": [
+    "tests/lists.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

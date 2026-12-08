@@ -1,0 +1,67 @@
+diff --git a/README.md b/README.md
+index 50970d91..d1367d9a 100644
+--- a/README.md
++++ b/README.md
+@@ -1328,6 +1328,9 @@ The `[arg]` `flag` attribute, makes the parameter a flag which does not take a
+ value on the command line. For example, with `[arg(foo, long, flag)]`, `foo`
+ will be `"true"` when `--foo` is passed, and `[]` otherwise.
+ 
++Message values in `assert(condition, message)` and `[confirm(message)]` are
++space-joined for display.
++
+ ##### Examples
+ 
+ Each list element is `quote()`'ed separately:
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index 74023ce3..0721f853 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -441,7 +441,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+           Ok(if self.lists { value } else { Value::from("") })
+         } else {
+           Err(Error::Assert {
+-            message: self.evaluate_string(error, StringContext::Assert)?,
++            message: self.evaluate_value(error)?.join(),
+             name: *name,
+           })
+         }
+diff --git a/src/recipe.rs b/src/recipe.rs
+index eb58a6da..4dbd1aa0 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -131,10 +131,7 @@ impl<'src> Recipe<'src> {
+   pub(crate) fn confirm(&self, evaluator: &mut Evaluator<'src, '_>) -> RunResult<'src, bool> {
+     if let Some(Attribute::Confirm(prompt)) = self.attributes.get(AttributeDiscriminant::Confirm) {
+       if let Some(expression) = prompt {
+-        eprint!(
+-          "{} ",
+-          evaluator.evaluate_string(expression, StringContext::ConfirmPrompt)?
+-        );
++        eprint!("{} ", evaluator.evaluate_value(expression)?.join());
+       } else {
+         eprint!("Run recipe `{}`? ", self.name);
+       }
+diff --git a/src/string_context.rs b/src/string_context.rs
+index 14337aa3..77e11d7b 100644
+--- a/src/string_context.rs
++++ b/src/string_context.rs
+@@ -2,9 +2,7 @@ use super::*;
+ 
+ #[derive(Clone, Copy, Debug)]
+ pub(crate) enum StringContext<'src> {
+-  Assert,
+   Concatenation,
+-  ConfirmPrompt,
+   DotenvFilename,
+   DotenvPath,
+   EnvKey,
+@@ -23,9 +21,7 @@ pub(crate) enum StringContext<'src> {
+ impl Display for StringContext<'_> {
+   fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+     match self {
+-      Self::Assert => write!(f, "used as `assert` failure message"),
+       Self::Concatenation => write!(f, "used as `+` operand"),
+-      Self::ConfirmPrompt => write!(f, "used as `[confirm]` prompt"),
+       Self::DotenvFilename => write!(f, "assigned to `dotenv-filename` setting"),
+       Self::DotenvPath => write!(f, "assigned to `dotenv-path` setting"),
+       Self::EnvKey => write!(f, "used as `env` attribute name"),

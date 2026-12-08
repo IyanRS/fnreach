@@ -1,0 +1,20 @@
+{
+  "id": "just-78b1cb7423",
+  "repo": "casey/just",
+  "commit": "78b1cb7423af813545d42c660d5fd5861f4f8348",
+  "parent": "6e8673aba570018141b256afdb1d71e87467f401",
+  "date": "2026-06-29",
+  "title": "Add `just_version()` function",
+  "pr": 3497,
+  "src_files": [
+    "src/function.rs"
+  ],
+  "test_files": [
+    "tests/functions.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "1",
+  "status": "candidate"
+}

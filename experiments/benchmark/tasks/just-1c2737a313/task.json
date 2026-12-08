@@ -1,0 +1,21 @@
+{
+  "id": "just-1c2737a313",
+  "repo": "casey/just",
+  "commit": "1c2737a3136a6e75a9f6c8cd2ed3c20a2e69e8a7",
+  "parent": "7838921c0af37c9a0e0a4f6cde9791f7f82e429a",
+  "date": "2026-07-08",
+  "title": "Evaluate assignments in dependency order",
+  "pr": 3591,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/evaluator.rs",
+    "src/justfile.rs",
+    "src/variable_resolver.rs"
+  ],
+  "test_files": [
+    "tests/scope.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

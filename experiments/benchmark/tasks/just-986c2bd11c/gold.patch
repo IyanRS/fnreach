@@ -1,0 +1,160 @@
+diff --git a/README.md b/README.md
+index 10b9f9db..b13e7082 100644
+--- a/README.md
++++ b/README.md
+@@ -1237,18 +1237,24 @@ evaluated.
+ #### Lists
+ 
+ The `lists` setting<sup>master</sup> allows values that are lists of strings.
+-It is currently unstable and very likely to change in backwards incompatible
+-ways.
++It is currently unstable and will change in backwards incompatible ways.
+ 
+ Currently, the only place that lists of strings are produced are variadic
+ recipe parameters. Without `set lists`, they are joined into a single
+ space-separated string.
+ 
+-In most places, there is no difference in behavior between a list and
+-space-separated string.
++The following functions apply to each list element individually:
++
++- `absolute_path()`
++- `append()`
++- `prepend()`
++- `quote()`
++
++Additionally, `append()` and `prepend()` do not split elements on whitespace
++when `set lists` is set, and error if the first argument is not a single
++element.
+ 
+-The only exceptions are the `quote()` and `absolute_path()` functions, which
+-apply to each list element individually:
++For example, with `quote()`:
+ 
+ ```just
+ set unstable
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index ef80d452..d7e3f2e2 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -332,6 +332,11 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+         }
+         f(self.function_context(name).unwrap(), &a, &rest).map(Value::from)
+       }
++      Function::BinaryList(f) => {
++        let a = self.evaluate_value(&arguments[0])?;
++        let b = self.evaluate_value(&arguments[1])?;
++        f(self.function_context(name).unwrap(), &a, &b)
++      }
+       Function::Binary(f) => {
+         let a = self.evaluate_string(&arguments[0])?;
+         let b = self.evaluate_string(&arguments[1])?;
+diff --git a/src/function.rs b/src/function.rs
+index 49138667..e4f502e5 100644
+--- a/src/function.rs
++++ b/src/function.rs
+@@ -17,6 +17,7 @@ pub(crate) enum Function {
+   UnaryOpt(fn(Context, &str, Option<&str>) -> FunctionResult),
+   UnaryPlus(fn(Context, &str, &[String]) -> FunctionResult),
+   Binary(fn(Context, &str, &str) -> FunctionResult),
++  BinaryList(fn(Context, &Value, &Value) -> Result<Value, String>),
+   BinaryPlus(fn(Context, &str, &str, &[String]) -> FunctionResult),
+   Ternary(fn(Context, &str, &str, &str) -> FunctionResult),
+ }
+@@ -40,7 +41,7 @@ pub(crate) fn get(name: &str) -> Option<Function> {
+ 
+   let function = match name.as_str() {
+     "absolute_path" => UnaryList(absolute_path),
+-    "append" => Binary(append),
++    "append" => BinaryList(append),
+     "arch" => Nullary(arch),
+     "blake3" => Unary(blake3),
+     "blake3_file" => Unary(blake3_file),
+@@ -84,7 +85,7 @@ pub(crate) fn get(name: &str) -> Option<Function> {
+     "os_family" => Nullary(os_family),
+     "parent_directory" => Unary(parent_directory),
+     "path_exists" => Unary(path_exists),
+-    "prepend" => Binary(prepend),
++    "prepend" => BinaryList(prepend),
+     "quote" => UnaryList(quote),
+     "read" => Unary(read),
+     "recipe_name" => Nullary(recipe_name),
+@@ -127,7 +128,7 @@ impl Function {
+       Unary(_) | UnaryList(_) => 1..=1,
+       UnaryOpt(_) => 1..=2,
+       UnaryPlus(_) => 1..=usize::MAX,
+-      Binary(_) => 2..=2,
++      Binary(_) | BinaryList(_) => 2..=2,
+       BinaryPlus(_) => 2..=usize::MAX,
+       Ternary(_) => 3..=3,
+     }
+@@ -149,13 +150,28 @@ fn absolute_path(context: Context, path: &str) -> FunctionResult {
+   }
+ }
+ 
+-fn append(_context: Context, suffix: &str, s: &str) -> FunctionResult {
+-  Ok(
+-    s.split_whitespace()
+-      .map(|s| format!("{s}{suffix}"))
++fn append(context: Context, suffix: &Value, s: &Value) -> Result<Value, String> {
++  let [suffix] = suffix.elements() else {
++    return Err(format!(
++      "`suffix` must be single element list but has {} {}",
++      suffix.elements().len(),
++      Count("element", suffix.elements().len()),
++    ));
++  };
++
++  Ok(if context.execution_context.module.settings.lists {
++    s.elements()
++      .iter()
++      .map(|element| format!("{element}{suffix}"))
++      .collect()
++  } else {
++    s.join()
++      .split_whitespace()
++      .map(|element| format!("{element}{suffix}"))
+       .collect::<Vec<String>>()
+-      .join(" "),
+-  )
++      .join(" ")
++      .into()
++  })
+ }
+ 
+ fn arch(_context: Context) -> FunctionResult {
+@@ -377,13 +393,28 @@ fn is_dependency(context: Context) -> FunctionResult {
+   Ok(context.is_dependency.to_string())
+ }
+ 
+-fn prepend(_context: Context, prefix: &str, s: &str) -> FunctionResult {
+-  Ok(
+-    s.split_whitespace()
+-      .map(|s| format!("{prefix}{s}"))
++fn prepend(context: Context, prefix: &Value, s: &Value) -> Result<Value, String> {
++  let [prefix] = prefix.elements() else {
++    return Err(format!(
++      "`prefix` must be single element list but has {} {}",
++      prefix.elements().len(),
++      Count("element", prefix.elements().len()),
++    ));
++  };
++
++  Ok(if context.execution_context.module.settings.lists {
++    s.elements()
++      .iter()
++      .map(|element| format!("{prefix}{element}"))
++      .collect()
++  } else {
++    s.join()
++      .split_whitespace()
++      .map(|element| format!("{prefix}{element}"))
+       .collect::<Vec<String>>()
+-      .join(" "),
+-  )
++      .join(" ")
++      .into()
++  })
+ }
+ 
+ fn join(_context: Context, base: &str, with: &str, and: &[String]) -> FunctionResult {

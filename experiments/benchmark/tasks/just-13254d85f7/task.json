@@ -1,0 +1,32 @@
+{
+  "id": "just-13254d85f7",
+  "repo": "casey/just",
+  "commit": "13254d85f7e56e4f4e9077983912dd2c99d81949",
+  "parent": "786936e303cd27f187a1e2a0bbcf87f799216b97",
+  "date": "2026-06-13",
+  "title": "Reform booleans",
+  "pr": 3381,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/ast.rs",
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/evaluator.rs",
+    "src/function.rs",
+    "src/parser.rs",
+    "src/unstable_feature.rs",
+    "src/value.rs",
+    "src/which.rs"
+  ],
+  "test_files": [
+    "tests/booleans.rs",
+    "tests/lib.rs",
+    "tests/logical_operators.rs",
+    "tests/parameters.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

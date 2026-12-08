@@ -1,0 +1,609 @@
+diff --git a/GRAMMAR.md b/GRAMMAR.md
+index 89af9409..8839c6fc 100644
+--- a/GRAMMAR.md
++++ b/GRAMMAR.md
+@@ -74,6 +74,7 @@ setting       : 'allow-duplicate-recipes' boolean?
+               | 'allow-duplicate-variables' boolean?
+               | 'default-list' boolean?
+               | 'default-script' boolean?
++              | 'dotenv-command' ':=' string
+               | 'dotenv-filename' ':=' string
+               | 'dotenv-load' boolean?
+               | 'dotenv-override' boolean?
+diff --git a/README.md b/README.md
+index df8ed745..659e062f 100644
+--- a/README.md
++++ b/README.md
+@@ -1042,6 +1042,7 @@ foo:
+ | `allow-duplicate-variables` | boolean | `false` | Allow variables appearing later in a `justfile` to override earlier variables with the same name. |
+ | `default-list` | boolean | `false` | List recipes instead of running the default recipe. |
+ | `default-script`<sup>1.52.0</sup> | boolean | `false` | Default recipes to script instead of shell. |
++| `dotenv-command`<sup>master</sup> | string | - | Run a command and load its output as an environment file. |
+ | `dotenv-filename` | string | - | Load a `.env` file with a custom name, if present. |
+ | `dotenv-load` | boolean | `false` | Load a `.env` file, if present. |
+ | `dotenv-override` | boolean | `false` | Override existing environment variables with values from the `.env` file. |
+@@ -1157,6 +1158,18 @@ must be accessed using `$VARIABLE_NAME` in recipes and backticks.
+ If `dotenv-override` is set, variables from the environment file will override
+ existing environment variables.
+ 
++If `dotenv-command` is set, `just` runs it with the configured `shell` and loads
++its standard output as an environment file.
++
++This is useful for sourcing secrets from a secret manager or vault:
++
++```just
++set dotenv-command := 'sops -d .enc.env'
++```
++
++The command-line option `--dotenv-command` can be used to set or override
++`dotenv-command` at runtime.
++
+ For example, if your `.env` file contains:
+ 
+ ```console
+@@ -1322,6 +1335,10 @@ stopping in the first directory that contains any of them and loading all
+ matching files in that directory. If multiple environment files are loaded,
+ variables in files later in list take precedence over earlier ones.
+ 
++Each element of the value of `set dotenv-command` is run as a command, with
++variables from commands later in the list taking precedence over variables from
++commands earlier in the list.
++
+ ##### Attributes
+ 
+ The `[arg]` `flag` attribute makes the parameter a flag which does not take a
+diff --git a/src/analyzer.rs b/src/analyzer.rs
+index 9a901b2c..d3bc425b 100644
+--- a/src/analyzer.rs
++++ b/src/analyzer.rs
+@@ -467,20 +467,14 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+     }
+ 
+     if let Some(second) = Keyword::from_lexeme(set.name.lexeme()) {
+-      let first = match second {
+-        Keyword::NoCd => Keyword::WorkingDirectory,
+-        Keyword::WorkingDirectory => Keyword::NoCd,
+-        _ => {
+-          return Ok(());
++      for &first in set.value.conflicts() {
++        if let Some(conflict) = self.sets.get(first.lexeme()) {
++          return Err(set.name.error(IncompatibleSettings {
++            first,
++            first_line: conflict.name.line,
++            second,
++          }));
+         }
+-      };
+-
+-      if let Some(conflict) = self.sets.get(first.lexeme()) {
+-        return Err(set.name.error(NoCdAndWorkingDirectorySetting {
+-          first,
+-          first_line: conflict.name.line,
+-          second,
+-        }));
+       }
+     }
+ 
+diff --git a/src/arguments.rs b/src/arguments.rs
+index cac978cb..c716504c 100644
+--- a/src/arguments.rs
++++ b/src/arguments.rs
+@@ -107,14 +107,24 @@ pub struct Arguments {
+   )]
+   pub(crate) default_list: bool,
+   #[arg(
++    conflicts_with = "dotenv_filename",
+     conflicts_with = "dotenv_path",
+-    help = "Search for environment file named <DOTENV-FILENAME> instead of `.env`",
++    conflicts_with = "no_dotenv",
++    env = "JUST_DOTENV_COMMAND",
++    help = "Run <COMMAND> and load its output as an environment file",
++    long,
++    value_name = "COMMAND"
++  )]
++  pub(crate) dotenv_command: Option<String>,
++  #[arg(
++    conflicts_with = "dotenv_path",
++    help = "Search for an environment file named <DOTENV-FILENAME> instead of `.env`",
+     long
+   )]
+   pub(crate) dotenv_filename: Vec<String>,
+   #[arg(
+     add = ArgValueCompleter::new(PathCompleter::file()),
+-    help = "Load <DOTENV-PATH> as environment file instead of searching for one",
++    help = "Load <DOTENV-PATH> as an environment file instead of searching for one",
+     long,
+     short = 'E',
+   )]
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index ff69573b..343411d1 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -208,6 +208,17 @@ impl Display for CompileError<'_> {
+         f,
+         "the `!include` directive has been stabilized as `import`"
+       ),
++      IncompatibleSettings {
++        first,
++        first_line,
++        second,
++      } => write!(
++        f,
++        "`{}` set on line {} is incompatible with `{}`",
++        first.lexeme(),
++        first_line.ordinal(),
++        second.lexeme()
++      ),
+       InconsistentLeadingWhitespace { expected, found } => write!(
+         f,
+         "recipe line has inconsistent leading whitespace, started with `{}` but found line with \
+@@ -274,17 +285,6 @@ impl Display for CompileError<'_> {
+         f,
+         "recipe `{recipe}` has both `[no-cd]` and `[working-directory]` attributes"
+       ),
+-      NoCdAndWorkingDirectorySetting {
+-        first,
+-        first_line,
+-        second,
+-      } => write!(
+-        f,
+-        "`{}` set on line {} is incompatible with `{}`",
+-        first.lexeme(),
+-        first_line.ordinal(),
+-        second.lexeme()
+-      ),
+       OptionNameContainsEqualSign { parameter } => {
+         write!(
+           f,
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index d48a532f..1745c81e 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -95,6 +95,11 @@ pub(crate) enum CompileErrorKind<'src> {
+   },
+   GuardAndInfallibleSigil,
+   Include,
++  IncompatibleSettings {
++    first: Keyword,
++    first_line: usize,
++    second: Keyword,
++  },
+   InconsistentLeadingWhitespace {
+     expected: &'src str,
+     found: &'src str,
+@@ -125,11 +130,6 @@ pub(crate) enum CompileErrorKind<'src> {
+   NoCdAndWorkingDirectoryAttribute {
+     recipe: &'src str,
+   },
+-  NoCdAndWorkingDirectorySetting {
+-    first: Keyword,
+-    first_line: usize,
+-    second: Keyword,
+-  },
+   OptionNameContainsEqualSign {
+     parameter: String,
+   },
+diff --git a/src/config.rs b/src/config.rs
+index 2ea9525e..ca75988d 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -11,6 +11,7 @@ pub(crate) struct Config {
+   pub(crate) complete_aliases: bool,
+   pub(crate) cygpath: PathBuf,
+   pub(crate) default_list: bool,
++  pub(crate) dotenv_command: Option<String>,
+   pub(crate) dotenv_filename: Vec<String>,
+   pub(crate) dotenv_path: Vec<String>,
+   pub(crate) dry_run: bool,
+@@ -54,6 +55,7 @@ impl Config {
+       complete_aliases: false,
+       cygpath: Arguments::DEFAULT_CYGPATH.into(),
+       default_list: false,
++      dotenv_command: None,
+       dotenv_filename: Vec::new(),
+       dotenv_path: Vec::new(),
+       dry_run: false,
+@@ -318,6 +320,7 @@ impl Config {
+       complete_aliases: arguments.complete_aliases,
+       cygpath: arguments.cygpath,
+       default_list: arguments.default_list,
++      dotenv_command: arguments.dotenv_command,
+       dotenv_filename: arguments.dotenv_filename,
+       dotenv_path: arguments.dotenv_path,
+       dry_run: arguments.dry_run,
+@@ -672,6 +675,21 @@ mod tests {
+     args: ["--dotenv-filename", "foo", "--dotenv-path", "bar"],
+   }
+ 
++  error! {
++    name: dotenv_command_conflicts_with_filename,
++    args: ["--dotenv-command", "foo", "--dotenv-filename", "bar"],
++  }
++
++  error! {
++    name: dotenv_command_conflicts_with_path,
++    args: ["--dotenv-command", "foo", "--dotenv-path", "bar"],
++  }
++
++  error! {
++    name: dotenv_command_conflicts_with_no_dotenv,
++    args: ["--dotenv-command", "foo", "--no-dotenv"],
++  }
++
+   test! {
+     name: set_default,
+     args: [],
+diff --git a/src/error.rs b/src/error.rs
+index 8d882d67..928fd176 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -87,6 +87,10 @@ pub(crate) enum Error<'src> {
+     path: PathBuf,
+   },
+   DotenvArgumentsRequireLists,
++  DotenvCommand {
++    command: String,
++    output_error: OutputError,
++  },
+   DotenvRequired,
+   DumpJson {
+     source: serde_json::Error,
+@@ -612,6 +616,12 @@ impl ColorDisplay for Error<'_> {
+           "multiple `--dotenv-filename` or `--dotenv-path` arguments require `set lists`"
+         )?;
+       }
++      DotenvCommand {
++        command,
++        output_error,
++      } => {
++        write!(f, "dotenv command `{command}` failed: {output_error}")?;
++      }
+       DotenvRequired => {
+         write!(f, "dotenv file not found")?;
+       }
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index 62a5e076..b264e59d 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -87,6 +87,9 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+         Setting::DefaultScript(value) => {
+           settings.default_script = value;
+         }
++        Setting::DotenvCommand(value) => {
++          settings.dotenv_command = self.evaluate_value(&value)?;
++        }
+         Setting::DotenvFilename(value) => {
+           settings.dotenv_filename = self.evaluate_value(&value)?;
+         }
+@@ -729,7 +732,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+ 
+     for (parameter, argument) in parameters.iter().zip(arguments) {
+       let value = if argument.elements().is_empty() {
+-        if let Some(ref default) = parameter.default {
++        if let Some(default) = &parameter.default {
+           evaluator.evaluate_value(default)?
+         } else if parameter.kind == ParameterKind::Star || parameter.flag {
+           Value::new()
+@@ -739,7 +742,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+             recipe: recipe.name(),
+           });
+         }
+-      } else if let Some(ref value) = parameter.value {
++      } else if let Some(value) = &parameter.value {
+         evaluator.evaluate_value(value)?
+       } else {
+         argument.clone()
+diff --git a/src/function.rs b/src/function.rs
+index 980f0fb7..02f8654e 100644
+--- a/src/function.rs
++++ b/src/function.rs
+@@ -30,7 +30,7 @@ pub(crate) enum Function {
+ 
+ impl Function {
+   pub(crate) fn expected_arguments(&self) -> RangeInclusive<usize> {
+-    match *self {
++    match self {
+       Nullary(_) | ValueNullary(_) => 0..=0,
+       Unary(_) | ValueUnary(_) | UnaryMap(_) | UnaryToValue(_) => 1..=1,
+       ValueBinaryOpt(_) | BinaryOptToValue(_) | BinaryOptValueStrToValue(_) => 1..=2,
+diff --git a/src/keyword.rs b/src/keyword.rs
+index d340e1e9..b4d8023f 100644
+--- a/src/keyword.rs
++++ b/src/keyword.rs
+@@ -9,6 +9,7 @@ pub(crate) enum Keyword {
+   Assert,
+   DefaultList,
+   DefaultScript,
++  DotenvCommand,
+   DotenvFilename,
+   DotenvLoad,
+   DotenvOverride,
+diff --git a/src/load_dotenv.rs b/src/load_dotenv.rs
+index 2b616307..3f6b732c 100644
+--- a/src/load_dotenv.rs
++++ b/src/load_dotenv.rs
+@@ -5,6 +5,24 @@ pub(crate) fn load_dotenv(
+   settings: &Settings,
+   working_directory: &Path,
+ ) -> RunResult<'static, BTreeMap<String, String>> {
++  let commands = match &config.dotenv_command {
++    Some(command) => slice::from_ref(command),
++    None => settings.dotenv_command.elements(),
++  };
++
++  if !commands.is_empty() {
++    let mut dotenv = BTreeMap::new();
++    for command in commands {
++      dotenv.extend(load_from_command(
++        command,
++        config,
++        settings,
++        working_directory,
++      )?);
++    }
++    return Ok(dotenv);
++  }
++
+   if !settings.lists && (config.dotenv_filename.len() > 1 || config.dotenv_path.len() > 1) {
+     return Err(Error::DotenvArgumentsRequireLists);
+   }
+@@ -71,6 +89,48 @@ pub(crate) fn load_dotenv(
+   }
+ }
+ 
++fn load_from_command(
++  command: &str,
++  config: &Config,
++  settings: &Settings,
++  working_directory: &Path,
++) -> RunResult<'static, BTreeMap<String, String>> {
++  let mut cmd = settings.shell_command(config);
++
++  cmd
++    .arg(command)
++    .current_dir(working_directory)
++    .stdin(Stdio::inherit())
++    .stderr(if config.verbosity.quiet() {
++      Stdio::null()
++    } else {
++      Stdio::inherit()
++    })
++    .stdout(Stdio::piped());
++
++  let output = cmd
++    .output_guard_stdout()
++    .map_err(|output_error| Error::DotenvCommand {
++      command: command.into(),
++      output_error,
++    })?;
++
++  let mut dotenv = BTreeMap::new();
++
++  for result in dotenvy::from_read_iter(output.as_bytes()) {
++    let (key, value) = result.map_err(|dotenv_error| Error::Dotenv {
++      dotenv_error,
++      path: working_directory.into(),
++    })?;
++
++    if settings.dotenv_override || env::var_os(&key).is_none() {
++      dotenv.insert(key, value);
++    }
++  }
++
++  Ok(dotenv)
++}
++
+ fn load_from_file(
+   path: &Path,
+   settings: &Settings,
+diff --git a/src/node.rs b/src/node.rs
+index 2b4b7c9b..c98747d3 100644
+--- a/src/node.rs
++++ b/src/node.rs
+@@ -313,7 +313,8 @@ impl<'src> Node<'src> for Set<'src> {
+       | Setting::WindowsPowerShell(value) => {
+         set.push_mut(value.to_string());
+       }
+-      Setting::DotenvFilename(value)
++      Setting::DotenvCommand(value)
++      | Setting::DotenvFilename(value)
+       | Setting::DotenvPath(value)
+       | Setting::Tempdir(value)
+       | Setting::WorkingDirectory(value) => {
+diff --git a/src/output_error.rs b/src/output_error.rs
+index f679519f..e65473b5 100644
+--- a/src/output_error.rs
++++ b/src/output_error.rs
+@@ -31,16 +31,16 @@ impl OutputError {
+ 
+ impl Display for OutputError {
+   fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+-    match *self {
++    match self {
+       Self::Code(code) => write!(f, "process exited with status code {code}"),
+       Self::Interrupted(signal) => write!(
+         f,
+         "process succeeded but `just` was interrupted by signal {signal}"
+       ),
+-      Self::Io(ref io_error) => write!(f, "error executing process: {io_error}"),
++      Self::Io(io_error) => write!(f, "error executing process: {io_error}"),
+       Self::Signal(signal) => write!(f, "process terminated by signal {signal}"),
+       Self::Unknown => write!(f, "process experienced an unknown failure"),
+-      Self::Utf8(ref err) => write!(f, "could not convert process stdout to UTF-8: {err}"),
++      Self::Utf8(err) => write!(f, "could not convert process stdout to UTF-8: {err}"),
+     }
+   }
+ }
+diff --git a/src/parameter.rs b/src/parameter.rs
+index 57930875..95b72ce5 100644
+--- a/src/parameter.rs
++++ b/src/parameter.rs
+@@ -56,7 +56,7 @@ impl ColorDisplay for Parameter<'_> {
+       write!(f, "$")?;
+     }
+     write!(f, "{}", color.parameter().paint(self.name.lexeme()))?;
+-    if let Some(ref default) = self.default {
++    if let Some(default) = &self.default {
+       write!(f, "={}", color.string().paint(&default.to_string()))?;
+     }
+     Ok(())
+diff --git a/src/parser.rs b/src/parser.rs
+index 8421e5a1..50b974a0 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -1586,6 +1586,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+     self.expect(ColonEquals)?;
+ 
+     let set_value = match keyword {
++      Keyword::DotenvCommand => Some(Setting::DotenvCommand(self.parse_expression()?)),
+       Keyword::DotenvFilename => Some(Setting::DotenvFilename(self.parse_expression()?)),
+       Keyword::DotenvPath => Some(Setting::DotenvPath(self.parse_expression()?)),
+       Keyword::ScriptInterpreter => Some(Setting::ScriptInterpreter(self.parse_interpreter()?)),
+diff --git a/src/setting.rs b/src/setting.rs
+index 9ffddc7e..bbbc12ec 100644
+--- a/src/setting.rs
++++ b/src/setting.rs
+@@ -6,6 +6,7 @@ pub(crate) enum Setting<'src> {
+   AllowDuplicateVariables(bool),
+   DefaultList(bool),
+   DefaultScript(bool),
++  DotenvCommand(Expression<'src>),
+   DotenvFilename(Expression<'src>),
+   DotenvLoad(bool),
+   DotenvOverride(bool),
+@@ -52,7 +53,8 @@ impl<'src> Setting<'src> {
+       | Self::Quiet(value)
+       | Self::Unstable(value)
+       | Self::WindowsPowerShell(value) => *value,
+-      Self::DotenvFilename(_value)
++      Self::DotenvCommand(_value)
++      | Self::DotenvFilename(_value)
+       | Self::DotenvPath(_value)
+       | Self::Tempdir(_value)
+       | Self::WorkingDirectory(_value) => false,
+@@ -62,7 +64,8 @@ impl<'src> Setting<'src> {
+ 
+   pub(crate) fn expressions(&self) -> impl Iterator<Item = &Expression<'src>> {
+     let first = match self {
+-      Self::DotenvFilename(value)
++      Self::DotenvCommand(value)
++      | Self::DotenvFilename(value)
+       | Self::DotenvPath(value)
+       | Self::Tempdir(value)
+       | Self::WorkingDirectory(value) => Some(value),
+@@ -81,6 +84,24 @@ impl<'src> Setting<'src> {
+ 
+     first.into_iter().chain(rest)
+   }
++
++  pub(crate) fn conflicts(&self) -> &'static [Keyword] {
++    match self {
++      Self::DotenvCommand(_) => &[
++        Keyword::DotenvFilename,
++        Keyword::DotenvLoad,
++        Keyword::DotenvPath,
++        Keyword::DotenvRequired,
++      ],
++      Self::DotenvFilename(_)
++      | Self::DotenvLoad(_)
++      | Self::DotenvPath(_)
++      | Self::DotenvRequired(_) => &[Keyword::DotenvCommand],
++      Self::NoCd(_) => &[Keyword::WorkingDirectory],
++      Self::WorkingDirectory(_) => &[Keyword::NoCd],
++      _ => &[],
++    }
++  }
+ }
+ 
+ impl Display for Setting<'_> {
+@@ -105,7 +126,8 @@ impl Display for Setting<'_> {
+       | Self::Quiet(value)
+       | Self::Unstable(value)
+       | Self::WindowsPowerShell(value) => write!(f, "{value}"),
+-      Self::DotenvFilename(value)
++      Self::DotenvCommand(value)
++      | Self::DotenvFilename(value)
+       | Self::DotenvPath(value)
+       | Self::Tempdir(value)
+       | Self::WorkingDirectory(value) => {
+diff --git a/src/settings.rs b/src/settings.rs
+index 53772352..6337e75a 100644
+--- a/src/settings.rs
++++ b/src/settings.rs
+@@ -5,7 +5,7 @@ pub(crate) const DEFAULT_SHELL_ARGS: &[&str] = &["-cu"];
+ pub(crate) const WINDOWS_POWERSHELL_SHELL: &str = "powershell.exe";
+ pub(crate) const WINDOWS_POWERSHELL_ARGS: &[&str] = &["-NoLogo", "-Command"];
+ 
+-fn serialize_dotenv<S>(value: &Value, serializer: S) -> Result<S::Ok, S::Error>
++fn serialize_compatible<S>(value: &Value, serializer: S) -> Result<S::Ok, S::Error>
+ where
+   S: Serializer,
+ {
+@@ -22,11 +22,12 @@ pub(crate) struct Settings {
+   pub(crate) allow_duplicate_variables: bool,
+   pub(crate) default_list: bool,
+   pub(crate) default_script: bool,
+-  #[serde(serialize_with = "serialize_dotenv")]
++  pub(crate) dotenv_command: Value,
++  #[serde(serialize_with = "serialize_compatible")]
+   pub(crate) dotenv_filename: Value,
+   pub(crate) dotenv_load: bool,
+   pub(crate) dotenv_override: bool,
+-  #[serde(serialize_with = "serialize_dotenv")]
++  #[serde(serialize_with = "serialize_compatible")]
+   pub(crate) dotenv_path: Value,
+   pub(crate) dotenv_required: bool,
+   pub(crate) export: bool,
+diff --git a/src/token_kind.rs b/src/token_kind.rs
+index 5d2a6e20..48e8c412 100644
+--- a/src/token_kind.rs
++++ b/src/token_kind.rs
+@@ -52,7 +52,7 @@ impl Display for TokenKind {
+     write!(
+       f,
+       "{}",
+-      match *self {
++      match self {
+         AmpersandAmpersand => "'&&'",
+         Asterisk => "'*'",
+         At => "'@'",
+diff --git a/src/value.rs b/src/value.rs
+index a5c347f3..3db71f71 100644
+--- a/src/value.rs
++++ b/src/value.rs
+@@ -1,6 +1,7 @@
+ use super::*;
+ 
+-#[derive(Clone, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
++#[derive(Clone, Debug, Default, Eq, Ord, PartialEq, PartialOrd, Serialize)]
++#[serde(transparent)]
+ pub(crate) struct Value {
+   elements: Vec<String>,
+ }
+@@ -89,15 +90,6 @@ impl ColorDisplay for Value {
+   }
+ }
+ 
+-impl Serialize for Value {
+-  fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+-  where
+-    S: Serializer,
+-  {
+-    serializer.serialize_str(&self.join())
+-  }
+-}
+-
+ impl From<&String> for Value {
+   fn from(element: &String) -> Self {
+     Self {
+@@ -154,10 +146,6 @@ mod tests {
+     fn case(elements: &[&str], expected: &str) {
+       let value = elements.iter().map(ToString::to_string).collect::<Value>();
+       assert_eq!(value.join(), expected);
+-      assert_eq!(
+-        serde_json::to_string(&value).unwrap(),
+-        format!("{expected:?}")
+-      );
+     }
+ 
+     case(&[], "");

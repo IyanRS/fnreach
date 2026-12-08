@@ -1,0 +1,26 @@
+{
+  "id": "just-82fee6edda",
+  "repo": "casey/just",
+  "commit": "82fee6edda3814bd0d34a54798b3df43f4797000",
+  "parent": "5d603cb5cf4deee5f75cc5048920cb92e1dc3c21",
+  "date": "2026-06-23",
+  "title": "Allow filtering `--clean` by recipe and module path",
+  "pr": 3460,
+  "src_files": [
+    "src/arguments.rs",
+    "src/cache_entry.rs",
+    "src/cache_lock.rs",
+    "src/config.rs",
+    "src/count.rs",
+    "src/error.rs",
+    "src/lib.rs",
+    "src/modulepath.rs",
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/cache.rs"
+  ],
+  "other_files": [],
+  "stratum": "5+",
+  "status": "candidate"
+}

@@ -1,0 +1,161 @@
+diff --git a/README.md b/README.md
+index 08845d22..dce07aa4 100644
+--- a/README.md
++++ b/README.md
+@@ -1335,7 +1335,7 @@ Otherwise it is set to `value` joined with spaces.
+ - `absolute_path()` - Applies to each list element individually.
+ - `append()` - Applies to each list element individually and does not split
+   elements on whitespace.
+-- `assert(condition)` - Evalutes to `condition`.
++- `assert(condition, message)` - Evaluates to `condition`.
+ - `bool(value)` Converts `value` to the canonical boolean values. Returns `[]`
+   when `value` is `""` `"0"` `"false"`, or `[]`, and `"true"` when `value` is
+   `"1"` or `"true"`. All other values are an error. Can be used to parse
+@@ -2344,7 +2344,8 @@ which will halt execution.
+ #### Assertions and Error Reporting
+ 
+ - `assert(CONDITION, EXPRESSION)`<sup>1.27.0</sup> - Error with message
+-  `EXPRESSION` if `CONDITION` is false.
++  `EXPRESSION` if `CONDITION` is false. `EXPRESSION` may be
++  omitted<sup>master</sup>,
+ - `error(message)` - Abort execution and report error `message` to user.
+ 
+ #### UUID and Hash Generation
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index 443cff78..f1d12276 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -452,7 +452,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+       }
+       Expression::Assert {
+         condition,
+-        error,
++        message,
+         name,
+       } => {
+         let value = self.evaluate_value(condition)?;
+@@ -460,7 +460,11 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+           Ok(if self.lists { value } else { Value::from("") })
+         } else {
+           Err(Error::Assert {
+-            message: self.evaluate_value(error)?.join(),
++            message: if let Some(message) = message {
++              self.evaluate_value(message)?.join()
++            } else {
++              format!("`{condition}`")
++            },
+             name: *name,
+           })
+         }
+diff --git a/src/expression.rs b/src/expression.rs
+index 2235a49c..c147ec7f 100644
+--- a/src/expression.rs
++++ b/src/expression.rs
+@@ -12,9 +12,9 @@ pub(crate) enum Expression<'src> {
+   And { lhs: Box<Self>, rhs: Box<Self> },
+   /// `assert(condition, error)`
+   Assert {
+-    name: Name<'src>,
+     condition: Box<Self>,
+-    error: Box<Self>,
++    message: Option<Box<Self>>,
++    name: Name<'src>,
+   },
+   /// `contents`
+   Backtick {
+@@ -83,8 +83,14 @@ impl Display for Expression<'_> {
+     match self {
+       Self::And { lhs, rhs } => write!(f, "{lhs} && {rhs}"),
+       Self::Assert {
+-        condition, error, ..
+-      } => write!(f, "assert({condition}, {error})"),
++        condition, message, ..
++      } => {
++        if let Some(error) = message {
++          write!(f, "assert({condition}, {error})")
++        } else {
++          write!(f, "assert({condition})")
++        }
++      }
+       Self::Backtick { token, .. } => write!(f, "{}", token.lexeme()),
+       Self::Call { name, arguments } => {
+         write!(f, "{name}(")?;
+@@ -161,12 +167,12 @@ impl Serialize for Expression<'_> {
+         seq.end()
+       }
+       Self::Assert {
+-        condition, error, ..
++        condition, message, ..
+       } => {
+         let mut seq: <S as Serializer>::SerializeSeq = serializer.serialize_seq(None)?;
+         seq.serialize_element("assert")?;
+         seq.serialize_element(condition)?;
+-        seq.serialize_element(error)?;
++        seq.serialize_element(message)?;
+         seq.end()
+       }
+       Self::Backtick { contents, .. } => {
+diff --git a/src/node.rs b/src/node.rs
+index 758214f7..34302c12 100644
+--- a/src/node.rs
++++ b/src/node.rs
+@@ -121,10 +121,14 @@ impl<'src> Node<'src> for Expression<'src> {
+     match self {
+       Self::And { lhs, rhs } => Tree::atom("&&").push(lhs.tree()).push(rhs.tree()),
+       Self::Assert {
+-        condition, error, ..
+-      } => Tree::atom(Keyword::Assert.lexeme())
+-        .push(condition.tree())
+-        .push(error.tree()),
++        condition, message, ..
++      } => {
++        let mut tree = Tree::atom(Keyword::Assert.lexeme()).push(condition.tree());
++        if let Some(message) = message {
++          tree = tree.push(message.tree());
++        }
++        tree
++      }
+       Self::Backtick { contents, .. } => Tree::atom("backtick").push(Tree::string(contents)),
+       Self::Call { name, arguments } => {
+         let mut tree = Tree::atom("call");
+diff --git a/src/parser.rs b/src/parser.rs
+index a83f0059..bc5f4860 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -938,12 +938,15 @@ impl<'run, 'src> Parser<'run, 'src> {
+       if let Some(name) = self.accept_keyword(Keyword::Assert)? {
+         self.expect(ParenL)?;
+         let condition = Box::new(self.parse_condition()?);
+-        self.expect(Comma)?;
+-        let error = Box::new(self.parse_expression()?);
++        let message = if self.accepted(Comma)? {
++          Some(Box::new(self.parse_expression()?))
++        } else {
++          None
++        };
+         self.expect(ParenR)?;
+         Ok(Expression::Assert {
+           condition,
+-          error,
++          message,
+           name,
+         })
+       } else {
+diff --git a/src/references.rs b/src/references.rs
+index a51524e9..ec793c04 100644
+--- a/src/references.rs
++++ b/src/references.rs
+@@ -21,9 +21,11 @@ impl<'src> Iterator for References<'_, 'src> {
+           self.stack.push(rhs);
+         }
+         Expression::Assert {
+-          condition, error, ..
++          condition, message, ..
+         } => {
+-          self.stack.push(error);
++          if let Some(message) = message {
++            self.stack.push(message);
++          }
+           self.stack.push(condition);
+         }
+         Expression::Backtick { .. } | Expression::StringLiteral { .. } => {}

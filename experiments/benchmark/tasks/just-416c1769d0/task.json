@@ -1,0 +1,27 @@
+{
+  "id": "just-416c1769d0",
+  "repo": "casey/just",
+  "commit": "416c1769d0ac8ed49cd83d8bd486d414e3bce32e",
+  "parent": "62784c2a6e169b8ca5f32bd69d5cfeb1d6b5e1fe",
+  "date": "2026-12-05",
+  "title": "Format multiple files with `--fmt-files`",
+  "pr": 3786,
+  "src_files": [
+    "src/arguments.rs",
+    "src/config.rs",
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/completions.rs",
+    "tests/format.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "valid",
+  "n_f2p": 6,
+  "n_p2p": 1861,
+  "reason": "",
+  "validate_seconds": 182
+}

@@ -1,0 +1,25 @@
+{
+  "id": "just-2ac9ceeacc",
+  "repo": "casey/just",
+  "commit": "2ac9ceeacc75be7677a4cb804dff0231b9ff328c",
+  "parent": "d38541ae3b37ea15348ddaa5b19e189113e40025",
+  "date": "2026-06-22",
+  "title": "Add output files to cached recipes",
+  "pr": 3453,
+  "src_files": [
+    "src/attribute.rs",
+    "src/cache.rs",
+    "src/error.rs",
+    "src/filesystem.rs",
+    "src/recipe.rs"
+  ],
+  "test_files": [
+    "tests/attributes.rs",
+    "tests/cache.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

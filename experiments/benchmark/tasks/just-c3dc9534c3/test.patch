@@ -1,0 +1,43 @@
+diff --git a/tests/format.rs b/tests/format.rs
+index be8dc9ab..20f64269 100644
+--- a/tests/format.rs
++++ b/tests/format.rs
+@@ -37,6 +37,38 @@ fn check_ok() {
+     .success();
+ }
+ 
++#[test]
++fn from_stdin() {
++  Test::new()
++    .no_justfile()
++    .args(["--fmt", "--justfile", "-"])
++    .stdin("x:=``\n")
++    .stdout("x := ``\n")
++    .test_round_trip(false)
++    .success();
++}
++
++#[test]
++fn check_from_stdin() {
++  Test::new()
++    .no_justfile()
++    .args(["--fmt", "--check", "--justfile", "-"])
++    .stdin("x:=``\n")
++    .stdout(
++      "
++        -x:=``
++        +x := ``
++      ",
++    )
++    .stderr(
++      "
++        error: formatted justfile differs from original
++      ",
++    )
++    .test_round_trip(false)
++    .failure();
++}
++
+ #[test]
+ fn check_found_diff() {
+   Test::new()

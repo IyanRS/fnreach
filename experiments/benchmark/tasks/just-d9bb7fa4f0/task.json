@@ -1,0 +1,18 @@
+{
+  "id": "just-d9bb7fa4f0",
+  "repo": "casey/just",
+  "commit": "d9bb7fa4f0e52d4a7c07ea158c4878f0f78e0055",
+  "parent": "fb81a2006fe2a54b784bec45d7c840328286d46f",
+  "date": "2026-07-11",
+  "title": "Ignore files with module directory name",
+  "pr": 3625,
+  "src_files": [
+    "src/compiler.rs"
+  ],
+  "test_files": [
+    "tests/modules.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

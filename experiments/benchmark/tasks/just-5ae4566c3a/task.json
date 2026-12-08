@@ -1,0 +1,18 @@
+{
+  "id": "just-5ae4566c3a",
+  "repo": "casey/just",
+  "commit": "5ae4566c3af003604a9ebe5b1d714f17e7b4343b",
+  "parent": "7a7b376d54e1378492d2104df3ce4fb770ca10d4",
+  "date": "2026-07-07",
+  "title": "Don't show flag placeholders in `--usage`",
+  "pr": 3559,
+  "src_files": [
+    "src/usage.rs"
+  ],
+  "test_files": [
+    "tests/usage.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

@@ -1,0 +1,22 @@
+{
+  "id": "just-2e9478567d",
+  "repo": "casey/just",
+  "commit": "2e9478567d84fe2ca390626375a141dfd011a675",
+  "parent": "4f41f609278edb6f1024e3dd7a9912946e1e7bc3",
+  "date": "2026-08-12",
+  "title": "Add `[cache(environment)]` to add and remove variables from cache key",
+  "pr": 3696,
+  "src_files": [
+    "src/attribute.rs",
+    "src/cache_key.rs",
+    "src/error.rs",
+    "src/recipe.rs",
+    "src/unresolved_recipe.rs"
+  ],
+  "test_files": [
+    "tests/cache.rs"
+  ],
+  "other_files": [],
+  "stratum": "5+",
+  "status": "candidate"
+}

@@ -1,0 +1,241 @@
+diff --git a/GRAMMAR.md b/GRAMMAR.md
+index 6bd91fa1..1d5fc6ec 100644
+--- a/GRAMMAR.md
++++ b/GRAMMAR.md
+@@ -117,7 +117,7 @@ comparison    : conjunct '==' conjunct
+               | conjunct '!~' conjunct
+               | conjunct
+ 
+-conjunct      : 'if' expression '{' expression '}' 'else' '{' expression '}'
++conjunct      : 'if' expression '{' expression '}' ('else' '{' expression '}')?
+               | 'assert' '(' expression ',' expression ')'
+               | '/' expression
+               | value '/' expression
+diff --git a/README.md b/README.md
+index ed1e3975..22ad6459 100644
+--- a/README.md
++++ b/README.md
+@@ -1293,6 +1293,9 @@ element.
+ The condition of an `if` or `assert()` may be any expression, which is
+ evaluated for truthiness.
+ 
++The `else` of an `if` may be omitted, in which case the `if` evaluates to `[]`
++when its condition is false.
++
+ The comparison operators `==`, `!=`, `=~`, and `!~` may be used anywhere, not
+ just in `if` and `assert()`, and evaluate to `"true"` or `[]`.
+ 
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index fd9e2f0d..29f17e04 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -451,8 +451,10 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+       } => {
+         if self.evaluate_boolean(condition)? {
+           self.evaluate_value(then)
+-        } else {
++        } else if let Some(otherwise) = otherwise {
+           self.evaluate_value(otherwise)
++        } else {
++          Ok(Value::new())
+         }
+       }
+       Expression::FormatString { start, expressions } => {
+diff --git a/src/expression.rs b/src/expression.rs
+index 8f283dfb..79ee0f3c 100644
+--- a/src/expression.rs
++++ b/src/expression.rs
+@@ -38,7 +38,7 @@ pub(crate) enum Expression<'src> {
+   Conditional {
+     condition: Box<Self>,
+     then: Box<Self>,
+-    otherwise: Box<Self>,
++    otherwise: Option<Box<Self>>,
+   },
+   // `f"format string"`
+   FormatString {
+@@ -95,11 +95,15 @@ impl Display for Expression<'_> {
+         then,
+         otherwise,
+       } => {
+-        if let Self::Conditional { .. } = **otherwise {
+-          write!(f, "if {condition} {{ {then} }} else {otherwise}")
+-        } else {
+-          write!(f, "if {condition} {{ {then} }} else {{ {otherwise} }}")
++        write!(f, "if {condition} {{ {then} }}")?;
++        if let Some(otherwise) = otherwise {
++          if let Self::Conditional { .. } = **otherwise {
++            write!(f, " else {otherwise}")?;
++          } else {
++            write!(f, " else {{ {otherwise} }}")?;
++          }
+         }
++        Ok(())
+       }
+       Self::FormatString { start, expressions } => {
+         write!(f, "{start}")?;
+diff --git a/src/list_feature.rs b/src/list_feature.rs
+index 5ba2522a..82ade183 100644
+--- a/src/list_feature.rs
++++ b/src/list_feature.rs
+@@ -5,6 +5,7 @@ pub(crate) enum ListFeature {
+   BoolFunction,
+   ComparisonOperator,
+   Flag,
++  IfWithoutElse,
+   ListLiteral,
+   LogicalOperator,
+   NegationOperator,
+@@ -18,6 +19,7 @@ impl Display for ListFeature {
+       Self::BoolFunction => write!(f, "the `bool()` function requires `set lists`"),
+       Self::ComparisonOperator => write!(f, "comparison operators require `set lists`"),
+       Self::Flag => write!(f, "`flag` arguments require `set lists`"),
++      Self::IfWithoutElse => write!(f, "`if` without `else` requires `set lists`"),
+       Self::ListLiteral => write!(f, "list literals require `set lists`"),
+       Self::LogicalOperator => write!(f, "logical operators require `set lists`"),
+       Self::NegationOperator => write!(f, "negation operator requires `set lists`"),
+diff --git a/src/node.rs b/src/node.rs
+index 3d928686..d8415308 100644
+--- a/src/node.rs
++++ b/src/node.rs
+@@ -146,7 +146,9 @@ impl<'src> Node<'src> for Expression<'src> {
+         let mut tree = Tree::atom(Keyword::If.lexeme());
+         tree.push_mut(condition.tree());
+         tree.push_mut(then.tree());
+-        tree.push_mut(otherwise.tree());
++        if let Some(otherwise) = otherwise {
++          tree.push_mut(otherwise.tree());
++        }
+         tree
+       }
+       Self::FormatString { start, expressions } => {
+diff --git a/src/parser.rs b/src/parser.rs
+index 5c38b268..c23aa3d1 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -151,6 +151,14 @@ impl<'run, 'src> Parser<'run, 'src> {
+     self.next_are(&[kind])
+   }
+ 
++  /// Check if the next significant token is `keyword`
++  fn next_is_keyword(&self, keyword: Keyword) -> bool {
++    self
++      .rest()
++      .next()
++      .is_some_and(|token| token.kind == Identifier && token.lexeme() == keyword.lexeme())
++  }
++
+   /// Check if the next significant tokens are of kinds `kinds`
+   ///
+   /// The first token in `kinds` will be added to the expected token set.
+@@ -265,8 +273,8 @@ impl<'run, 'src> Parser<'run, 'src> {
+   }
+ 
+   /// Return an internal error if the next token is not of kind `Identifier`
+-  /// with lexeme `lexeme`.
+-  fn presume_keyword(&mut self, keyword: Keyword) -> CompileResult<'src> {
++  /// with lexeme `keyword`.
++  fn presume_keyword(&mut self, keyword: Keyword) -> CompileResult<'src, Token<'src>> {
+     let next = self.advance()?;
+ 
+     if next.kind != Identifier {
+@@ -275,7 +283,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+         next.kind
+       ))?)
+     } else if keyword == next.lexeme() {
+-      Ok(())
++      Ok(next)
+     } else {
+       Err(self.internal_error(format!(
+         "presumed next token would have lexeme \"{keyword}\", but found \"{}\"",
+@@ -781,7 +789,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+   }
+ 
+   fn parse_conjunct(&mut self) -> CompileResult<'src, Expression<'src>> {
+-    if self.accepted_keyword(Keyword::If)? {
++    if self.next_is_keyword(Keyword::If) {
+       self.parse_conditional()
+     } else if self.accepted(Slash)? {
+       let lhs = None;
+@@ -806,6 +814,8 @@ impl<'run, 'src> Parser<'run, 'src> {
+ 
+   /// Parse a conditional, e.g. `if a == b { "foo" } else { "bar" }`
+   fn parse_conditional(&mut self) -> CompileResult<'src, Expression<'src>> {
++    let if_token = self.presume_keyword(Keyword::If)?;
++
+     let condition = self.parse_condition()?;
+ 
+     self.expect(BraceL)?;
+@@ -814,21 +824,24 @@ impl<'run, 'src> Parser<'run, 'src> {
+ 
+     self.expect(BraceR)?;
+ 
+-    self.expect_keyword(Keyword::Else)?;
+-
+-    let otherwise = if self.accepted_keyword(Keyword::If)? {
+-      self.parse_conditional()?
++    let otherwise = if self.accepted_keyword(Keyword::Else)? {
++      if self.next_is_keyword(Keyword::If) {
++        Some(self.parse_conditional()?.into())
++      } else {
++        self.expect(BraceL)?;
++        let otherwise = self.parse_expression()?;
++        self.expect(BraceR)?;
++        Some(otherwise.into())
++      }
+     } else {
+-      self.expect(BraceL)?;
+-      let otherwise = self.parse_expression()?;
+-      self.expect(BraceR)?;
+-      otherwise
++      self.list_feature(ListFeature::IfWithoutElse, if_token);
++      None
+     };
+ 
+     Ok(Expression::Conditional {
+       condition: condition.into(),
+       then: then.into(),
+-      otherwise: otherwise.into(),
++      otherwise,
+     })
+   }
+ 
+@@ -843,7 +856,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+   }
+ 
+   fn parse_format_string(&mut self) -> CompileResult<'src, Expression<'src>> {
+-    self.expect_keyword(Keyword::F)?;
++    self.presume_keyword(Keyword::F)?;
+ 
+     let start = self.parse_string_literal_in_state(StringState::FormatStart)?;
+ 
+@@ -2906,6 +2919,12 @@ mod tests {
+     tree: (justfile (assignment a (if b c d))),
+   }
+ 
++  test! {
++    name: conditional_without_otherwise,
++    text: "a := if b { c }",
++    tree: (justfile (assignment a (if b c))),
++  }
++
+   test! {
+     name: conditional_inverted,
+     text: "a := if b != c { d } else { e }",
+diff --git a/src/references.rs b/src/references.rs
+index 91282997..dac8548e 100644
+--- a/src/references.rs
++++ b/src/references.rs
+@@ -45,9 +45,11 @@ impl<'src> Iterator for References<'_, 'src> {
+           then,
+           otherwise,
+         } => {
+-          self.stack.push(otherwise);
+           self.stack.push(then);
+           self.stack.push(condition);
++          if let Some(otherwise) = otherwise {
++            self.stack.push(otherwise);
++          }
+         }
+         Expression::FormatString { expressions, .. } => {
+           for (expression, _string) in expressions {

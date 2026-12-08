@@ -1,0 +1,22 @@
+{
+  "id": "just-194ae118d3",
+  "repo": "casey/just",
+  "commit": "194ae118d3f9fd96e1b3d4a0fa02ccfbfcb2d137",
+  "parent": "516c0f060b98fa317afcd4752bd1fcb9e0f104c1",
+  "date": "2026-06-21",
+  "title": "Allow passing `--dotenv-command` multiple times",
+  "pr": 3445,
+  "src_files": [
+    "src/arguments.rs",
+    "src/config.rs",
+    "src/load_dotenv.rs"
+  ],
+  "test_files": [
+    "tests/dotenv.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

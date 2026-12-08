@@ -1,0 +1,57 @@
+diff --git a/src/analyzer.rs b/src/analyzer.rs
+index ad2e68cf..88bd68fb 100644
+--- a/src/analyzer.rs
++++ b/src/analyzer.rs
+@@ -186,6 +186,17 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+           first: first.name.line,
+         }));
+       }
++
++      let mut parameters = BTreeSet::new();
++      for (parameter, _) in &function.parameters {
++        if !parameters.insert(parameter.lexeme()) {
++          return Err(parameter.error(DuplicateFunctionParameter {
++            function: name,
++            parameter: parameter.lexeme(),
++          }));
++        }
++      }
++
+       functions.insert(function.clone());
+     }
+ 
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index afcbdcf4..974f904e 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -153,6 +153,15 @@ impl Display for CompileError<'_> {
+         f,
+         "recipe `{recipe}` has duplicate `[default]` attribute, which may only appear once per module",
+       ),
++      DuplicateFunctionParameter {
++        function,
++        parameter,
++      } => {
++        write!(
++          f,
++          "function `{function}` has duplicate parameter `{parameter}`"
++        )
++      }
+       DuplicateOption { recipe, option } => {
+         write!(
+           f,
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index e3cfdee3..8bf28bff 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -71,6 +71,10 @@ pub(crate) enum CompileErrorKind<'src> {
+   DuplicateDefault {
+     recipe: &'src str,
+   },
++  DuplicateFunctionParameter {
++    function: &'src str,
++    parameter: &'src str,
++  },
+   DuplicateOption {
+     recipe: &'src str,
+     option: Switch,

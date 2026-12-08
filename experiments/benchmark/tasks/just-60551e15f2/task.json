@@ -1,0 +1,29 @@
+{
+  "id": "just-60551e15f2",
+  "repo": "casey/just",
+  "commit": "60551e15f27ad3ac961859ec8ec7f6a83ae823e4",
+  "parent": "b20386abdbae867a49cdff6c3c0f2b547faa9b23",
+  "date": "2026-09-01",
+  "title": "Remove function name from function error messages",
+  "pr": 3705,
+  "src_files": [
+    "src/error.rs",
+    "src/function.rs",
+    "src/output_error.rs",
+    "src/which.rs"
+  ],
+  "test_files": [
+    "tests/attributes.rs",
+    "tests/booleans.rs",
+    "tests/datetime.rs",
+    "tests/directories.rs",
+    "tests/functions.rs",
+    "tests/lists.rs",
+    "tests/options.rs",
+    "tests/style.rs",
+    "tests/which_function.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

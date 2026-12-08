@@ -1,0 +1,102 @@
+diff --git a/README.md b/README.md
+index 838b43e6..8a9753f2 100644
+--- a/README.md
++++ b/README.md
+@@ -2162,8 +2162,9 @@ The process ID is: 420
+ 
+ #### String Manipulation
+ 
+-- `append(suffix, s)`<sup>1.27.0</sup> - Append `suffix` to whitespace-separated
+-  strings in `s`. `append('/src', 'foo bar baz')` → `'foo/src bar/src baz/src'`
++- `append(suffix, s)`<sup>1.27.0</sup> - Append `suffix` to
++  whitespace-separated strings in `s`. `append('/src', 'foo bar baz')` →
++  `'foo/src bar/src baz/src'`
+ - `prepend(prefix, s)`<sup>1.27.0</sup> - Prepend `prefix` to
+   whitespace-separated strings in `s`. `prepend('src/', 'foo bar baz')` →
+   `'src/foo src/bar src/baz'`
+@@ -2173,6 +2174,10 @@ The process ID is: 420
+ - `quote(s)` - Replace all single quotes with `'\''` and prepend and append
+   single quotes to `s`. This is sufficient to escape special characters for
+   many shells, including most Bourne shell descendants.
++- `show(value)`<sup>master</sup> - Convert `value` to a string containing its
++  literal representation. Brackets are used for empty and multi-element lists,
++  e.g., `"[]"` and `"["foo", "bar"]"`, but not single-element lists, e.g.,
++  `"foo"`.
+ - `replace(s, from, to)` - Replace all occurrences of `from` in `s` with `to`.
+ - `replace_regex(s, regex, replacement)` - Replace all occurrences of `regex`
+   in `s` with `replacement`. Regular expressions are provided by the
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index b27e73b0..22011faf 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -314,6 +314,10 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+         f(self.function_context(name).unwrap(), &a)
+       }
+       Function::UnaryList(f) => {
++        let a = self.evaluate_value(&arguments[0])?;
++        f(self.function_context(name).unwrap(), &a)
++      }
++      Function::UnaryMap(f) => {
+         let a = self.evaluate_value(&arguments[0])?;
+         a.elements()
+           .iter()
+diff --git a/src/function.rs b/src/function.rs
+index d87c3823..7287ed63 100644
+--- a/src/function.rs
++++ b/src/function.rs
+@@ -14,7 +14,8 @@ pub(crate) enum Function {
+   Nullary(fn(Context) -> FunctionResult),
+   NullaryValue(fn(Context) -> Result<Value, String>),
+   Unary(fn(Context, &str) -> FunctionResult),
+-  UnaryList(fn(Context, &str) -> FunctionResult),
++  UnaryList(fn(Context, &Value) -> Result<Value, String>),
++  UnaryMap(fn(Context, &str) -> FunctionResult),
+   UnaryOpt(fn(Context, &str, Option<&str>) -> FunctionResult),
+   UnaryPlus(fn(Context, &str, &[String]) -> FunctionResult),
+   UnaryValue(fn(Context, &str) -> Result<Value, String>),
+@@ -29,7 +30,7 @@ impl Function {
+   pub(crate) fn expected_arguments(&self) -> RangeInclusive<usize> {
+     match *self {
+       Nullary(_) | NullaryValue(_) => 0..=0,
+-      Unary(_) | UnaryList(_) | UnaryValue(_) => 1..=1,
++      Unary(_) | UnaryList(_) | UnaryMap(_) | UnaryValue(_) => 1..=1,
+       UnaryOpt(_) => 1..=2,
+       UnaryPlus(_) => 1..=usize::MAX,
+       Binary(_) | BinaryList(_) | BinaryValue(_) => 2..=2,
+@@ -57,7 +58,7 @@ pub(crate) fn get(name: &str) -> Option<Function> {
+   };
+ 
+   let function = match name.as_str() {
+-    "absolute_path" => UnaryList(absolute_path),
++    "absolute_path" => UnaryMap(absolute_path),
+     "append" => BinaryList(append),
+     "arch" => Nullary(arch),
+     "blake3" => Unary(blake3),
+@@ -103,7 +104,7 @@ pub(crate) fn get(name: &str) -> Option<Function> {
+     "parent_directory" => Unary(parent_directory),
+     "path_exists" => UnaryValue(path_exists),
+     "prepend" => BinaryList(prepend),
+-    "quote" => UnaryList(quote),
++    "quote" => UnaryMap(quote),
+     "read" => Unary(read),
+     "recipe_name" => Nullary(recipe_name),
+     "replace" => Ternary(replace),
+@@ -116,6 +117,7 @@ pub(crate) fn get(name: &str) -> Option<Function> {
+     "shell" => UnaryPlus(shell),
+     "shoutykebabcase" => Unary(shoutykebabcase),
+     "shoutysnakecase" => Unary(shoutysnakecase),
++    "show" => UnaryList(show),
+     "snakecase" => Unary(snakecase),
+     "source_directory" => Nullary(source_directory),
+     "source_file" => Nullary(source_file),
+@@ -636,6 +638,10 @@ fn shoutysnakecase(_context: Context, s: &str) -> FunctionResult {
+   Ok(s.to_shouty_snake_case())
+ }
+ 
++fn show(_context: Context, value: &Value) -> Result<Value, String> {
++  Ok(value.color_display(Color::never()).to_string().into())
++}
++
+ fn snakecase(_context: Context, s: &str) -> FunctionResult {
+   Ok(s.to_snake_case())
+ }

@@ -1,0 +1,232 @@
+diff --git a/README.md b/README.md
+index 76c2e6d9..b8a62413 100644
+--- a/README.md
++++ b/README.md
+@@ -2453,7 +2453,7 @@ for details.
+   - `warning`: warnings
+ 
+   Additional styles supported by <sup>master</sup>master and later include
+-  colors:
++  named colors:
+ 
+   - `black`
+   - `blue`
+@@ -2464,10 +2464,13 @@ for details.
+   - `white`
+   - `yellow`
+ 
+-  Which color foreground text, and come in explicit foreground variants
+-  prefixed with `fg:`, as well as background variants prefixed with `bg:`.
++  The 256 indexed colors, written as integers between `0` and `255`, e.g., `1`
++  or `67`.
+ 
+-  As well as other display properties:
++  The 24-bit colors, written as `#RRGGBB` or `#RGB` hex codes, e.g., `#065535`
++  or `#AAA`.
++
++  And display properties:
+ 
+   - `blink`
+   - `bold`
+@@ -2478,6 +2481,10 @@ for details.
+   - `strikethrough`
+   - `underline`
+ 
++  All color styles color the foreground by default, and come in explicit
++  foreground variants prefixed with `fg:` and background variants prefixed with
++  `bg:`, e.g., `bg:blue`, `fg:133`, and `#FFF`.
++
+   `styles` may be a list of styles, in which case all listed styles are
+   combined to produce the final escape sequence.
+ 
+diff --git a/src/function.rs b/src/function.rs
+index 5d99f51f..475ec146 100644
+--- a/src/function.rs
++++ b/src/function.rs
+@@ -709,53 +709,88 @@ fn split(_context: Context, s: &str, separator: Option<&str>) -> ValueResult {
+ fn style(context: Context, styles: &Value, text: Option<&str>) -> StringResult {
+   use nu_ansi_term::Color::*;
+ 
++  static FIXED: LazyLock<Regex> =
++    LazyLock::new(|| Regex::new("^(fg:|bg:)?(0|[1-9][0-9]{0,2})$").unwrap());
++
++  static RGB_LONG: LazyLock<Regex> =
++    LazyLock::new(|| Regex::new("^(fg:|bg:)?#([[:xdigit:]]{6})$").unwrap());
++
++  static RGB_SHORT: LazyLock<Regex> =
++    LazyLock::new(|| Regex::new("^(fg:|bg:)?#([[:xdigit:]]{3})$").unwrap());
++
++  fn layer(captures: regex::Captures) -> Layer {
++    match captures.get(1).map(|capture| capture.as_str()) {
++      Some("bg:") => Layer::Background,
++      Some("fg:") | None => Layer::Foreground,
++      _ => unreachable!(),
++    }
++  }
++
+   let mut style = Style::new();
+ 
+   for token in styles {
+-    match token.as_str() {
+-      // foreground
+-      "fg:black" | "black" => style.fg(Black),
+-      "fg:blue" | "blue" => style.fg(Blue),
+-      "fg:cyan" | "cyan" => style.fg(Cyan),
+-      "fg:green" | "green" => style.fg(Green),
+-      "fg:magenta" | "magenta" => style.fg(Magenta),
+-      "fg:red" | "red" => style.fg(Red),
+-      "fg:white" | "white" => style.fg(White),
+-      "fg:yellow" | "yellow" => style.fg(Yellow),
+-      // background
+-      "bg:black" => style.bg(Black),
+-      "bg:blue" => style.bg(Blue),
+-      "bg:cyan" => style.bg(Cyan),
+-      "bg:green" => style.bg(Green),
+-      "bg:magenta" => style.bg(Magenta),
+-      "bg:red" => style.bg(Red),
+-      "bg:white" => style.bg(White),
+-      "bg:yellow" => style.bg(Yellow),
+-      // properties
+-      "blink" => style.blink(),
+-      "bold" => style.bold(),
+-      "dim" => style.dimmed(),
+-      "hidden" => style.hidden(),
+-      "italic" => style.italic(),
+-      "reverse" => style.reverse(),
+-      "strikethrough" => style.strikethrough(),
+-      "underline" => style.underline(),
+-      // roles
+-      "command" => {
+-        if let Some(color) = context.execution_context.config.command_color {
+-          style.fg(color);
++    let error = || format!("invalid style: `{token}`");
++
++    if let Some(captures) = FIXED.captures(token) {
++      let Ok(color) = captures[2].parse::<u8>() else {
++        return Err(error());
++      };
++      style.color(Fixed(color), layer(captures));
++    } else if let Some(captures) = RGB_LONG.captures(token) {
++      let [_, r, g, b] = u32::from_str_radix(&captures[2], 16).unwrap().to_be_bytes();
++      style.color(Rgb(r, g, b), layer(captures));
++    } else if let Some(captures) = RGB_SHORT.captures(token) {
++      let n = u16::from_str_radix(&captures[2], 16).unwrap();
++      let r = u8::try_from((n >> 8) & 0xf).unwrap() * 0x11;
++      let g = u8::try_from((n >> 4) & 0xf).unwrap() * 0x11;
++      let b = u8::try_from(n & 0xf).unwrap() * 0x11;
++      style.color(Rgb(r, g, b), layer(captures));
++    } else {
++      match token.as_str() {
++        // foreground
++        "fg:black" | "black" => style.fg(Black),
++        "fg:blue" | "blue" => style.fg(Blue),
++        "fg:cyan" | "cyan" => style.fg(Cyan),
++        "fg:green" | "green" => style.fg(Green),
++        "fg:magenta" | "magenta" => style.fg(Magenta),
++        "fg:red" | "red" => style.fg(Red),
++        "fg:white" | "white" => style.fg(White),
++        "fg:yellow" | "yellow" => style.fg(Yellow),
++        // background
++        "bg:black" => style.bg(Black),
++        "bg:blue" => style.bg(Blue),
++        "bg:cyan" => style.bg(Cyan),
++        "bg:green" => style.bg(Green),
++        "bg:magenta" => style.bg(Magenta),
++        "bg:red" => style.bg(Red),
++        "bg:white" => style.bg(White),
++        "bg:yellow" => style.bg(Yellow),
++        // properties
++        "blink" => style.blink(),
++        "bold" => style.bold(),
++        "dim" => style.dim(),
++        "hidden" => style.hidden(),
++        "italic" => style.italic(),
++        "reverse" => style.reverse(),
++        "strikethrough" => style.strikethrough(),
++        "underline" => style.underline(),
++        // roles
++        "command" => {
++          if let Some(color) = context.execution_context.config.command_color {
++            style.fg(color);
++          }
++          style.bold();
+         }
+-        style.bold();
+-      }
+-      "error" => {
+-        style.fg(Red);
+-        style.bold();
+-      }
+-      "warning" => {
+-        style.fg(Yellow);
+-        style.bold();
++        "error" => {
++          style.fg(Red);
++          style.bold();
++        }
++        "warning" => {
++          style.fg(Yellow);
++          style.bold();
++        }
++        _ => return Err(error()),
+       }
+-      _ => return Err(format!("invalid style: `{token}`")),
+     }
+   }
+ 
+diff --git a/src/layer.rs b/src/layer.rs
+new file mode 100644
+index 00000000..76459517
+--- /dev/null
++++ b/src/layer.rs
+@@ -0,0 +1,4 @@
++pub(crate) enum Layer {
++  Background,
++  Foreground,
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index 73131ec1..84cb7046 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -62,6 +62,7 @@ pub(crate) use {
+     justfile::Justfile,
+     keyed::Keyed,
+     keyword::Keyword,
++    layer::Layer,
+     lexer::Lexer,
+     line::Line,
+     list::List,
+@@ -271,6 +272,7 @@ mod item;
+ mod justfile;
+ mod keyed;
+ mod keyword;
++mod layer;
+ mod lexer;
+ mod line;
+ mod list;
+diff --git a/src/style.rs b/src/style.rs
+index 53ec26cb..2baa0fd1 100644
+--- a/src/style.rs
++++ b/src/style.rs
+@@ -1,4 +1,4 @@
+-use nu_ansi_term::Color;
++use {super::Layer, nu_ansi_term::Color};
+ 
+ #[derive(Default)]
+ pub(crate) struct Style(nu_ansi_term::Style);
+@@ -16,7 +16,14 @@ impl Style {
+     self.0 = self.0.bold();
+   }
+ 
+-  pub(crate) fn dimmed(&mut self) {
++  pub(crate) fn color(&mut self, color: Color, layer: Layer) {
++    match layer {
++      Layer::Background => self.0 = self.0.on(color),
++      Layer::Foreground => self.0 = self.0.fg(color),
++    }
++  }
++
++  pub(crate) fn dim(&mut self) {
+     self.0 = self.0.dimmed();
+   }
+ 

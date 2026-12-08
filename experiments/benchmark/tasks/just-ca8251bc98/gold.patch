@@ -1,0 +1,15 @@
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index adc9ec21..1587786a 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -778,7 +778,9 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+             recipe: recipe.name(),
+           });
+         }
+-      } else if let Some(value) = &parameter.value {
++      } else if let Some(value) = &parameter.value
++        && !evaluator.is_dependency
++      {
+         evaluator.evaluate_value(value)?
+       } else {
+         argument.clone()

@@ -1,0 +1,18 @@
+{
+  "id": "just-d5085f6835",
+  "repo": "casey/just",
+  "commit": "d5085f683589805a6b45d28bcaf2546250b39be8",
+  "parent": "0360c3f78aaedef0ef6015b5eda8ce9896d9a695",
+  "date": "2026-07-11",
+  "title": "Recipes with `[arg(min)]` greater than zero cannot be default",
+  "pr": 3639,
+  "src_files": [
+    "src/parameter.rs"
+  ],
+  "test_files": [
+    "tests/arg_attribute.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

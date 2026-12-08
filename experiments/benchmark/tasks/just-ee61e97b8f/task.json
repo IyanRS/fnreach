@@ -1,0 +1,18 @@
+{
+  "id": "just-ee61e97b8f",
+  "repo": "casey/just",
+  "commit": "ee61e97b8f5e14f5ca3017b7c521ca7ca972e556",
+  "parent": "e2d278ea7cfc30083b3962897f9e0f6454cb124e",
+  "date": "2026-07-06",
+  "title": "Forbid format-string backticks",
+  "pr": 3554,
+  "src_files": [
+    "src/lexer.rs"
+  ],
+  "test_files": [
+    "tests/format_string.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

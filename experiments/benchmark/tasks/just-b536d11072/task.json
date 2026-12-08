@@ -1,0 +1,18 @@
+{
+  "id": "just-b536d11072",
+  "repo": "casey/just",
+  "commit": "b536d11072049d42f6102ceb2293ca7f09d91eb8",
+  "parent": "de42c7ec2949bf577428eafa0cf8a759a8d91355",
+  "date": "2026-07-11",
+  "title": "Visit modules in order in `--choose`",
+  "pr": 3606,
+  "src_files": [
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/choose.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

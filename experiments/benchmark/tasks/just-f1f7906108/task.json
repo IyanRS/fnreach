@@ -1,0 +1,27 @@
+{
+  "id": "just-f1f7906108",
+  "repo": "casey/just",
+  "commit": "f1f7906108fbf60f69aa404e65969f5a5f2a03b8",
+  "parent": "7a3621f4428406f037ad4519e4cdf0bc1874ef90",
+  "date": "2026-06-09",
+  "title": "Support markdown justfiles",
+  "pr": 3361,
+  "src_files": [
+    "src/lib.rs",
+    "src/search.rs",
+    "src/subcommand.rs",
+    "src/tangle.rs"
+  ],
+  "test_files": [
+    "tests/format.rs",
+    "tests/lib.rs",
+    "tests/markdown.rs"
+  ],
+  "other_files": [
+    "Cargo.lock",
+    "Cargo.toml",
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

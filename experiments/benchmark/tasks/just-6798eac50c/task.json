@@ -1,0 +1,18 @@
+{
+  "id": "just-6798eac50c",
+  "repo": "casey/just",
+  "commit": "6798eac50ce377fd32608ab4952a282e82f6a1e4",
+  "parent": "d5085f683589805a6b45d28bcaf2546250b39be8",
+  "date": "2026-07-11",
+  "title": "Detect module cycle when path uses `..`",
+  "pr": 3641,
+  "src_files": [
+    "src/compiler.rs"
+  ],
+  "test_files": [
+    "tests/modules.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

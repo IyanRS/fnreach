@@ -1,0 +1,13 @@
+diff --git a/src/justfile.rs b/src/justfile.rs
+index abda6bb0..f2135d7e 100644
+--- a/src/justfile.rs
++++ b/src/justfile.rs
+@@ -399,6 +399,8 @@ impl<'src> Justfile<'src> {
+ 
+       if let Some(module) = current.modules.get(component) {
+         current = module;
++      } else if let Some(alias) = current.module_aliases.get(component) {
++        current = self.submodule(&alias.target).unwrap();
+       } else if current.absent_modules.contains(component) {
+         return Err(Error::ModuleAbsent {
+           module: current.module_path.join(component),

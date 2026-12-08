@@ -1,0 +1,18 @@
+{
+  "id": "just-0bd02b8386",
+  "repo": "casey/just",
+  "commit": "0bd02b83863027667f40fa306a9d910e23673aef",
+  "parent": "6abc5db5cf0215d30825cd38a4809a7d193d44e2",
+  "date": "2026-07-06",
+  "title": "Allow escaping CRLF in strings",
+  "pr": 3550,
+  "src_files": [
+    "src/parser.rs"
+  ],
+  "test_files": [
+    "tests/string.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

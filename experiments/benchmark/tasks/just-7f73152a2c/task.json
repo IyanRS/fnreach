@@ -1,0 +1,18 @@
+{
+  "id": "just-7f73152a2c",
+  "repo": "casey/just",
+  "commit": "7f73152a2c8829fd7c5164bfbd30b6449e403396",
+  "parent": "7abfd69564b148943b1356597d44ce0392af35e9",
+  "date": "2026-07-10",
+  "title": "Blame second recipe for duplicate `[default]` attribute",
+  "pr": 3610,
+  "src_files": [
+    "src/analyzer.rs"
+  ],
+  "test_files": [
+    "tests/default.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

@@ -1,0 +1,135 @@
+diff --git a/src/alias.rs b/src/alias.rs
+index ea0e8d95..941b64b8 100644
+--- a/src/alias.rs
++++ b/src/alias.rs
+@@ -14,7 +14,7 @@ pub(crate) struct Alias<'src, T = Namepath<'src>> {
+ 
+ impl<'src> Alias<'src> {
+   pub(crate) fn resolve(self, target: Arc<Recipe<'src>>) -> RecipeAlias<'src> {
+-    assert!(self.target.last().lexeme() == target.name());
++    assert_eq!(self.target.last().lexeme(), target.name());
+ 
+     Alias {
+       attributes: self.attributes,
+diff --git a/src/command_ext.rs b/src/command_ext.rs
+index 480ad1b6..7e9ac7f1 100644
+--- a/src/command_ext.rs
++++ b/src/command_ext.rs
+@@ -7,6 +7,8 @@ pub(crate) trait CommandExt {
+ 
+   fn resolve(program: impl AsRef<OsStr>) -> Command;
+ 
++  fn shell_arg(&mut self, arg: impl AsRef<OsStr>) -> &mut Command;
++
+   fn status_guard(self) -> (io::Result<ExitStatus>, Option<Signal>);
+ }
+ 
+@@ -88,6 +90,16 @@ impl CommandExt for Command {
+     Self::new(program)
+   }
+ 
++  fn shell_arg(&mut self, arg: impl AsRef<OsStr>) -> &mut Command {
++    #[cfg(windows)]
++    if ShellKind::from(&*self) == ShellKind::Cmd {
++      use std::os::windows::process::CommandExt;
++      return self.raw_arg(arg);
++    }
++
++    self.arg(arg)
++  }
++
+   fn status_guard(self) -> (io::Result<ExitStatus>, Option<Signal>) {
+     SignalHandler::spawn(self, |mut child| child.wait())
+   }
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index b1802fa3..be24d381 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -685,7 +685,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+ 
+     let mut cmd = context.module.settings.shell_command(context.config);
+ 
+-    cmd.arg(command);
++    cmd.shell_arg(command);
+ 
+     if let Some(args) = args {
+       if ShellKind::from(&cmd).takes_shell_name() {
+diff --git a/src/justfile.rs b/src/justfile.rs
+index 646033b4..a199b75a 100644
+--- a/src/justfile.rs
++++ b/src/justfile.rs
+@@ -273,7 +273,7 @@ impl<'src> Justfile<'src> {
+       } => {
+         let mut command = if config.shell_command {
+           let mut command = self.settings.shell_command(config);
+-          command.arg(binary);
++          command.shell_arg(binary);
+           command
+         } else {
+           Command::resolve(binary)
+diff --git a/src/load_dotenv.rs b/src/load_dotenv.rs
+index be9aa90d..1f4ac5a3 100644
+--- a/src/load_dotenv.rs
++++ b/src/load_dotenv.rs
+@@ -105,7 +105,7 @@ fn load_from_command(
+   let mut cmd = settings.shell_command(config);
+ 
+   cmd
+-    .arg(command)
++    .shell_arg(command)
+     .current_dir(working_directory)
+     .stdin(Stdio::inherit())
+     .stderr(if config.verbosity.quiet() {
+diff --git a/src/recipe.rs b/src/recipe.rs
+index 88bdbe3d..7412ff95 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -352,7 +352,7 @@ impl<'src> Recipe<'src> {
+         cmd.current_dir(working_directory);
+       }
+ 
+-      cmd.arg(command);
++      cmd.shell_arg(command);
+ 
+       if self.takes_positional_arguments(settings) {
+         cmd.arg(self.name.lexeme());
+diff --git a/src/settings.rs b/src/settings.rs
+index 60a36ced..51dff9bf 100644
+--- a/src/settings.rs
++++ b/src/settings.rs
+@@ -57,7 +57,9 @@ impl Settings {
+ 
+     let mut cmd = Command::resolve(command);
+ 
+-    cmd.args(args);
++    for arg in args {
++      cmd.shell_arg(arg);
++    }
+ 
+     cmd
+   }
+diff --git a/src/shell_kind.rs b/src/shell_kind.rs
+index a7e692e5..2020fa8b 100644
+--- a/src/shell_kind.rs
++++ b/src/shell_kind.rs
+@@ -1,6 +1,6 @@
+ use super::*;
+ 
+-#[derive(Clone, Copy)]
++#[derive(Clone, Copy, PartialEq)]
+ pub(crate) enum ShellKind {
+   Cmd,
+   Other,
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index f8e55c94..2678e8f5 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -294,7 +294,7 @@ impl Subcommand {
+     let result = justfile
+       .settings
+       .shell_command(config)
+-      .arg(&chooser)
++      .shell_arg(&chooser)
+       .current_dir(&search.working_directory)
+       .stdin(Stdio::piped())
+       .stdout(Stdio::piped())

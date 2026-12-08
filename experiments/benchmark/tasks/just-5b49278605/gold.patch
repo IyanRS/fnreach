@@ -1,0 +1,56 @@
+diff --git a/src/error.rs b/src/error.rs
+index 50c870fc..78409be8 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -190,6 +190,9 @@ pub(crate) enum Error<'src> {
+   Interrupted {
+     signal: Signal,
+   },
++  InvalidOption {
++    argument: String,
++  },
+   InvalidShebang {
+     recipe: Name<'src>,
+     shebang: String,
+@@ -821,6 +824,9 @@ impl ColorDisplay for Error<'_> {
+       Interrupted { signal } => {
+         write!(f, "interrupted by {signal}")?;
+       }
++      InvalidOption { argument } => {
++        write!(f, "argument `{argument}` is not a valid option")?;
++      }
+       InvalidShebang { recipe, shebang } => {
+         write!(f, "recipe `{recipe}` has invalid shebang `{shebang}`")?;
+       }
+diff --git a/src/invocation_parser.rs b/src/invocation_parser.rs
+index 9cfd92a4..314625d0 100644
+--- a/src/invocation_parser.rs
++++ b/src/invocation_parser.rs
+@@ -103,11 +103,11 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+     let mut i = 0;
+     let mut positional_index = 0;
+     let mut positional_accepted = 0;
+-    while let Some(argument) = rest.get(i) {
+-      if !end_of_options && *argument == "--" {
++    while let Some(&argument) = rest.get(i) {
++      if !end_of_options && argument == "--" {
+         end_of_options = true;
+         i += 1;
+-      } else if !end_of_options && argument.starts_with('-') && *argument != "-" {
++      } else if !end_of_options && argument.starts_with('-') && argument != "-" {
+         let mut name = argument
+           .strip_prefix("--")
+           .or_else(|| argument.strip_prefix('-'))
+@@ -120,6 +120,12 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+           None
+         };
+ 
++        if name.is_empty() {
++          return Err(Error::InvalidOption {
++            argument: argument.into(),
++          });
++        }
++
+         let switches = if argument.starts_with("--") {
+           vec![Switch::Long(name.into())]
+         } else {

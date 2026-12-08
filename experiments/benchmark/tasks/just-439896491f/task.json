@@ -1,0 +1,24 @@
+{
+  "id": "just-439896491f",
+  "repo": "casey/just",
+  "commit": "439896491f3c223c378e7c366a432d1b45e406bb",
+  "parent": "41649805c9d6acaa2f35590feff98b284084baf2",
+  "date": "2026-06-23",
+  "title": "Add cache key to verbose output",
+  "pr": 3465,
+  "src_files": [
+    "src/cache.rs",
+    "src/executor.rs",
+    "src/interpreter.rs",
+    "src/parser.rs",
+    "src/recipe.rs"
+  ],
+  "test_files": [
+    "tests/cache.rs"
+  ],
+  "other_files": [
+    ".gitignore"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

@@ -1,0 +1,35 @@
+{
+  "id": "just-b32f8fb3a6",
+  "repo": "casey/just",
+  "commit": "b32f8fb3a6b20d03cbe1383bd989ac5eb081aa40",
+  "parent": "be100f21ab3c9797f3fa0587ab970de9b0a0a08a",
+  "date": "2026-06-13",
+  "title": "Allow mapping dependencies over lists",
+  "pr": 3379,
+  "src_files": [
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/dependency.rs",
+    "src/dependency_argument.rs",
+    "src/justfile.rs",
+    "src/lib.rs",
+    "src/node.rs",
+    "src/parser.rs",
+    "src/recipe.rs",
+    "src/summary.rs",
+    "src/unresolved_dependency.rs",
+    "src/unresolved_recipe.rs"
+  ],
+  "test_files": [
+    "tests/json.rs",
+    "tests/lib.rs",
+    "tests/mapped_dependencies.rs",
+    "tests/misc.rs"
+  ],
+  "other_files": [
+    "GRAMMAR.md",
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

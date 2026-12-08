@@ -1,0 +1,22 @@
+{
+  "id": "just-d6fee03637",
+  "repo": "casey/just",
+  "commit": "d6fee036379c531369dc37f67f8d4640f6bf1e2d",
+  "parent": "4eab98c039d2ca3ca3c321426950055248cb568e",
+  "date": "2026-10-18",
+  "title": "Print module usage with `just module --help`",
+  "pr": 3757,
+  "src_files": [
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/help.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "valid",
+  "n_f2p": 3,
+  "n_p2p": 1848,
+  "reason": "",
+  "validate_seconds": 172
+}

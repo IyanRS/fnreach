@@ -1,0 +1,13 @@
+diff --git a/src/lexer.rs b/src/lexer.rs
+index 342afc82..443a5a97 100644
+--- a/src/lexer.rs
++++ b/src/lexer.rs
+@@ -1,6 +1,7 @@
+ use {super::*, CompileErrorKind::*, TokenKind::*};
+ 
+-static DEDENT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[ \t\n]*\n[^ \t\n]").unwrap());
++static DEDENT_RE: LazyLock<Regex> =
++  LazyLock::new(|| Regex::new(r"^[ \t\r\n]*\n[^ \t\r\n]").unwrap());
+ 
+ /// Just language lexer
+ ///

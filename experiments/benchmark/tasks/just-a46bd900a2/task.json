@@ -1,0 +1,27 @@
+{
+  "id": "just-a46bd900a2",
+  "repo": "casey/just",
+  "commit": "a46bd900a28aad71c2578a09a70ea94c715e47e9",
+  "parent": "d9130451483f6f282184f726b28ff4d768f02308",
+  "date": "2026-10-17",
+  "title": "Print recipe usage when `--help` or `-h` is passed to a recipe with options",
+  "pr": 3755,
+  "src_files": [
+    "src/error.rs",
+    "src/run.rs",
+    "src/switch.rs"
+  ],
+  "test_files": [
+    "tests/help.rs",
+    "tests/lib.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "valid",
+  "n_f2p": 9,
+  "n_p2p": 1838,
+  "reason": "",
+  "validate_seconds": 162
+}

@@ -1,0 +1,52 @@
+diff --git a/src/attribute.rs b/src/attribute.rs
+index 9762b7b3..8c188993 100644
+--- a/src/attribute.rs
++++ b/src/attribute.rs
+@@ -142,6 +142,16 @@ impl<'src> Attribute<'src> {
+       );
+     }
+ 
++    if literal.cooked.starts_with('-') {
++      return Err(
++        literal
++          .token
++          .error(CompileErrorKind::OptionNameStartsWithDash {
++            parameter: parameter.cooked.clone(),
++          }),
++      );
++    }
++
+     if literal.cooked.is_empty() {
+       return Err(literal.token.error(CompileErrorKind::OptionNameEmpty {
+         parameter: parameter.cooked.clone(),
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index 1202fb1f..afcbdcf4 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -343,6 +343,12 @@ impl Display for CompileError<'_> {
+       OptionNameEmpty { parameter } => {
+         write!(f, "option name for parameter `{parameter}` is empty")
+       }
++      OptionNameStartsWithDash { parameter } => {
++        write!(
++          f,
++          "option name for parameter `{parameter}` starts with dash"
++        )
++      }
+       ParameterFollowsVariadicParameter { parameter } => {
+         write!(f, "parameter `{parameter}` follows variadic parameter")
+       }
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index c7312a4b..e3cfdee3 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -181,6 +181,9 @@ pub(crate) enum CompileErrorKind<'src> {
+   OptionNameEmpty {
+     parameter: String,
+   },
++  OptionNameStartsWithDash {
++    parameter: String,
++  },
+   ParameterFollowsVariadicParameter {
+     parameter: &'src str,
+   },

@@ -1,0 +1,16 @@
+diff --git a/tests/functions.rs b/tests/functions.rs
+index 70766ee0..e9277506 100644
+--- a/tests/functions.rs
++++ b/tests/functions.rs
+@@ -1040,6 +1040,11 @@ fn just_pid() {
+   assert_eq!(stdout.parse::<u32>().unwrap(), pid);
+ }
+ 
++#[test]
++fn just_version() {
++  assert_eval_eq("just_version()", env!("CARGO_PKG_VERSION"));
++}
++
+ #[test]
+ fn shell_no_argument() {
+   Test::new()

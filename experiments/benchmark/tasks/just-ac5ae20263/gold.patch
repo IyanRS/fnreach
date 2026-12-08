@@ -1,0 +1,42 @@
+diff --git a/src/executor.rs b/src/executor.rs
+index b78e5b95..4e7b4abf 100644
+--- a/src/executor.rs
++++ b/src/executor.rs
+@@ -50,13 +50,17 @@ impl Executor<'_> {
+   }
+ 
+   fn shell_kind(&self) -> ShellKind {
+-    match self {
++    Self::filename(match self {
+       Self::Command(interpreter) => &interpreter.command,
+-      Self::Shebang(shebang) => shebang.interpreter_filename(),
+-    }
++      Self::Shebang(shebang) => shebang.interpreter,
++    })
+     .into()
+   }
+ 
++  pub(crate) fn filename(path: &str) -> &str {
++    path.split(['/', '\\']).next_back().unwrap_or(path)
++  }
++
+   pub(crate) fn needs_bom(&self) -> bool {
+     match self.shell_kind() {
+       ShellKind::Cmd | ShellKind::Other => false,
+diff --git a/src/shebang.rs b/src/shebang.rs
+index 79fceb0b..783d80d2 100644
+--- a/src/shebang.rs
++++ b/src/shebang.rs
+@@ -30,11 +30,7 @@ impl<'line> Shebang<'line> {
+   }
+ 
+   pub(crate) fn interpreter_filename(&self) -> &str {
+-    self
+-      .interpreter
+-      .split(['/', '\\'])
+-      .next_back()
+-      .unwrap_or(self.interpreter)
++    Executor::filename(self.interpreter)
+   }
+ 
+   pub(crate) fn include_shebang_line(&self) -> bool {

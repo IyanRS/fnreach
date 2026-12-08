@@ -1,0 +1,19 @@
+{
+  "id": "just-eff8708d4a",
+  "repo": "casey/just",
+  "commit": "eff8708d4a0723a63e4468d44ff1639c148a8b25",
+  "parent": "2dedfb2c838a77ade1dc774714ca04342f1e32f5",
+  "date": "2026-07-11",
+  "title": "Reject search-path-prefixes with `--global-justfile`",
+  "pr": 3621,
+  "src_files": [
+    "src/config.rs",
+    "src/config_error.rs"
+  ],
+  "test_files": [
+    "tests/global.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

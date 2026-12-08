@@ -1,0 +1,400 @@
+diff --git a/README.md b/README.md
+index 18f81604..2376144e 100644
+--- a/README.md
++++ b/README.md
+@@ -4593,9 +4593,9 @@ attribute<sup>1.54.0</sup> if it finds an entry matching the invocation in the
+ cache. The `[cache]` attribute may only be used with script recipes and is
+ currently unstable.
+ 
+-For example, this recipe will be skipped if `image.jpg` exists and the contents
+-of `image.png` and the output of `convert -version` haven't changed since the
+-last run:
++For example, this recipe will be skipped if the contents of `image.png` and
++`image.jpg` and the output of `convert -version` haven't changed since the last
++run:
+ 
+ ```just
+ set unstable
+@@ -4621,9 +4621,10 @@ place.
+ In particular, there are many details about the context in which a recipe runs
+ that are not captured by cache keys.
+ 
+-These include the time, input files, output files, system binaries, operating
+-system version, databases, systems over the network, the DNS, and any of the
+-myriad other things which may change the execution of a computer program.
++These include the time, unlisted input and output files, system binaries,
++operating system version, databases, systems over the network, the DNS, and any
++of the myriad other things which may change the execution of a computer
++program.
+ 
+ Attempting to skip execution based on the type of crude heuristics that `just`
+ employs has a long and sordid history. However, it is an undeniably convenient
+@@ -4643,7 +4644,7 @@ The keys of the cache key object are:
+ - `executor`: script interpreter or shebang
+ - `extension`: script file extension
+ - `extra`: user-supplied value
+-- `inputs`: map of file paths to content hashs
++- `inputs`: map of file paths to content hashes
+ - `positional`: positional arguments
+ - `recipe`: `::`-separated module path to invoked recipe
+ - `working_directory`: current working directory
+@@ -4654,7 +4655,7 @@ Cache key objects for invoked recipes can be printed to standard error with
+ `just -vv`.
+ 
+ The environment variables included in `environment` may be controlled with
+-`[cache(environment = EXPRESSION])`<sup>1.59.0<sup>.
++`[cache(environment = EXPRESSION)]`<sup>1.59.0</sup>.
+ 
+ The value of `extra` may be supplied with `[cache(extra = EXPRESSION)]`, where
+ `EXPRESSION` is an arbitrary expression evaluated with recipe arguments in
+@@ -4663,17 +4664,20 @@ scope. Changes to the value of `extra` will cause a cache miss.
+ Before `just` runs a cached recipe, it creates a cache key, hashes it, and
+ looks for the corresponding cache entry.
+ 
+-If the cache entry is non-empty, it skips the invocation.
++If the cache entry is non-empty and outputs in the cache entry match their
++current state, it skips the invocation. Otherwise it runs the invocation and
++writes a JSON object with the following keys:
+ 
+-If the cache entry does not exist or is empty, it runs the invocation and
+-writes `{}` to the cache entry.
++- `outputs`: map of output path to state
++- `recipe`: recipe path
+ 
+ File locks are taken on cache entries, so concurrent execution of cached
+ recipes by multiple `just` processes is safe. If two processes run a recipe
+ invocation with the same cache key, the first will take the lock, run the
+ recipe, write to the cache entry, and relinquish the lock. The second will
+-block until the first relinquishes the lock, see that the entry is non-empty,
+-and skip the invocation.
++block until the first relinquishes the lock, see that the entry is non-empty
++and that outputs in the entry match their current state, and skip the
++invocation.
+ 
+ The cache can be bypassed entirely with the `--no-cache` flag.
+ 
+@@ -4763,13 +4767,16 @@ an expression that is evaluated with recipe arguments in scope and whose
+ evaluated elements are paths. Paths may be absolute or relative to the recipe's
+ working directory.
+ 
+-Outputs are not part of the cache key.
++After an invocation, the current state of outputs is recorded in the
++invocation's cache entry. This includes whether they are files or directories,
++and for files, the BLAKE3 hash of their contents.
+ 
+-All output files must exist for an invocation to be skipped, and after an
+-invocation runs successfully, it is an error if any output file does not exist.
++All outputs must exist and match their recorded state in the cache entry for an
++invocation to be skipped, and after an invocation runs successfully, it is an
++error if any outputs do not exist.
+ 
+-In this example, `build` re-runs whenever `main` is missing, and errors if it
+-runs without producing `main`:
++In this example, `build` re-runs whenever `main` is missing or modified, and
++errors if it runs without producing `main`:
+ 
+ ```just
+ set unstable
+diff --git a/src/cache.rs b/src/cache.rs
+index 25dc1611..9d3f3e93 100644
+--- a/src/cache.rs
++++ b/src/cache.rs
+@@ -49,25 +49,29 @@ impl Cache {
+ 
+     file.lock().map_err(context)?;
+ 
+-    if file.metadata().map_err(context)?.len() == 0 {
++    let Some(entry) = CacheEntry::load(&file, &path)? else {
+       return Ok(CacheStatus::Miss(CacheLock {
+         file,
+         path,
+         recipe: key.recipe.clone(),
+       }));
+-    }
++    };
+ 
+-    for output in outputs.values() {
+-      if !filesystem::exists(output)? {
+-        return Ok(CacheStatus::Miss(CacheLock {
+-          file,
+-          path,
+-          recipe: key.recipe.clone(),
+-        }));
+-      }
+-    }
++    let expected = entry
++      .outputs
++      .into_iter()
++      .map(|(name, output)| (name, Some(output)))
++      .collect();
+ 
+-    Ok(CacheStatus::Hit)
++    if Self::outputs(outputs)? == expected {
++      Ok(CacheStatus::Hit)
++    } else {
++      Ok(CacheStatus::Miss(CacheLock {
++        file,
++        path,
++        recipe: key.recipe.clone(),
++      }))
++    }
+   }
+ 
+   pub(crate) fn new(search: &Search) -> Self {
+@@ -100,31 +104,54 @@ impl Cache {
+     for input in value {
+       let path = working_directory.join(&input);
+ 
+-      let metadata = match fs::metadata(&path) {
+-        Ok(metadata) => metadata,
+-        Err(source) if source.kind() == io::ErrorKind::NotFound => {
+-          return Err(Error::CacheInputMissing { path });
+-        }
+-        Err(source) => return Err(Error::FilesystemIo { source, path }),
++      let Some(metadata) = filesystem::metadata_opt(&path)? else {
++        return Err(Error::CacheInputMissing { path });
+       };
+ 
+       if metadata.is_dir() {
+         return Err(Error::CacheInputDirectory { path });
+       }
+ 
+-      let mut hasher = blake3::Hasher::new();
++      inputs.insert(input, Self::hash(&path)?);
++    }
+ 
+-      hasher
+-        .update_mmap_rayon(&path)
+-        .map_err(|source| Error::FilesystemIo {
+-          source,
+-          path: path.clone(),
+-        })?;
++    Ok(inputs)
++  }
+ 
+-      inputs.insert(input, hasher.finalize());
++  pub(crate) fn outputs(
++    paths: &BTreeMap<String, Utf8PathBuf>,
++  ) -> RunResult<'static, BTreeMap<String, Option<CacheOutput>>> {
++    let mut outputs = BTreeMap::new();
++
++    for (name, path) in paths {
++      let output = match filesystem::metadata_opt(path)? {
++        Some(metadata) => {
++          if metadata.is_dir() {
++            Some(CacheOutput::Directory)
++          } else {
++            Some(CacheOutput::File(Self::hash(path)?))
++          }
++        }
++        None => None,
++      };
++
++      outputs.insert(name.clone(), output);
+     }
+ 
+-    Ok(inputs)
++    Ok(outputs)
++  }
++
++  fn hash(path: &Utf8Path) -> RunResult<'static, blake3::Hash> {
++    let mut hasher = blake3::Hasher::new();
++
++    hasher
++      .update_mmap_rayon(path)
++      .map_err(|source| Error::FilesystemIo {
++        source,
++        path: path.into(),
++      })?;
++
++    Ok(hasher.finalize())
+   }
+ 
+   pub(crate) fn dir(search: &Search) -> Utf8PathBuf {
+diff --git a/src/cache_entry.rs b/src/cache_entry.rs
+index 26d239f0..72ff77a4 100644
+--- a/src/cache_entry.rs
++++ b/src/cache_entry.rs
+@@ -2,5 +2,27 @@ use super::*;
+ 
+ #[derive(Deserialize, Serialize)]
+ pub(crate) struct CacheEntry {
++  #[serde(default)]
++  pub(crate) outputs: BTreeMap<String, CacheOutput>,
+   pub(crate) recipe: Modulepath,
+ }
++
++impl CacheEntry {
++  pub(crate) fn load(file: &File, path: &Utf8Path) -> RunResult<'static, Option<Self>> {
++    let json = io::read_to_string(file).map_err(|source| Error::FilesystemIo {
++      source,
++      path: path.into(),
++    })?;
++
++    if json.is_empty() {
++      return Ok(None);
++    }
++
++    let entry = serde_json::from_str(&json).map_err(|source| Error::CacheEntryRead {
++      source,
++      path: path.into(),
++    })?;
++
++    Ok(Some(entry))
++  }
++}
+diff --git a/src/cache_lock.rs b/src/cache_lock.rs
+index 3e442ee9..f8023290 100644
+--- a/src/cache_lock.rs
++++ b/src/cache_lock.rs
+@@ -7,7 +7,7 @@ pub(crate) struct CacheLock {
+ }
+ 
+ impl CacheLock {
+-  pub(crate) fn save(mut self) -> RunResult<'static> {
++  pub(crate) fn save(mut self, outputs: BTreeMap<String, CacheOutput>) -> RunResult<'static> {
+     let context = |source| Error::FilesystemIo {
+       source,
+       path: self.path.clone(),
+@@ -18,6 +18,7 @@ impl CacheLock {
+     self.file.rewind().map_err(context)?;
+ 
+     let entry = CacheEntry {
++      outputs,
+       recipe: self.recipe,
+     };
+ 
+diff --git a/src/cache_output.rs b/src/cache_output.rs
+new file mode 100644
+index 00000000..4e8db45c
+--- /dev/null
++++ b/src/cache_output.rs
+@@ -0,0 +1,8 @@
++use super::*;
++
++#[derive(Deserialize, PartialEq, Serialize)]
++#[serde(rename_all = "kebab-case")]
++pub(crate) enum CacheOutput {
++  Directory,
++  File(blake3::Hash),
++}
+diff --git a/src/filesystem.rs b/src/filesystem.rs
+index 8d9fa0a1..e77d1cd5 100644
+--- a/src/filesystem.rs
++++ b/src/filesystem.rs
+@@ -1,11 +1,11 @@
+ use super::*;
+ 
+-pub(crate) fn exists(path: &Utf8Path) -> RunResult<'static, bool> {
++pub(crate) fn metadata_opt(path: &Utf8Path) -> RunResult<'static, Option<fs::Metadata>> {
+   match path.metadata() {
+-    Ok(_) => Ok(true),
++    Ok(metadata) => Ok(Some(metadata)),
+     Err(source) => {
+       if source.kind() == io::ErrorKind::NotFound {
+-        Ok(false)
++        Ok(None)
+       } else {
+         Err(Error::FilesystemIo {
+           path: path.into(),
+@@ -17,17 +17,5 @@ pub(crate) fn exists(path: &Utf8Path) -> RunResult<'static, bool> {
+ }
+ 
+ pub(crate) fn is_file(path: &Utf8Path) -> RunResult<'static, bool> {
+-  match path.metadata() {
+-    Ok(metadata) => Ok(metadata.is_file()),
+-    Err(source) => {
+-      if source.kind() == io::ErrorKind::NotFound {
+-        Ok(false)
+-      } else {
+-        Err(Error::FilesystemIo {
+-          path: path.into(),
+-          source,
+-        })
+-      }
+-    }
+-  }
++  Ok(metadata_opt(path)?.is_some_and(|metadata| metadata.is_file()))
+ }
+diff --git a/src/lib.rs b/src/lib.rs
+index 05a89453..125596d7 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -22,6 +22,7 @@ pub(crate) use {
+     cache_entry::CacheEntry,
+     cache_key::CacheKey,
+     cache_lock::CacheLock,
++    cache_output::CacheOutput,
+     cache_status::CacheStatus,
+     clean::Clean,
+     color::Color,
+@@ -258,6 +259,7 @@ mod cache;
+ mod cache_entry;
+ mod cache_key;
+ mod cache_lock;
++mod cache_output;
+ mod cache_status;
+ mod clean;
+ mod color;
+diff --git a/src/recipe.rs b/src/recipe.rs
+index 992c4823..287cc8eb 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -740,16 +740,18 @@ impl<'src> Recipe<'src> {
+       }
+     }
+ 
+-    for (output, path) in outputs {
+-      if !filesystem::exists(&path)? {
+-        return Err(Error::CacheOutputMissing {
++    let outputs = Cache::outputs(&outputs)?
++      .into_iter()
++      .map(|(name, output)| match output {
++        Some(output) => Ok((name, output)),
++        None => Err(Error::CacheOutputMissing {
+           recipe: self.name(),
+-          output,
+-        });
+-      }
+-    }
++          output: name,
++        }),
++      })
++      .collect::<RunResult<BTreeMap<String, CacheOutput>>>()?;
+ 
+-    cache_lock.map(CacheLock::save).transpose()?;
++    cache_lock.map(|lock| lock.save(outputs)).transpose()?;
+ 
+     Ok(())
+   }
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index 350e46c2..40468d5e 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -403,21 +403,15 @@ impl Subcommand {
+       }
+ 
+       if let Some(prefix) = prefix {
+-        let json = fs::read_to_string(&path).map_err(|source| Error::FilesystemIo {
++        let file = File::open(&path).map_err(|source| Error::FilesystemIo {
+           source,
+           path: path.clone(),
+         })?;
+ 
+-        if !json.is_empty() {
+-          let entry =
+-            serde_json::from_str::<CacheEntry>(&json).map_err(|source| Error::CacheEntryRead {
+-              source,
+-              path: path.clone(),
+-            })?;
+-
+-          if !entry.recipe.starts_with(prefix) {
+-            continue;
+-          }
++        if let Some(entry) = CacheEntry::load(&file, &path)?
++          && !entry.recipe.starts_with(prefix)
++        {
++          continue;
+         }
+       }
+ 

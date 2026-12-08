@@ -1,0 +1,19 @@
+{
+  "id": "just-0beb79f49d",
+  "repo": "casey/just",
+  "commit": "0beb79f49def4245757cddf15d52e485332ecb49",
+  "parent": "99f7f658ed4319527b1ed3d673e69b8163c3182c",
+  "date": "2026-07-07",
+  "title": "Do not run `shell()` commands during dry run",
+  "pr": 3588,
+  "src_files": [
+    "src/evaluator.rs",
+    "src/function.rs"
+  ],
+  "test_files": [
+    "tests/functions.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

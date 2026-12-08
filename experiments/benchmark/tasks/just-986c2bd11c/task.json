@@ -1,0 +1,21 @@
+{
+  "id": "just-986c2bd11c",
+  "repo": "casey/just",
+  "commit": "986c2bd11ca195bbd61d5729ba5dcaa9406d2ad6",
+  "parent": "ae5f43706a6840524b1b16b46165f54528a63ce8",
+  "date": "2026-06-12",
+  "title": "Map `append()` and `prepend()` over lists",
+  "pr": 3375,
+  "src_files": [
+    "src/evaluator.rs",
+    "src/function.rs"
+  ],
+  "test_files": [
+    "tests/lists.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

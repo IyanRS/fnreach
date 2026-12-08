@@ -1,0 +1,18 @@
+{
+  "id": "just-d4882b71ac",
+  "repo": "casey/just",
+  "commit": "d4882b71ace71c19064b795058a0e41af790bbc5",
+  "parent": "e22b14ad8aecbb694fb722b23e5d01e96cb8934f",
+  "date": "2026-07-11",
+  "title": "Include path in `canonicalize()` error message",
+  "pr": 3604,
+  "src_files": [
+    "src/function.rs"
+  ],
+  "test_files": [
+    "tests/functions.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

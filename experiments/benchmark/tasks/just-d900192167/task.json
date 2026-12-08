@@ -1,0 +1,22 @@
+{
+  "id": "just-d900192167",
+  "repo": "casey/just",
+  "commit": "d9001921678e90523b6a5e8eeb5c748c43866dd9",
+  "parent": "7c4b110760b23958419d522f7d55a3de0734ee0a",
+  "date": "2026-10-01",
+  "title": "Ignore broken pipe errors when printing to standard output",
+  "pr": 3733,
+  "src_files": [
+    "src/lib.rs",
+    "src/parser.rs",
+    "src/print.rs",
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/lib.rs",
+    "tests/print.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

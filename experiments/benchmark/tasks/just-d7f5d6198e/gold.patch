@@ -1,0 +1,186 @@
+diff --git a/src/attribute_set.rs b/src/attribute_set.rs
+index 156c809b..029e8f1a 100644
+--- a/src/attribute_set.rs
++++ b/src/attribute_set.rs
+@@ -1,7 +1,7 @@
+ use {super::*, std::collections};
+ 
+-#[derive(Default, Debug, Clone, PartialEq, Serialize)]
+-pub(crate) struct AttributeSet<'src>(BTreeSet<Attribute<'src>>);
++#[derive(Default, Debug, Clone)]
++pub(crate) struct AttributeSet<'src>(BTreeMap<Attribute<'src>, Name<'src>>);
+ 
+ impl<'src> AttributeSet<'src> {
+   pub(crate) fn len(&self) -> usize {
+@@ -9,18 +9,22 @@ impl<'src> AttributeSet<'src> {
+   }
+ 
+   pub(crate) fn contains(&self, target: AttributeDiscriminant) -> bool {
+-    self.0.iter().any(|attr| attr.discriminant() == target)
++    self.0.keys().any(|attr| attr.discriminant() == target)
+   }
+ 
+   pub(crate) fn get(&self, discriminant: AttributeDiscriminant) -> Option<&Attribute<'src>> {
+     self
+       .0
+-      .iter()
++      .keys()
+       .find(|attr| discriminant == attr.discriminant())
+   }
+ 
+-  pub(crate) fn iter<'a>(&'a self) -> collections::btree_set::Iter<'a, Attribute<'src>> {
+-    self.0.iter()
++  pub(crate) fn name(&self, attribute: &Attribute<'src>) -> Name<'src> {
++    self.0[attribute]
++  }
++
++  pub(crate) fn iter(&self) -> collections::btree_map::Keys<'_, Attribute<'src>, Name<'src>> {
++    self.0.keys()
+   }
+ 
+   pub(crate) fn ensure_valid_attributes(
+@@ -29,7 +33,7 @@ impl<'src> AttributeSet<'src> {
+     item_token: Token<'src>,
+     valid: &[AttributeDiscriminant],
+   ) -> Result<(), CompileError<'src>> {
+-    for attribute in &self.0 {
++    for attribute in self.0.keys() {
+       let discriminant = attribute.discriminant();
+       if !valid.contains(&discriminant) {
+         return Err(item_token.error(CompileErrorKind::InvalidAttribute {
+@@ -43,8 +47,23 @@ impl<'src> AttributeSet<'src> {
+   }
+ }
+ 
+-impl<'src> FromIterator<Attribute<'src>> for AttributeSet<'src> {
+-  fn from_iter<T: IntoIterator<Item = attribute::Attribute<'src>>>(iter: T) -> Self {
++impl PartialEq for AttributeSet<'_> {
++  fn eq(&self, other: &Self) -> bool {
++    self.0.keys().eq(other.0.keys())
++  }
++}
++
++impl Serialize for AttributeSet<'_> {
++  fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
++  where
++    S: Serializer,
++  {
++    serializer.collect_seq(self.0.keys())
++  }
++}
++
++impl<'src> FromIterator<(Attribute<'src>, Name<'src>)> for AttributeSet<'src> {
++  fn from_iter<T: IntoIterator<Item = (Attribute<'src>, Name<'src>)>>(iter: T) -> Self {
+     Self(iter.into_iter().collect())
+   }
+ }
+@@ -52,19 +71,19 @@ impl<'src> FromIterator<Attribute<'src>> for AttributeSet<'src> {
+ impl<'src, 'a> IntoIterator for &'a AttributeSet<'src> {
+   type Item = &'a Attribute<'src>;
+ 
+-  type IntoIter = collections::btree_set::Iter<'a, Attribute<'src>>;
++  type IntoIter = collections::btree_map::Keys<'a, Attribute<'src>, Name<'src>>;
+ 
+   fn into_iter(self) -> Self::IntoIter {
+-    self.0.iter()
++    self.0.keys()
+   }
+ }
+ 
+ impl<'src> IntoIterator for AttributeSet<'src> {
+   type Item = Attribute<'src>;
+ 
+-  type IntoIter = collections::btree_set::IntoIter<Attribute<'src>>;
++  type IntoIter = collections::btree_map::IntoKeys<Attribute<'src>, Name<'src>>;
+ 
+   fn into_iter(self) -> Self::IntoIter {
+-    self.0.into_iter()
++    self.0.into_keys()
+   }
+ }
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index 5b8c7ae6..9e1146f3 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -675,7 +675,8 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+ 
+     for attribute in &recipe.attributes {
+       if let Attribute::Env(key, value) = attribute {
+-        let key = evaluator.evaluate_string(key, StringContext::EnvKey)?;
++        let context = StringContext::EnvKey(recipe.attributes.name(attribute));
++        let key = evaluator.evaluate_string(key, context)?;
+         let value = evaluator.evaluate_value(value)?;
+         if !value.is_empty() {
+           evaluator.env.insert(key, value.join());
+diff --git a/src/parser.rs b/src/parser.rs
+index 6584076a..c2bcb9a8 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -1730,7 +1730,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+ 
+         discriminants.insert(attribute.discriminant(), name.line);
+ 
+-        attributes.push(attribute);
++        attributes.push((attribute, name));
+ 
+         if !self.accepted(Comma)? {
+           break;
+diff --git a/src/recipe.rs b/src/recipe.rs
+index 4dbd1aa0..2de378e9 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -215,7 +215,7 @@ impl<'src> Recipe<'src> {
+       if let Attribute::WorkingDirectory(expression) = attribute {
+         return Ok(Some(working_directory.join(&evaluator.evaluate_string(
+           expression,
+-          StringContext::WorkingDirectoryAttribute,
++          StringContext::WorkingDirectoryAttribute(self.attributes.name(attribute)),
+         )?)));
+       }
+     }
+diff --git a/src/string_context.rs b/src/string_context.rs
+index beee5452..fb749588 100644
+--- a/src/string_context.rs
++++ b/src/string_context.rs
+@@ -3,18 +3,21 @@ use super::*;
+ #[derive(Clone, Copy, Debug)]
+ pub(crate) enum StringContext<'src> {
+   Concatenation,
+-  EnvKey,
++  EnvKey(Name<'src>),
+   Function(Name<'src>),
+   Join,
+   Regex,
+   Setting(Name<'src>),
+-  WorkingDirectoryAttribute,
++  WorkingDirectoryAttribute(Name<'src>),
+ }
+ 
+ impl<'src> StringContext<'src> {
+   pub(crate) fn token(&self) -> Option<Token<'src>> {
+     match self {
+-      Self::Function(name) | Self::Setting(name) => Some(name.token),
++      Self::EnvKey(name)
++      | Self::Function(name)
++      | Self::Setting(name)
++      | Self::WorkingDirectoryAttribute(name) => Some(name.token),
+       _ => None,
+     }
+   }
+@@ -24,12 +27,14 @@ impl Display for StringContext<'_> {
+   fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+     match self {
+       Self::Concatenation => write!(f, "used as `+` operand"),
+-      Self::EnvKey => write!(f, "used as `env` attribute name"),
++      Self::EnvKey(_) => write!(f, "used as `env` attribute name"),
+       Self::Function(name) => write!(f, "passed to `{name}()`"),
+       Self::Join => write!(f, "used as `/` operand"),
+       Self::Regex => write!(f, "used as regular expression"),
+       Self::Setting(name) => write!(f, "assigned to `{name}` setting"),
+-      Self::WorkingDirectoryAttribute => write!(f, "used as a `[working-directory]` attribute"),
++      Self::WorkingDirectoryAttribute(_) => {
++        write!(f, "used as a `[working-directory]` attribute")
++      }
+     }
+   }
+ }

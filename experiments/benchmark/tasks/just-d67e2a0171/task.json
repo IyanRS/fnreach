@@ -1,0 +1,31 @@
+{
+  "id": "just-d67e2a0171",
+  "repo": "casey/just",
+  "commit": "d67e2a0171654c2fcd1ea26b7ff9a2183dd0583f",
+  "parent": "10449e6dc3a5672a4c36be1f3029564ed720a750",
+  "date": "2026-06-26",
+  "title": "Allow `[arg(pattern)]` to be expression",
+  "pr": 3482,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/arg_attribute.rs",
+    "src/attribute.rs",
+    "src/attribute_set.rs",
+    "src/error.rs",
+    "src/evaluator.rs",
+    "src/lib.rs",
+    "src/parameter.rs",
+    "src/parser.rs",
+    "src/pattern.rs",
+    "src/recipe_resolver.rs",
+    "src/string_context.rs",
+    "src/unresolved_recipe.rs"
+  ],
+  "test_files": [
+    "tests/arg_attribute.rs",
+    "tests/format.rs"
+  ],
+  "other_files": [],
+  "stratum": "5+",
+  "status": "candidate"
+}

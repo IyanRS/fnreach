@@ -1,0 +1,22 @@
+diff --git a/src/function.rs b/src/function.rs
+index 6643d04e..691695e4 100644
+--- a/src/function.rs
++++ b/src/function.rs
+@@ -575,11 +575,12 @@ fn parent_directory(_context: Context, path: &str) -> StringResult {
+ fn path_exists(context: Context, path: &str) -> ValueResult {
+   Ok(boolean(
+     &context,
+-    context
+-      .execution_context
+-      .working_directory()
+-      .join(path)
+-      .exists(),
++    !path.is_empty()
++      && context
++        .execution_context
++        .working_directory()
++        .join(path)
++        .exists(),
+   ))
+ }
+ 

@@ -1,0 +1,23 @@
+{
+  "id": "just-5d603cb5cf",
+  "repo": "casey/just",
+  "commit": "5d603cb5cf4deee5f75cc5048920cb92e1dc3c21",
+  "parent": "0c527217c338797afa72dc7e00330ee92a996096",
+  "date": "2026-06-23",
+  "title": "Add `--clean` subcommand for clearing recipe cache",
+  "pr": 3459,
+  "src_files": [
+    "src/arguments.rs",
+    "src/cache.rs",
+    "src/config.rs",
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/cache.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

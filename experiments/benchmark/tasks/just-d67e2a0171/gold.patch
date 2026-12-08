@@ -1,0 +1,600 @@
+diff --git a/src/analyzer.rs b/src/analyzer.rs
+index bf117da8..22163d08 100644
+--- a/src/analyzer.rs
++++ b/src/analyzer.rs
+@@ -199,8 +199,55 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+       }
+     }
+ 
+-    let settings =
+-      Evaluator::evaluate_settings(&assignments, overrides, &Scope::root(), self.sets)?;
++    let scope = Scope::root();
++
++    let mut evaluator = {
++      let lists = self
++        .sets
++        .values()
++        .any(|set| matches!(set.value, Setting::Lists(true)));
++
++      let variable_references = self
++        .sets
++        .values()
++        .flat_map(|set| set.value.expressions())
++        .chain(
++          self
++            .recipes
++            .iter()
++            .flat_map(|recipe| &recipe.attributes)
++            .filter_map(|attribute| {
++              if let Attribute::Arg {
++                pattern_property: Some((_, expression)),
++                ..
++              } = attribute
++              {
++                Some(expression)
++              } else {
++                None
++              }
++            }),
++        )
++        .flat_map(|expression| expression.references())
++        .filter_map(|reference| {
++          if let Reference::Variable(variable) = reference {
++            Some(variable.lexeme())
++          } else {
++            None
++          }
++        })
++        .collect::<BTreeSet<&str>>();
++
++      Evaluator::evaluate_const_assignments(
++        &assignments,
++        overrides,
++        &scope,
++        variable_references,
++        lists,
++      )?
++    };
++
++    let settings = evaluator.evaluate_sets(self.sets)?;
+ 
+     if !settings.lists {
+       for (feature, token) in list_features {
+@@ -265,6 +312,7 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+     let (recipes, disabled_recipes) = RecipeResolver::resolve_recipes(
+       &absent_modules,
+       &assignments,
++      &mut evaluator,
+       &functions,
+       &ast.module_path,
+       &self.modules,
+diff --git a/src/arg_attribute.rs b/src/arg_attribute.rs
+index 506013a3..6d3800d5 100644
+--- a/src/arg_attribute.rs
++++ b/src/arg_attribute.rs
+@@ -5,7 +5,7 @@ pub(crate) struct ArgAttribute<'src> {
+   pub(crate) help: Option<String>,
+   pub(crate) long: Option<String>,
+   pub(crate) name: Token<'src>,
+-  pub(crate) pattern: Option<Pattern<'src>>,
++  pub(crate) pattern: Option<Pattern>,
+   pub(crate) short: Option<char>,
+   pub(crate) value: Option<Expression<'src>>,
+ }
+diff --git a/src/attribute.rs b/src/attribute.rs
+index 469cabab..6491c4bc 100644
+--- a/src/attribute.rs
++++ b/src/attribute.rs
+@@ -17,9 +17,11 @@ pub(crate) enum Attribute<'src> {
+     help: Option<StringLiteral<'src>>,
+     long: Option<StringLiteral<'src>>,
+     #[serde(skip)]
+-    long_key: Option<Token<'src>>,
++    long_key: Option<Name<'src>>,
+     name: StringLiteral<'src>,
+-    pattern: Option<Pattern<'src>>,
++    pattern: Option<Pattern>,
++    #[serde(skip)]
++    pattern_property: Option<(Name<'src>, Expression<'src>)>,
+     short: Option<StringLiteral<'src>>,
+     value: Option<Expression<'src>>,
+   },
+@@ -187,11 +189,11 @@ impl<'src> Attribute<'src> {
+               Self::check_option_name(&arg, &literal)?;
+               Ok((Some(literal), None))
+             } else {
+-              Ok((Some(arg.clone()), Some(*key)))
++              Ok((Some(arg.clone()), Some(key)))
+             }
+           })
+           .transpose()?
+-          .unwrap_or((None, None));
++          .unwrap_or_default();
+ 
+         let short = Self::remove_required(&mut keyword_arguments, "short")?
+           .map(|(key, expression)| {
+@@ -211,11 +213,7 @@ impl<'src> Attribute<'src> {
+           })
+           .transpose()?;
+ 
+-        let pattern = Self::remove_required(&mut keyword_arguments, "pattern")?
+-          .map(|(key, expression)| {
+-            Pattern::new(&Self::require_string_literal(name, key, expression)?)
+-          })
+-          .transpose()?;
++        let pattern_property = Self::remove_required(&mut keyword_arguments, "pattern")?;
+ 
+         let value = Self::remove_required(&mut keyword_arguments, "value")?
+           .map(|(key, expression)| {
+@@ -260,7 +258,8 @@ impl<'src> Attribute<'src> {
+           long,
+           long_key,
+           name: arg,
+-          pattern,
++          pattern: None,
++          pattern_property,
+           short,
+           value,
+         }
+@@ -384,7 +383,8 @@ impl Display for Attribute<'_> {
+         long,
+         long_key,
+         name,
+-        pattern,
++        pattern: _,
++        pattern_property,
+         short,
+         value,
+       } => {
+@@ -400,8 +400,8 @@ impl Display for Attribute<'_> {
+           write!(f, ", short={short}")?;
+         }
+ 
+-        if let Some(pattern) = pattern {
+-          write!(f, ", pattern={}", pattern.token.lexeme())?;
++        if let Some((_key, pattern)) = pattern_property {
++          write!(f, ", pattern={pattern}")?;
+         }
+ 
+         if let Some(value) = value {
+diff --git a/src/attribute_set.rs b/src/attribute_set.rs
+index 4672e0b8..33e03af1 100644
+--- a/src/attribute_set.rs
++++ b/src/attribute_set.rs
+@@ -1,4 +1,4 @@
+-use {super::*, std::collections};
++use super::*;
+ 
+ #[derive(Default, Debug, Clone)]
+ pub(crate) struct AttributeSet<'src>(BTreeMap<Attribute<'src>, Name<'src>>);
+@@ -20,10 +20,14 @@ impl<'src> AttributeSet<'src> {
+     self.0[attribute]
+   }
+ 
+-  pub(crate) fn iter(&self) -> collections::btree_map::Keys<'_, Attribute<'src>, Name<'src>> {
++  pub(crate) fn iter(&self) -> btree_map::Keys<'_, Attribute<'src>, Name<'src>> {
+     self.0.keys()
+   }
+ 
++  pub(crate) fn into_items(self) -> btree_map::IntoIter<Attribute<'src>, Name<'src>> {
++    self.0.into_iter()
++  }
++
+   pub(crate) fn ensure_valid_attributes(
+     &self,
+     item_kind: &'static str,
+@@ -67,7 +71,7 @@ impl<'src> FromIterator<(Attribute<'src>, Name<'src>)> for AttributeSet<'src> {
+ impl<'src, 'a> IntoIterator for &'a AttributeSet<'src> {
+   type Item = &'a Attribute<'src>;
+ 
+-  type IntoIter = collections::btree_map::Keys<'a, Attribute<'src>, Name<'src>>;
++  type IntoIter = btree_map::Keys<'a, Attribute<'src>, Name<'src>>;
+ 
+   fn into_iter(self) -> Self::IntoIter {
+     self.0.keys()
+@@ -77,7 +81,7 @@ impl<'src, 'a> IntoIterator for &'a AttributeSet<'src> {
+ impl<'src> IntoIterator for AttributeSet<'src> {
+   type Item = Attribute<'src>;
+ 
+-  type IntoIter = collections::btree_map::IntoKeys<Attribute<'src>, Name<'src>>;
++  type IntoIter = btree_map::IntoKeys<Attribute<'src>, Name<'src>>;
+ 
+   fn into_iter(self) -> Self::IntoIter {
+     self.0.into_keys()
+diff --git a/src/error.rs b/src/error.rs
+index 9224c197..edbfe62f 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -13,7 +13,7 @@ pub(crate) enum Error<'src> {
+   ArgumentPatternMismatch {
+     argument: String,
+     parameter: &'src str,
+-    pattern: Box<Pattern<'src>>,
++    pattern: Box<Pattern>,
+     recipe: &'src str,
+   },
+   Assert {
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index 40081974..0251f2f0 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -21,19 +21,15 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+     self.context.as_ref().ok_or(const_error)
+   }
+ 
+-  pub(crate) fn evaluate_settings(
++  pub(crate) fn evaluate_const_assignments(
+     assignments: &'run Table<'src, Assignment<'src>>,
+     overrides: &'run HashMap<Number, String>,
+     scope: &'run Scope<'src, 'run>,
+-    sets: Table<'src, Set<'src>>,
+-  ) -> CompileResult<'src, Settings> {
+-    let lists = sets
+-      .values()
+-      .any(|set| matches!(set.value, Setting::Lists(true)));
+-
++    variable_references: BTreeSet<&str>,
++    lists: bool,
++  ) -> CompileResult<'src, Self> {
+     let mut evaluator = Self {
+       assignments: Some(assignments),
+-      recursion_depth: 0,
+       context: None,
+       env: BTreeMap::new(),
+       is_dependency: false,
+@@ -41,22 +37,10 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+       non_const_assignments: Table::new(),
+       overrides,
+       recipe: None,
++      recursion_depth: 0,
+       scope: scope.child(),
+     };
+ 
+-    let variable_references = sets
+-      .values()
+-      .flat_map(|set| set.value.expressions())
+-      .flat_map(|expression| expression.references())
+-      .filter_map(|reference| {
+-        if let Reference::Variable(variable) = reference {
+-          Some(variable.lexeme())
+-        } else {
+-          None
+-        }
+-      })
+-      .collect::<BTreeSet<&str>>();
+-
+     for assignment in assignments.values() {
+       if variable_references.contains(assignment.name.lexeme()) {
+         match evaluator
+@@ -70,10 +54,13 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+       }
+     }
+ 
+-    evaluator.evaluate_sets(sets)
++    Ok(evaluator)
+   }
+ 
+-  fn evaluate_sets(&mut self, sets: Table<'src, Set<'src>>) -> CompileResult<'src, Settings> {
++  pub(crate) fn evaluate_sets(
++    &mut self,
++    sets: Table<'src, Set<'src>>,
++  ) -> CompileResult<'src, Settings> {
+     let mut settings = Settings::default();
+ 
+     for (_name, set) in sets {
+@@ -466,7 +453,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+       .map_err(|error| error.unwrap_const().into_compile_error())
+   }
+ 
+-  fn evaluate_string_const(
++  pub(crate) fn evaluate_string_const(
+     &mut self,
+     expression: &Expression<'src>,
+     context: StringContext<'src>,
+diff --git a/src/lib.rs b/src/lib.rs
+index 4102d932..3e27c403 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -149,7 +149,7 @@ pub(crate) use {
+   std::{
+     borrow::{Borrow, Cow},
+     cmp::Ordering,
+-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
++    collections::{BTreeMap, BTreeSet, HashMap, HashSet, btree_map},
+     env::{self, VarError},
+     ffi::{OsStr, OsString},
+     fmt::{self, Debug, Display, Formatter},
+diff --git a/src/parameter.rs b/src/parameter.rs
+index 95b72ce5..7fea0a0c 100644
+--- a/src/parameter.rs
++++ b/src/parameter.rs
+@@ -11,7 +11,7 @@ pub(crate) struct Parameter<'src> {
+   pub(crate) name: Name<'src>,
+   #[serde(skip)]
+   pub(crate) number: Number,
+-  pub(crate) pattern: Option<Pattern<'src>>,
++  pub(crate) pattern: Option<Pattern>,
+   pub(crate) short: Option<char>,
+   pub(crate) value: Option<Expression<'src>>,
+ }
+diff --git a/src/parser.rs b/src/parser.rs
+index a1a78e12..cdcd3a60 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -1253,6 +1253,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+         long_key,
+         name: arg,
+         pattern,
++        pattern_property: _,
+         short,
+         value,
+       } = attribute
+@@ -1267,14 +1268,12 @@ impl<'run, 'src> Parser<'run, 'src> {
+       if let Some(option) = long
+         && !longs.insert(&option.cooked)
+       {
+-        return Err(
+-          long_key
+-            .unwrap_or(option.token)
+-            .error(CompileErrorKind::DuplicateOption {
+-              option: Switch::Long(option.cooked.clone()),
+-              recipe: name.lexeme(),
+-            }),
+-        );
++        return Err(long_key.map_or(option.token, |name| *name).error(
++          CompileErrorKind::DuplicateOption {
++            option: Switch::Long(option.cooked.clone()),
++            recipe: name.lexeme(),
++          },
++        ));
+       }
+ 
+       if let Some(option) = short
+diff --git a/src/pattern.rs b/src/pattern.rs
+index d2102105..7d8e7d81 100644
+--- a/src/pattern.rs
++++ b/src/pattern.rs
+@@ -1,61 +1,59 @@
+ use super::*;
+ 
+ #[derive(Debug, Clone)]
+-pub(crate) struct Pattern<'src> {
++pub(crate) struct Pattern {
+   pub(crate) regex: Regex,
+-  pub(crate) token: Token<'src>,
+ }
+ 
+-impl<'src> Pattern<'src> {
++impl Pattern {
+   pub(crate) fn is_match(&self, haystack: &str) -> bool {
+     self.regex.is_match(haystack)
+   }
+ 
+-  pub(crate) fn new(literal: &StringLiteral<'src>) -> Result<Self, CompileError<'src>> {
+-    literal.cooked.parse::<Regex>().map_err(|source| {
+-      literal
+-        .token
+-        .error(CompileErrorKind::ArgumentPatternRegex { source })
+-    })?;
++  pub(crate) fn new<'src>(value: &str, key: Name<'src>) -> Result<Self, CompileError<'src>> {
++    value
++      .parse::<Regex>()
++      .map_err(|source| key.error(CompileErrorKind::ArgumentPatternRegex { source }))?;
+ 
+     Ok(Self {
+-      regex: format!("^(?:{})$", literal.cooked)
+-        .parse::<Regex>()
+-        .map_err(|source| {
+-          literal
+-            .token
+-            .error(CompileErrorKind::ArgumentPatternRegex { source })
+-        })?,
+-      token: literal.token,
++      regex: format!("^(?:{value})$")
++        .parse()
++        .map_err(|source| key.error(CompileErrorKind::ArgumentPatternRegex { source }))?,
+     })
+   }
+ 
+   pub(crate) fn original(&self) -> &str {
+-    &self.regex.as_str()[4..self.regex.as_str().len() - 2]
++    self
++      .regex
++      .as_str()
++      .strip_prefix("^(?:")
++      .unwrap()
++      .strip_suffix(")$")
++      .unwrap()
+   }
+ }
+ 
+-impl Eq for Pattern<'_> {}
++impl Eq for Pattern {}
+ 
+-impl Ord for Pattern<'_> {
++impl Ord for Pattern {
+   fn cmp(&self, other: &pattern::Pattern) -> Ordering {
+     self.regex.as_str().cmp(other.regex.as_str())
+   }
+ }
+ 
+-impl PartialEq for Pattern<'_> {
++impl PartialEq for Pattern {
+   fn eq(&self, other: &pattern::Pattern) -> bool {
+     self.regex.as_str() == other.regex.as_str()
+   }
+ }
+ 
+-impl PartialOrd for Pattern<'_> {
++impl PartialOrd for Pattern {
+   fn partial_cmp(&self, other: &pattern::Pattern) -> Option<Ordering> {
+     Some(self.cmp(other))
+   }
+ }
+ 
+-impl Serialize for Pattern<'_> {
++impl Serialize for Pattern {
+   fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+   where
+     S: Serializer,
+diff --git a/src/recipe_resolver.rs b/src/recipe_resolver.rs
+index a4d915c6..ebf90e15 100644
+--- a/src/recipe_resolver.rs
++++ b/src/recipe_resolver.rs
+@@ -4,6 +4,7 @@ pub(crate) struct RecipeResolver<'src: 'run, 'run> {
+   absent_modules: &'run BTreeSet<String>,
+   assignments: &'run Table<'src, Assignment<'src>>,
+   disabled_recipes: Table<'src, Disabled<'src>>,
++  evaluator: &'run mut Evaluator<'src, 'run>,
+   functions: &'run Table<'src, FunctionDefinition<'src>>,
+   modulepath: &'run Modulepath,
+   modules: &'run Table<'src, Justfile<'src>>,
+@@ -16,6 +17,7 @@ impl<'src: 'run, 'run> RecipeResolver<'src, 'run> {
+   pub(crate) fn resolve_recipes(
+     absent_modules: &'run BTreeSet<String>,
+     assignments: &'run Table<'src, Assignment<'src>>,
++    evaluator: &'run mut Evaluator<'src, 'run>,
+     functions: &'run Table<'src, FunctionDefinition<'src>>,
+     modulepath: &'run Modulepath,
+     modules: &'run Table<'src, Justfile<'src>>,
+@@ -26,6 +28,7 @@ impl<'src: 'run, 'run> RecipeResolver<'src, 'run> {
+       absent_modules,
+       assignments,
+       disabled_recipes: Table::new(),
++      evaluator,
+       functions,
+       modulepath,
+       modules,
+@@ -78,6 +81,7 @@ impl<'src: 'run, 'run> RecipeResolver<'src, 'run> {
+     if disabled_by.is_empty() {
+       let resolved = Arc::new(recipe.resolve(
+         self.assignments,
++        self.evaluator,
+         self.functions,
+         self.modulepath,
+         dependencies,
+diff --git a/src/string_context.rs b/src/string_context.rs
+index f144894d..71744649 100644
+--- a/src/string_context.rs
++++ b/src/string_context.rs
+@@ -2,6 +2,7 @@ use super::*;
+ 
+ #[derive(Clone, Copy, Debug, PartialEq)]
+ pub(crate) enum StringContext<'src> {
++  ArgPattern(Name<'src>),
+   EnvKey(Name<'src>),
+   Function(Name<'src>),
+   Setting(Name<'src>),
+@@ -11,7 +12,8 @@ pub(crate) enum StringContext<'src> {
+ impl<'src> StringContext<'src> {
+   pub(crate) fn token(&self) -> Token<'src> {
+     match self {
+-      Self::EnvKey(name)
++      Self::ArgPattern(name)
++      | Self::EnvKey(name)
+       | Self::Function(name)
+       | Self::Setting(name)
+       | Self::WorkingDirectoryAttribute(name) => name.token,
+@@ -22,6 +24,7 @@ impl<'src> StringContext<'src> {
+ impl Display for StringContext<'_> {
+   fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+     match self {
++      Self::ArgPattern(_) => write!(f, "used as `arg` attribute pattern"),
+       Self::EnvKey(_) => write!(f, "used as `env` attribute name"),
+       Self::Function(name) => write!(f, "passed to `{name}()`"),
+       Self::Setting(name) => write!(f, "assigned to `{name}` setting"),
+diff --git a/src/unresolved_recipe.rs b/src/unresolved_recipe.rs
+index 14ede758..3dbe70d1 100644
+--- a/src/unresolved_recipe.rs
++++ b/src/unresolved_recipe.rs
+@@ -4,8 +4,9 @@ pub(crate) type UnresolvedRecipe<'src> = Recipe<'src, UnresolvedDependency<'src>
+ 
+ impl<'src> UnresolvedRecipe<'src> {
+   pub(crate) fn resolve(
+-    self,
++    mut self,
+     assignments: &Table<'src, Assignment<'src>>,
++    evaluator: &mut Evaluator<'src, '_>,
+     functions: &Table<'src, FunctionDefinition<'src>>,
+     modulepath: &Modulepath,
+     resolved: Vec<Arc<Recipe<'src>>>,
+@@ -64,24 +65,61 @@ impl<'src> UnresolvedRecipe<'src> {
+     }
+ 
+     for attribute in &self.attributes {
++      let mut resolve_expression = |expression, parameters| {
++        Self::resolve_expression(
++          assignments,
++          expression,
++          functions,
++          parameters,
++          &mut variable_references,
++        )
++      };
++
+       match attribute {
+         Attribute::Confirm(Some(expression)) | Attribute::WorkingDirectory(expression) => {
+-          Self::resolve_expression(
+-            assignments,
+-            expression,
+-            functions,
+-            &self.parameters,
+-            &mut variable_references,
+-          )?;
++          resolve_expression(expression, &self.parameters)?;
++        }
++        Attribute::Arg {
++          pattern_property: Some((_, expression)),
++          ..
++        } => {
++          resolve_expression(expression, &[])?;
+         }
+         Attribute::Env(key, value) => {
+-          Self::resolve_expression(assignments, key, functions, &[], &mut variable_references)?;
+-          Self::resolve_expression(assignments, value, functions, &[], &mut variable_references)?;
++          resolve_expression(key, &[])?;
++          resolve_expression(value, &[])?;
+         }
+         _ => {}
+       }
+     }
+ 
++    let attributes = self
++      .attributes
++      .into_items()
++      .map(|(mut attribute, name)| {
++        if let Attribute::Arg {
++          name: arg,
++          pattern,
++          pattern_property: Some((key, expression)),
++          ..
++        } = &mut attribute
++        {
++          let value =
++            evaluator.evaluate_string_const(expression, StringContext::ArgPattern(*key))?;
++          let compiled = Pattern::new(&value, *key)?;
++          if let Some(parameter) = self
++            .parameters
++            .iter_mut()
++            .find(|parameter| parameter.name.lexeme() == arg.cooked)
++          {
++            parameter.pattern = Some(compiled.clone());
++          }
++          *pattern = Some(compiled);
++        }
++        Ok((attribute, name))
++      })
++      .collect::<CompileResult<AttributeSet>>()?;
++
+     for line in &self.body {
+       if line.is_comment() && settings.ignore_comments {
+         continue;
+@@ -132,7 +170,7 @@ impl<'src> UnresolvedRecipe<'src> {
+     recipe_path.components.push(self.name.lexeme().into());
+ 
+     Ok(Recipe {
+-      attributes: self.attributes,
++      attributes,
+       body: self.body,
+       dependencies,
+       doc: self.doc,

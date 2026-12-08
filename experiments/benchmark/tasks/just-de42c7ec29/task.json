@@ -1,0 +1,18 @@
+{
+  "id": "just-de42c7ec29",
+  "repo": "casey/just",
+  "commit": "de42c7ec2949bf577428eafa0cf8a759a8d91355",
+  "parent": "d4882b71ace71c19064b795058a0e41af790bbc5",
+  "date": "2026-07-11",
+  "title": "Reject empty alphabet in `choose()` regardless of count",
+  "pr": 3605,
+  "src_files": [
+    "src/function.rs"
+  ],
+  "test_files": [
+    "tests/functions.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

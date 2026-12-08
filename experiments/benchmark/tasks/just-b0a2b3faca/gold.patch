@@ -1,0 +1,386 @@
+diff --git a/README.md b/README.md
+index c17cd43a..5108ae06 100644
+--- a/README.md
++++ b/README.md
+@@ -4215,7 +4215,10 @@ Modules may be made optional by putting a `?` after the `mod` keyword:
+ mod? foo
+ ```
+ 
+-Missing source files for optional modules do not produce an error.
++Missing source files for optional modules do not produce an error. If a recipe
++depends on a missing optional module, directly, or transitively, it will be
++disabled. Attempting to invoke a disabled recipe is an error, but other
++non-disabled recipes can still be run.<sup>master</sup>
+ 
+ Optional modules with no source file do not conflict, so you can have multiple
+ mod statements with the same name, but with different source file paths, as
+diff --git a/src/analyzer.rs b/src/analyzer.rs
+index 1125d292..1d5bb9ef 100644
+--- a/src/analyzer.rs
++++ b/src/analyzer.rs
+@@ -43,6 +43,7 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+     private: bool,
+     root: &Path,
+   ) -> RunResult<'src, Justfile<'src>> {
++    let mut absent = BTreeSet::new();
+     let mut definitions = HashMap::new();
+     let mut imports = HashSet::new();
+     let mut unstable_features = BTreeSet::new();
+@@ -79,6 +80,7 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+             doc,
+             groups,
+             name,
++            optional,
+             private,
+             ..
+           } => {
+@@ -96,6 +98,8 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+                 *private,
+                 absolute,
+               )?);
++            } else if *optional {
++              absent.insert(name.lexeme().to_string());
+             }
+           }
+           Item::Newline => {}
+@@ -254,7 +258,8 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+       }
+     }
+ 
+-    let recipes = RecipeResolver::resolve_recipes(
++    let (recipes, disabled) = RecipeResolver::resolve_recipes(
++      &absent,
+       &assignments,
+       &functions,
+       &ast.module_path,
+@@ -304,9 +309,11 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+     });
+ 
+     Ok(Justfile {
++      absent,
+       aliases,
+       assignments,
+       default,
++      disabled,
+       doc: doc.filter(|doc| !doc.is_empty()),
+       functions,
+       groups: groups.into(),
+diff --git a/src/disabled.rs b/src/disabled.rs
+new file mode 100644
+index 00000000..bfaf9488
+--- /dev/null
++++ b/src/disabled.rs
+@@ -0,0 +1,13 @@
++use super::*;
++
++#[derive(Clone, Debug, PartialEq, Serialize)]
++pub(crate) struct Disabled<'src> {
++  pub(crate) modules: BTreeSet<Modulepath>,
++  pub(crate) name: Name<'src>,
++}
++
++impl<'src> Keyed<'src> for Disabled<'src> {
++  fn key(&self) -> &'src str {
++    self.name.lexeme()
++  }
++}
+diff --git a/src/error.rs b/src/error.rs
+index fa2623df..5599f0e8 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -173,6 +173,10 @@ pub(crate) enum Error<'src> {
+     min: usize,
+     max: usize,
+   },
++  RecipeDisabled {
++    recipe: Modulepath,
++    modules: BTreeSet<Modulepath>,
++  },
+   RecursionLimit {
+     last: Name<'src>,
+   },
+@@ -724,6 +728,14 @@ impl ColorDisplay for Error<'_> {
+           )?;
+         }
+       }
++      RecipeDisabled { recipe, modules } => {
++        write!(
++          f,
++          "recipe `{recipe}` depends on absent {} {}",
++          Count("module", modules.len()),
++          List::and_ticked(modules)
++        )?;
++      }
+       RecursionLimit { last } => write!(
+         f,
+         "maximum recursion depth of {RECURSION_LIMIT} exceeded while calling function {last}"
+diff --git a/src/invocation_parser.rs b/src/invocation_parser.rs
+index 6947d454..406ebf58 100644
+--- a/src/invocation_parser.rs
++++ b/src/invocation_parser.rs
+@@ -268,6 +268,14 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+           });
+         }
+         return Ok((recipe, i + 1));
++      } else if let Some(disabled) = current.disabled.get(arg) {
++        return Err(Error::RecipeDisabled {
++          recipe: Modulepath {
++            components: path,
++            spaced: !modulepath,
++          },
++          modules: disabled.modules.clone(),
++        });
+       } else {
+         if modulepath && i + 1 < args.len() {
+           return Err(Error::UnknownSubmodule {
+@@ -276,11 +284,11 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+         }
+ 
+         return Err(Error::UnknownRecipe {
+-          recipe: if modulepath {
+-            path.join("::")
+-          } else {
+-            path.join(" ")
+-          },
++          recipe: Modulepath {
++            components: path,
++            spaced: !modulepath,
++          }
++          .to_string(),
+           suggestion: current.suggest_recipe(arg),
+         });
+       }
+diff --git a/src/justfile.rs b/src/justfile.rs
+index 617b2710..5c382047 100644
+--- a/src/justfile.rs
++++ b/src/justfile.rs
+@@ -11,10 +11,14 @@ type Scopes<'src, 'run> = BTreeMap<
+ 
+ #[derive(Debug, PartialEq, Serialize)]
+ pub(crate) struct Justfile<'src> {
++  #[serde(skip)]
++  pub(crate) absent: BTreeSet<String>,
+   pub(crate) aliases: Table<'src, Alias<'src>>,
+   pub(crate) assignments: Table<'src, Assignment<'src>>,
+   #[serde(rename = "first", serialize_with = "keyed::serialize_option")]
+   pub(crate) default: Option<Arc<Recipe<'src>>>,
++  #[serde(skip)]
++  pub(crate) disabled: Table<'src, Disabled<'src>>,
+   pub(crate) doc: Option<String>,
+   #[serde(skip)]
+   pub(crate) functions: Table<'src, FunctionDefinition<'src>>,
+diff --git a/src/lib.rs b/src/lib.rs
+index 17595a75..3f1c06b5 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -34,6 +34,7 @@ pub(crate) use {
+     count::Count,
+     delimiter::Delimiter,
+     dependency::Dependency,
++    disabled::Disabled,
+     dump_format::DumpFormat,
+     enclosure::Enclosure,
+     error::Error,
+@@ -227,6 +228,7 @@ mod constants;
+ mod count;
+ mod delimiter;
+ mod dependency;
++mod disabled;
+ mod dump_format;
+ mod enclosure;
+ mod error;
+diff --git a/src/recipe_resolver.rs b/src/recipe_resolver.rs
+index 16daf08d..046558df 100644
+--- a/src/recipe_resolver.rs
++++ b/src/recipe_resolver.rs
+@@ -1,7 +1,14 @@
+ use {super::*, CompileErrorKind::*};
+ 
++enum Resolution<'src> {
++  Disabled(BTreeSet<Modulepath>),
++  Resolved(Arc<Recipe<'src>>),
++}
++
+ pub(crate) struct RecipeResolver<'src: 'run, 'run> {
++  absent: &'run BTreeSet<String>,
+   assignments: &'run Table<'src, Assignment<'src>>,
++  disabled: Table<'src, Disabled<'src>>,
+   functions: &'run Table<'src, FunctionDefinition<'src>>,
+   modulepath: &'run Modulepath,
+   modules: &'run Table<'src, Justfile<'src>>,
+@@ -12,15 +19,18 @@ pub(crate) struct RecipeResolver<'src: 'run, 'run> {
+ 
+ impl<'src: 'run, 'run> RecipeResolver<'src, 'run> {
+   pub(crate) fn resolve_recipes(
++    absent: &'run BTreeSet<String>,
+     assignments: &'run Table<'src, Assignment<'src>>,
+     functions: &'run Table<'src, FunctionDefinition<'src>>,
+     modulepath: &'run Modulepath,
+     modules: &'run Table<'src, Justfile<'src>>,
+     settings: &'run Settings,
+     unresolved_recipes: Table<'src, UnresolvedRecipe<'src>>,
+-  ) -> CompileResult<'src, Table<'src, Arc<Recipe<'src>>>> {
++  ) -> CompileResult<'src, (Table<'src, Arc<Recipe<'src>>>, Table<'src, Disabled<'src>>)> {
+     let mut resolver = Self {
++      absent,
+       assignments,
++      disabled: Table::new(),
+       functions,
+       modulepath,
+       modules,
+@@ -33,46 +43,60 @@ impl<'src: 'run, 'run> RecipeResolver<'src, 'run> {
+       resolver.resolve_recipe(&mut Vec::new(), unresolved)?;
+     }
+ 
+-    Ok(resolver.resolved_recipes)
++    Ok((resolver.resolved_recipes, resolver.disabled))
+   }
+ 
+   fn resolve_recipe(
+     &mut self,
+     stack: &mut Vec<&'src str>,
+     recipe: UnresolvedRecipe<'src>,
+-  ) -> CompileResult<'src, Arc<Recipe<'src>>> {
++  ) -> CompileResult<'src, Resolution<'src>> {
+     if let Some(resolved) = self.resolved_recipes.get(recipe.name()) {
+-      return Ok(Arc::clone(resolved));
++      return Ok(Resolution::Resolved(Arc::clone(resolved)));
++    }
++
++    if let Some(disabled) = self.disabled.get(recipe.name()) {
++      return Ok(Resolution::Disabled(disabled.modules.clone()));
+     }
+ 
+     stack.push(recipe.name());
+ 
+-    let dependencies = recipe
+-      .dependencies
+-      .iter()
+-      .map(|dependency| {
+-        self
+-          .resolve_dependency(dependency, &recipe, stack)?
+-          .ok_or_else(|| {
+-            dependency.recipe.last().error(UnknownDependency {
+-              recipe: recipe.name(),
+-              unknown: dependency.recipe.clone(),
+-            })
++    let mut dependencies = Vec::new();
++    let mut disabled_by = BTreeSet::new();
++
++    for dependency in &recipe.dependencies {
++      match self
++        .resolve_dependency(dependency, &recipe, stack)?
++        .ok_or_else(|| {
++          dependency.recipe.last().error(UnknownDependency {
++            recipe: recipe.name(),
++            unknown: dependency.recipe.clone(),
+           })
+-      })
+-      .collect::<CompileResult<Vec<Arc<Recipe>>>>()?;
++        })? {
++        Resolution::Resolved(resolved) => dependencies.push(resolved),
++        Resolution::Disabled(modules) => disabled_by.extend(modules),
++      }
++    }
+ 
+     stack.pop();
+ 
+-    let resolved = Arc::new(recipe.resolve(
+-      self.assignments,
+-      self.functions,
+-      self.modulepath,
+-      dependencies,
+-      self.settings,
+-    )?);
+-    self.resolved_recipes.insert(Arc::clone(&resolved));
+-    Ok(resolved)
++    if disabled_by.is_empty() {
++      let resolved = Arc::new(recipe.resolve(
++        self.assignments,
++        self.functions,
++        self.modulepath,
++        dependencies,
++        self.settings,
++      )?);
++      self.resolved_recipes.insert(Arc::clone(&resolved));
++      Ok(Resolution::Resolved(resolved))
++    } else {
++      self.disabled.insert(Disabled {
++        name: recipe.name,
++        modules: disabled_by.clone(),
++      });
++      Ok(Resolution::Disabled(disabled_by))
++    }
+   }
+ 
+   fn resolve_dependency(
+@@ -80,19 +104,18 @@ impl<'src: 'run, 'run> RecipeResolver<'src, 'run> {
+     dependency: &UnresolvedDependency<'src>,
+     recipe: &UnresolvedRecipe<'src>,
+     stack: &mut Vec<&'src str>,
+-  ) -> CompileResult<'src, Option<Arc<Recipe<'src>>>> {
++  ) -> CompileResult<'src, Option<Resolution<'src>>> {
+     let name = dependency.recipe.last().lexeme();
+ 
+     if dependency.recipe.components() > 1 {
+       // recipe is in a submodule and is thus already resolved
+-      Ok(Analyzer::resolve_recipe(
+-        &dependency.recipe,
+-        self.modules,
+-        &self.resolved_recipes,
+-      ))
++      Ok(self.resolve_submodule_dependency(&dependency.recipe))
+     } else if let Some(resolved) = self.resolved_recipes.get(name) {
+       // recipe is the current module and has already been resolved
+-      Ok(Some(Arc::clone(resolved)))
++      Ok(Some(Resolution::Resolved(Arc::clone(resolved))))
++    } else if let Some(disabled) = self.disabled.get(name) {
++      // recipe is in the current module and has already been disabled
++      Ok(Some(Resolution::Disabled(disabled.modules.clone())))
+     } else if stack.contains(&name) {
+       // recipe depends on itself
+       let first = stack[0];
+@@ -115,6 +138,43 @@ impl<'src: 'run, 'run> RecipeResolver<'src, 'run> {
+       Ok(None)
+     }
+   }
++
++  fn resolve_submodule_dependency(&self, path: &Namepath<'src>) -> Option<Resolution<'src>> {
++    let (name, prefix) = path.split_last();
++
++    let mut absent = self.absent;
++    let mut disabled = &self.disabled;
++    let mut modules = self.modules;
++    let mut recipes = &self.resolved_recipes;
++    let mut walked = Vec::new();
++
++    for component in prefix {
++      let lexeme = component.lexeme();
++      walked.push(lexeme.to_string());
++
++      if let Some(module) = modules.get(lexeme) {
++        absent = &module.absent;
++        disabled = &module.disabled;
++        modules = &module.modules;
++        recipes = &module.recipes;
++      } else if absent.contains(lexeme) {
++        return Some(Resolution::Disabled(BTreeSet::from([Modulepath {
++          components: walked,
++          spaced: false,
++        }])));
++      } else {
++        return None;
++      }
++    }
++
++    if let Some(resolved) = recipes.get(name.lexeme()) {
++      Some(Resolution::Resolved(Arc::clone(resolved)))
++    } else {
++      disabled
++        .get(name.lexeme())
++        .map(|disabled| Resolution::Disabled(disabled.modules.clone()))
++    }
++  }
+ }
+ 
+ #[cfg(test)]

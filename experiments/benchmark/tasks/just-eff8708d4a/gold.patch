@@ -1,0 +1,41 @@
+diff --git a/src/config.rs b/src/config.rs
+index eae30c23..9c6b217d 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -116,19 +116,17 @@ impl Config {
+   fn search_config(arguments: &Arguments, positional: &Positional) -> ConfigResult<SearchConfig> {
+     const STANDARD_INPUT_ARGUMENT: &str = "-";
+ 
+-    if arguments.global_justfile {
+-      return Ok(SearchConfig::GlobalJustfile);
+-    }
+-
+     let justfile = arguments.justfile.clone();
+ 
+     let working_directory = arguments.working_directory.clone();
+ 
+     if let Some(search_directory) = positional.search_directory.as_ref().map(PathBuf::from) {
+-      if justfile.is_some() || working_directory.is_some() {
++      if arguments.global_justfile || justfile.is_some() || working_directory.is_some() {
+         return Err(ConfigError::SearchDirConflict);
+       }
+       Ok(SearchConfig::FromSearchDirectory { search_directory })
++    } else if arguments.global_justfile {
++      Ok(SearchConfig::GlobalJustfile)
+     } else {
+       match (justfile, working_directory) {
+         (None, None) => Ok(SearchConfig::FromInvocationDirectory),
+diff --git a/src/config_error.rs b/src/config_error.rs
+index 0ee8c6b1..f1c73983 100644
+--- a/src/config_error.rs
++++ b/src/config_error.rs
+@@ -17,7 +17,8 @@ pub(crate) enum ConfigError {
+   #[snafu(display("failed to parse request: {source}"))]
+   RequestParse { source: serde_json::Error },
+   #[snafu(display(
+-    "path-prefixed recipes may not be used with `--working-directory` or `--justfile`"
++    "path-prefixed recipes may not be used with `--global-justfile`, `--working-directory`, or \
++    `--justfile`"
+   ))]
+   SearchDirConflict,
+   #[snafu(display(

@@ -1,0 +1,23 @@
+{
+  "id": "just-5d5742cbcc",
+  "repo": "casey/just",
+  "commit": "5d5742cbcc50f19c99c356bc7e085acaa5f4665d",
+  "parent": "9076dd93057df1286a1bab8d4f2d050d9f8ed850",
+  "date": "2026-09-25",
+  "title": "Allow `--usage` with module path to show usage for all recipes in module",
+  "pr": 3718,
+  "src_files": [
+    "src/arguments.rs",
+    "src/error.rs",
+    "src/subcommand.rs",
+    "src/usage.rs"
+  ],
+  "test_files": [
+    "tests/completions.rs",
+    "tests/modules.rs",
+    "tests/usage.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

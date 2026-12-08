@@ -1,0 +1,21 @@
+{
+  "id": "just-f2813ffb05",
+  "repo": "casey/just",
+  "commit": "f2813ffb053aa8224f6cbc83140cc6c015927ab4",
+  "parent": "2bead3054b6f706a220c65a7aa6aa0253241d0da",
+  "date": "2026-06-15",
+  "title": "Make `[env]` work with lists",
+  "pr": 3409,
+  "src_files": [
+    "src/evaluator.rs",
+    "src/string_context.rs"
+  ],
+  "test_files": [
+    "tests/lists.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

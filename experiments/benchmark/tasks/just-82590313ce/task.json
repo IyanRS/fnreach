@@ -1,0 +1,18 @@
+{
+  "id": "just-82590313ce",
+  "repo": "casey/just",
+  "commit": "82590313ce5db7fbce2b32e257e991d22f3c677a",
+  "parent": "2a464156222fbc6edd1e6497f1e303a00060cc3e",
+  "date": "2026-07-06",
+  "title": "Handle unterminated format string",
+  "pr": 3539,
+  "src_files": [
+    "src/lexer.rs"
+  ],
+  "test_files": [
+    "tests/format_string.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

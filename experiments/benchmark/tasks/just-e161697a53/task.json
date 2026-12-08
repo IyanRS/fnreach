@@ -1,0 +1,19 @@
+{
+  "id": "just-e161697a53",
+  "repo": "casey/just",
+  "commit": "e161697a53fe09f7edca8359f62bc6aeb5a3b2f6",
+  "parent": "eace95b51b68992ec31bb409192c8efa4fbbc13e",
+  "date": "2026-06-11",
+  "title": "Move doc comments above long recipe signatures in `--list`",
+  "pr": 3367,
+  "src_files": [
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/list.rs",
+    "tests/misc.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

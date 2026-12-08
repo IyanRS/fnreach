@@ -1,0 +1,18 @@
+{
+  "id": "just-0f6082016f",
+  "repo": "casey/just",
+  "commit": "0f6082016fc073a7bb010fe4ac973fd46554c20b",
+  "parent": "ce080968b0cdf68fb79d6b29424e84a3a5f3b201",
+  "date": "2026-07-11",
+  "title": "`split('')` splits into characters",
+  "pr": 3650,
+  "src_files": [
+    "src/function.rs"
+  ],
+  "test_files": [
+    "tests/lists.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

@@ -1,0 +1,18 @@
+{
+  "id": "just-754b4a8704",
+  "repo": "casey/just",
+  "commit": "754b4a8704dddd77b24fb129c3d352083835ef47",
+  "parent": "eff8708d4a0723a63e4468d44ff1639c148a8b25",
+  "date": "2026-07-11",
+  "title": "Reject extra arguments to `--groups`",
+  "pr": 3622,
+  "src_files": [
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/groups.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

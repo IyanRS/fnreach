@@ -1,0 +1,28 @@
+{
+  "id": "just-be100f21ab",
+  "repo": "casey/just",
+  "commit": "be100f21ab3c9797f3fa0587ab970de9b0a0a08a",
+  "parent": "2c3857b9f4be93d145583d01deda52d0724e1479",
+  "date": "2026-06-12",
+  "title": "Forwards lists to dependencies",
+  "pr": 3378,
+  "src_files": [
+    "src/error.rs",
+    "src/evaluator.rs",
+    "src/invocation.rs",
+    "src/invocation_parser.rs",
+    "src/justfile.rs",
+    "src/ran.rs",
+    "src/recipe.rs",
+    "src/unresolved_recipe.rs",
+    "src/value.rs"
+  ],
+  "test_files": [
+    "tests/lists.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

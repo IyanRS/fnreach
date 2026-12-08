@@ -1,0 +1,26 @@
+{
+  "id": "just-cc164fecc9",
+  "repo": "casey/just",
+  "commit": "cc164fecc9aba2a0ab1bddc40591c125d2269b9a",
+  "parent": "d67e2a0171654c2fcd1ea26b7ff9a2183dd0583f",
+  "date": "2026-06-26",
+  "title": "Allow `[arg(help)]` to be expression",
+  "pr": 3483,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/arg_attribute.rs",
+    "src/attribute.rs",
+    "src/evaluator.rs",
+    "src/parser.rs",
+    "src/unresolved_recipe.rs"
+  ],
+  "test_files": [
+    "tests/arg_attribute.rs",
+    "tests/format.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

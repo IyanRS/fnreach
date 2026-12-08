@@ -1,0 +1,18 @@
+{
+  "id": "just-79de400530",
+  "repo": "casey/just",
+  "commit": "79de400530624bd512caa06a69d077781efb57d4",
+  "parent": "c32aaa7a0d726c51adb4022ff1e0247ce089c953",
+  "date": "2026-06-23",
+  "title": "Remove empty cache entries with `just --clean`",
+  "pr": 3462,
+  "src_files": [
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/cache.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

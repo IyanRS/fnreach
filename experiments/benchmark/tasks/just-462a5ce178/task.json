@@ -1,0 +1,18 @@
+{
+  "id": "just-462a5ce178",
+  "repo": "casey/just",
+  "commit": "462a5ce1787a37b6a9eed76859b02ed3c773fc91",
+  "parent": "aa620896e2b1006a7f8f28eb0d4a073ea1182d30",
+  "date": "2026-07-07",
+  "title": "Don't add trailing space to empty doc comments",
+  "pr": 3564,
+  "src_files": [
+    "src/item.rs"
+  ],
+  "test_files": [
+    "tests/format.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

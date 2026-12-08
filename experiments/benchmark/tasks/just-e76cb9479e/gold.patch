@@ -1,0 +1,407 @@
+diff --git a/README.md b/README.md
+index bf1741b6..c6fb1e2b 100644
+--- a/README.md
++++ b/README.md
+@@ -4087,12 +4087,12 @@ Consult `just --help` for which options can be set with environment variables.
+ `just` will skip invocations of recipes with the `[cache]`
+ attribute<sup>master</sup> if it finds an entry matching the invocation in the
+ cache. The `[cache]` attribute may only be used with script recipes and is
+-currently unstable and meaningfully incomplete.
++currently unstable.
+ 
+ Unlike many other features of `just`, which are, hopefully, well thought-out
+-and user-friendly, cached recipes are inherently fragile, and it is important
+-to understand their limitations before relying on them. Please read this
+-section thoroughly, including the friendly admonitions below.
++and user-friendly, cached recipes are inherently fragile. It is important to
++understand their limitations before relying on them. Please read this section
++thoroughly, including the friendly admonitions below.
+ 
+ The cache is a directory named `.justcache` alongside the `justfile` and should
+ not be committed to version control systems. It contains cache entry named
+@@ -4101,9 +4101,12 @@ object.
+ 
+ The keys of the cache key object are:
+ 
+-- The `::`-separated module path to the invoked recipe
+-- The evaluated recipe body
+-- The cache version, currently 0
++- `environment`: map of environment variable names to values
++- `executor`: script interpreter or shebang
++- `lines`: evaluated recipe body
++- `positional`: positional arguments
++- `recipe`: `::`-separated module path to invoked recipe
++- `working_directory`: current working directory
+ 
+ Before `just` runs a cached recipe, it creates a cache key, hashes it, and
+ looks for the corresponding cache entry.
+@@ -4114,10 +4117,11 @@ If the cache entry does not exist or is empty, it runs the invocation and
+ writes `{}` to the cache entry.
+ 
+ File locks are taken on cache entries, so concurrent execution of cached
+-recipes is safe. If two `just` processes run an invocation with the same cache
+-key, the first will take the lock, run the recipe, write to the cache entry,
+-and relinquish the lock. The second will block until the first relinquishes the
+-lock, see that the entry is non-empty, and skip the invocation.
++recipes by multiple `just` processes is safe. If two processes run a recipe
++invocation with the same cache key, the first will take the lock, run the
++recipe, write to the cache entry, and relinquish the lock. The second will
++block until the first relinquishes the lock, see that the entry is non-empty,
++and skip the invocation.
+ 
+ #### Friendly Admonitions
+ 
+@@ -4126,31 +4130,16 @@ sure that this is safe, and that the contents of the cache key capture enough
+ information about recipe invocations for caching to make sense in the first
+ place.
+ 
+-The cached recipes feature is incomplete, and many cache keys that should be
+-automatically or optionally included are not yet implemented, including:
+-
+-- Exported arguments
+-- Global exports
+-- Positional arguments
+-- The `just` binary version
+-- The working directory
+-- Values of the `lists` and `script-interpreter` settings
+-- `.env` variables
+-
+-Outside of existing and contemplated cache keys there are many details about
+-the context in which a recipe runs that cannot included in cache keys.
++In particular, there are many details about the context in which a recipe runs
++that are not captured by cache keys.
+ 
+ These include the time, input files, output files, system binaries, operating
+ system version, databases, systems over the network, the DNS, and any of the
+ myriad other things which may change the execution of a computer program.
+ 
+-Additionally, `just` will run cached recipes even when changes are unrelated or
+-cosmetic, such as changes to whitespace and formatting.
+-
+ Attempting to skip execution based on the type of crude heuristics that `just`
+ employs has a long and sordid history. However, it is an undeniably convenient
+-and powerful tool, and it is provided in the hopes that you will find it
+-useful.
++and powerful tool, and it is provided in the hopes that you find it useful.
+ 
+ ### Private Recipes
+ 
+diff --git a/src/cache.rs b/src/cache.rs
+index ca94f4cb..248f0a4c 100644
+--- a/src/cache.rs
++++ b/src/cache.rs
+@@ -1,14 +1,6 @@
+ use super::*;
+ 
+ const DIR: &str = ".justcache";
+-const VERSION: u64 = 0;
+-
+-#[derive(Serialize)]
+-struct Key<'a> {
+-  lines: &'a [String],
+-  recipe: &'a Modulepath,
+-  version: u64,
+-}
+ 
+ pub(crate) struct Cache {
+   initialized: Mutex<bool>,
+@@ -16,17 +8,7 @@ pub(crate) struct Cache {
+ }
+ 
+ impl Cache {
+-  pub(crate) fn status(
+-    &self,
+-    recipe: &Recipe,
+-    lines: &[String],
+-  ) -> RunResult<'static, CacheStatus> {
+-    let key = Key {
+-      lines,
+-      recipe: recipe.recipe_path(),
+-      version: VERSION,
+-    };
+-
++  pub(crate) fn status(&self, key: CacheKey) -> RunResult<'static, CacheStatus> {
+     let mut hasher = blake3::Hasher::new();
+ 
+     serde_json::to_writer(&mut hasher, &key)
+diff --git a/src/cache_key.rs b/src/cache_key.rs
+new file mode 100644
+index 00000000..81f5be16
+--- /dev/null
++++ b/src/cache_key.rs
+@@ -0,0 +1,11 @@
++use super::*;
++
++#[derive(Serialize)]
++pub(crate) struct CacheKey<'a> {
++  pub(crate) environment: &'a BTreeMap<String, Option<String>>,
++  pub(crate) executor: &'a Executor<'a>,
++  pub(crate) lines: &'a [String],
++  pub(crate) positional: Option<&'a [String]>,
++  pub(crate) recipe: &'a Modulepath,
++  pub(crate) working_directory: Option<&'a Path>,
++}
+diff --git a/src/command_ext.rs b/src/command_ext.rs
+index e6fde5af..fdd8c7d2 100644
+--- a/src/command_ext.rs
++++ b/src/command_ext.rs
+@@ -1,6 +1,51 @@
+ use super::*;
+ 
++type Environment = BTreeMap<String, Option<String>>;
++
+ pub(crate) trait CommandExt {
++  fn environment(
++    dotenv: &BTreeMap<String, String>,
++    scope: &Scope,
++    settings: &Settings,
++    unexports: &HashSet<String>,
++  ) -> Environment {
++    let mut environment = BTreeMap::new();
++
++    for (name, value) in dotenv {
++      environment.insert(name.clone(), Some(value.clone()));
++    }
++
++    if let Some(parent) = scope.parent() {
++      Self::environment_scope(&mut environment, parent, settings, unexports);
++    }
++
++    environment
++  }
++
++  fn environment_scope(
++    environment: &mut Environment,
++    scope: &Scope,
++    settings: &Settings,
++    unexports: &HashSet<String>,
++  ) {
++    if let Some(parent) = scope.parent() {
++      Self::environment_scope(environment, parent, settings, unexports);
++    }
++
++    for unexport in unexports {
++      environment.insert(unexport.clone(), None);
++    }
++
++    for binding in scope.bindings() {
++      if (binding.export || (settings.export && !binding.prelude)) && !binding.value.is_empty() {
++        environment.insert(
++          binding.name.lexeme().to_string(),
++          Some(binding.value.join()),
++        );
++      }
++    }
++  }
++
+   fn export(
+     &mut self,
+     settings: &Settings,
+@@ -9,7 +54,7 @@ pub(crate) trait CommandExt {
+     unexports: &HashSet<String>,
+   ) -> &mut Command;
+ 
+-  fn export_scope(&mut self, settings: &Settings, scope: &Scope, unexports: &HashSet<String>);
++  fn export_environment(&mut self, environment: Environment) -> &mut Command;
+ 
+   fn output_guard(self) -> (io::Result<process::Output>, Option<Signal>);
+ 
+@@ -28,31 +73,17 @@ impl CommandExt for Command {
+     scope: &Scope,
+     unexports: &HashSet<String>,
+   ) -> &mut Command {
+-    for (name, value) in dotenv {
+-      self.env(name, value);
+-    }
+-
+-    if let Some(parent) = scope.parent() {
+-      self.export_scope(settings, parent, unexports);
+-    }
+-
+-    self
++    self.export_environment(Self::environment(dotenv, scope, settings, unexports))
+   }
+ 
+-  fn export_scope(&mut self, settings: &Settings, scope: &Scope, unexports: &HashSet<String>) {
+-    if let Some(parent) = scope.parent() {
+-      self.export_scope(settings, parent, unexports);
+-    }
+-
+-    for unexport in unexports {
+-      self.env_remove(unexport);
+-    }
+-
+-    for binding in scope.bindings() {
+-      if (binding.export || (settings.export && !binding.prelude)) && !binding.value.is_empty() {
+-        self.env(binding.name.lexeme(), &*binding.value.join());
+-      }
++  fn export_environment(&mut self, environment: BTreeMap<String, Option<String>>) -> &mut Self {
++    for (name, value) in environment {
++      match value {
++        Some(value) => self.env(name, value),
++        None => self.env_remove(name),
++      };
+     }
++    self
+   }
+ 
+   fn output_guard(self) -> (io::Result<process::Output>, Option<Signal>) {
+diff --git a/src/executor.rs b/src/executor.rs
+index e6f794fb..1a2fb10f 100644
+--- a/src/executor.rs
++++ b/src/executor.rs
+@@ -1,5 +1,6 @@
+ use super::*;
+ 
++#[derive(Serialize)]
+ pub(crate) enum Executor<'a> {
+   Command(Interpreter<String>),
+   Shebang(Shebang<'a>),
+diff --git a/src/lib.rs b/src/lib.rs
+index 7ef28d32..801206d5 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -18,6 +18,7 @@ pub(crate) use {
+     binding::Binding,
+     cache::Cache,
+     cache_entry::CacheEntry,
++    cache_key::CacheKey,
+     cache_status::CacheStatus,
+     color::Color,
+     color_display::ColorDisplay,
+@@ -217,6 +218,7 @@ mod attribute_set;
+ mod binding;
+ mod cache;
+ mod cache_entry;
++mod cache_key;
+ mod cache_status;
+ mod color;
+ mod color_display;
+diff --git a/src/recipe.rs b/src/recipe.rs
+index 778025f9..f345150e 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -509,28 +509,6 @@ impl<'src> Recipe<'src> {
+       return Ok(());
+     }
+ 
+-    let entry = if self.attributes.contains(AttributeDiscriminant::Cache) {
+-      match cache.status(self, &evaluated_lines)? {
+-        CacheStatus::Hit => {
+-          if config.verbosity.loquacious() {
+-            eprintln!(
+-              "{}",
+-              context
+-                .config
+-                .color
+-                .stderr()
+-                .banner()
+-                .paint("===> cache hit, skipping invocation"),
+-            );
+-          }
+-          return Ok(());
+-        }
+-        CacheStatus::Miss(entry) => Some(entry),
+-      }
+-    } else {
+-      None
+-    };
+-
+     let executor = if let Some(Attribute::Script(interpreter)) =
+       self.attributes.get(AttributeDiscriminant::Script)
+     {
+@@ -568,6 +546,52 @@ impl<'src> Recipe<'src> {
+       )
+     };
+ 
++    let working_directory = self.working_directory(context, &mut evaluator)?;
++
++    let mut environment = Command::environment(
++      context.dotenv,
++      scope,
++      &context.module.settings,
++      &context.module.unexports,
++    );
++
++    for (name, value) in env {
++      environment.insert(name.clone(), Some(value.clone()));
++    }
++
++    let entry = if self.attributes.contains(AttributeDiscriminant::Cache) {
++      let key = CacheKey {
++        environment: &environment,
++        executor: &executor,
++        lines: &evaluated_lines,
++        positional: self
++          .takes_positional_arguments(&context.module.settings)
++          .then_some(positional),
++        recipe: self.recipe_path(),
++        working_directory: working_directory.as_deref(),
++      };
++
++      match cache.status(key)? {
++        CacheStatus::Hit => {
++          if config.verbosity.loquacious() {
++            eprintln!(
++              "{}",
++              context
++                .config
++                .color
++                .stderr()
++                .banner()
++                .paint("===> cache hit, skipping invocation"),
++            );
++          }
++          return Ok(());
++        }
++        CacheStatus::Miss(entry) => Some(entry),
++      }
++    } else {
++      None
++    };
++
+     let tempdir = context.tempdir(self)?;
+ 
+     let mut path = tempdir.path().to_path_buf();
+@@ -597,27 +621,13 @@ impl<'src> Recipe<'src> {
+       io_error: error,
+     })?;
+ 
+-    let mut command = executor.command(
+-      config,
+-      &path,
+-      self.name(),
+-      self.working_directory(context, &mut evaluator)?.as_deref(),
+-    )?;
++    let mut command = executor.command(config, &path, self.name(), working_directory.as_deref())?;
+ 
+     if self.takes_positional_arguments(&context.module.settings) {
+       command.args(positional);
+     }
+ 
+-    command.export(
+-      &context.module.settings,
+-      context.dotenv,
+-      scope,
+-      &context.module.unexports,
+-    );
+-
+-    for (key, value) in env {
+-      command.env(key, value);
+-    }
++    command.export_environment(environment);
+ 
+     // run it!
+     let (result, caught) = command.status_guard();
+diff --git a/src/shebang.rs b/src/shebang.rs
+index 811469f2..79fceb0b 100644
+--- a/src/shebang.rs
++++ b/src/shebang.rs
+@@ -1,4 +1,6 @@
+-#[derive(Copy, Clone)]
++use super::*;
++
++#[derive(Copy, Clone, Serialize)]
+ pub(crate) struct Shebang<'line> {
+   pub(crate) argument: Option<&'line str>,
+   pub(crate) interpreter: &'line str,

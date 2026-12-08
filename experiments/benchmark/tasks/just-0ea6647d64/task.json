@@ -1,0 +1,18 @@
+{
+  "id": "just-0ea6647d64",
+  "repo": "casey/just",
+  "commit": "0ea6647d6432364136596a39711d32d6168b4f64",
+  "parent": "8602a5ec27af64ee73a37380158dd326cd582065",
+  "date": "2026-07-07",
+  "title": "Resolve variables in `[cache]` expressions",
+  "pr": 3573,
+  "src_files": [
+    "src/unresolved_recipe.rs"
+  ],
+  "test_files": [
+    "tests/cache.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

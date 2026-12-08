@@ -1,0 +1,293 @@
+diff --git a/README.md b/README.md
+index 854f75e5..7a882876 100644
+--- a/README.md
++++ b/README.md
+@@ -2550,7 +2550,7 @@ change their behavior.
+ | `[arg(ARG, long="LONG")]`<sup>1.46.0</sup> | recipe | Require values of argument `ARG` to be passed as `--LONG` option. |
+ | `[arg(ARG, pattern="PATTERN")]`<sup>1.45.0</sup> | recipe | Require values of argument `ARG` to match regular expression `PATTERN`. |
+ | `[arg(ARG, short="S")]`<sup>1.46.0</sup> | recipe | Require values of argument `ARG` to be passed as short `-S` option. |
+-| `[arg(ARG, value="VALUE")]`<sup>1.46.0</sup> | recipe | Makes option `ARG` a flag which does not take a value. |
++| `[arg(ARG, value=VALUE)]`<sup>1.46.0</sup> | recipe | Makes option `ARG` a flag which does not take a value. |
+ | `[confirm(PROMPT)]`<sup>1.23.0</sup> | recipe | Require confirmation prior to executing recipe with a custom prompt. |
+ | `[confirm]`<sup>1.17.0</sup> | recipe | Require confirmation prior to executing recipe. |
+ | `[default]`<sup>1.43.0</sup> | recipe | Use recipe as module's default recipe. |
+@@ -3314,6 +3314,7 @@ Variadic `*` and `+` parameters cannot be options.
+ 
+ The `[arg(ARG, value=VALUE, …)]`<sup>1.46.0</sup> attribute can be used with
+ `long` or `short` to make a parameter a flag which does not take a value.
++`VALUE` may be an expression<sup>master</sup>.
+ 
+ In this `justfile`:
+ 
+diff --git a/src/arg_attribute.rs b/src/arg_attribute.rs
+index bc2d8de9..506013a3 100644
+--- a/src/arg_attribute.rs
++++ b/src/arg_attribute.rs
+@@ -7,5 +7,5 @@ pub(crate) struct ArgAttribute<'src> {
+   pub(crate) name: Token<'src>,
+   pub(crate) pattern: Option<Pattern<'src>>,
+   pub(crate) short: Option<char>,
+-  pub(crate) value: Option<String>,
++  pub(crate) value: Option<Expression<'src>>,
+ }
+diff --git a/src/attribute.rs b/src/attribute.rs
+index cc23958d..10556adc 100644
+--- a/src/attribute.rs
++++ b/src/attribute.rs
+@@ -21,7 +21,7 @@ pub(crate) enum Attribute<'src> {
+     name: StringLiteral<'src>,
+     pattern: Option<Pattern<'src>>,
+     short: Option<StringLiteral<'src>>,
+-    value: Option<StringLiteral<'src>>,
++    value: Option<Expression<'src>>,
+   },
+   Confirm(Option<Expression<'src>>),
+   Default,
+@@ -116,7 +116,7 @@ impl<'src> Attribute<'src> {
+     name: Name<'src>,
+     discriminant: AttributeDiscriminant,
+     arguments: Vec<(Token<'src>, Expression<'src>)>,
+-    mut keyword_arguments: BTreeMap<&'src str, (Name<'src>, Option<StringLiteral<'src>>)>,
++    mut keyword_arguments: BTreeMap<&'src str, (Name<'src>, Option<Expression<'src>>)>,
+   ) -> CompileResult<'src, Self> {
+     let found = arguments.len();
+     let range = discriminant.argument_range();
+@@ -174,19 +174,22 @@ impl<'src> Attribute<'src> {
+ 
+         let (long, long_key) = keyword_arguments
+           .remove("long")
+-          .map(|(name, literal)| {
+-            if let Some(literal) = literal {
++          .map(|(key, expression)| {
++            if let Some(expression) = expression {
++              let literal = Self::require_string_literal(name, key, expression)?;
+               Self::check_option_name(&arg, &literal)?;
+               Ok((Some(literal), None))
+             } else {
+-              Ok((Some(arg.clone()), Some(*name)))
++              Ok((Some(arg.clone()), Some(*key)))
+             }
+           })
+           .transpose()?
+           .unwrap_or((None, None));
+ 
+         let short = Self::remove_required(&mut keyword_arguments, "short")?
+-          .map(|(_key, literal)| {
++          .map(|(key, expression)| {
++            let literal = Self::require_string_literal(name, key, expression)?;
++
+             Self::check_option_name(&arg, &literal)?;
+ 
+             if literal.cooked.chars().count() != 1 {
+@@ -202,31 +205,29 @@ impl<'src> Attribute<'src> {
+           .transpose()?;
+ 
+         let pattern = Self::remove_required(&mut keyword_arguments, "pattern")?
+-          .map(|(_key, literal)| Pattern::new(&literal))
++          .map(|(key, expression)| {
++            Pattern::new(&Self::require_string_literal(name, key, expression)?)
++          })
+           .transpose()?;
+ 
+         let value = Self::remove_required(&mut keyword_arguments, "value")?
+-          .map(|(key, literal)| {
++          .map(|(key, expression)| {
+             if long.is_none() && short.is_none() {
+               return Err(
+                 key.error(CompileErrorKind::ArgAttributeRequiresOption { keyword: "value" }),
+               );
+             }
+-            Ok(literal)
++            Ok(expression)
+           })
+           .transpose()?;
+ 
+         let flag = keyword_arguments
+           .remove("flag")
+-          .map(|(key, literal)| {
+-            if let Some(literal) = literal {
+-              return Err(
+-                literal
+-                  .token
+-                  .error(CompileErrorKind::FlagAttributeTakesNoValue {
+-                    parameter: arg.cooked.clone(),
+-                  }),
+-              );
++          .map(|(key, expression)| {
++            if expression.is_some() {
++              return Err(key.error(CompileErrorKind::FlagAttributeTakesNoValue {
++                parameter: arg.cooked.clone(),
++              }));
+             }
+             if long.is_none() && short.is_none() {
+               return Err(
+@@ -242,8 +243,9 @@ impl<'src> Attribute<'src> {
+           })
+           .transpose()?;
+ 
+-        let help =
+-          Self::remove_required(&mut keyword_arguments, "help")?.map(|(_key, literal)| literal);
++        let help = Self::remove_required(&mut keyword_arguments, "help")?
++          .map(|(key, expression)| Self::require_string_literal(name, key, expression))
++          .transpose()?;
+ 
+         Self::Arg {
+           flag,
+@@ -303,17 +305,31 @@ impl<'src> Attribute<'src> {
+   }
+ 
+   fn remove_required(
+-    keyword_arguments: &mut BTreeMap<&'src str, (Name<'src>, Option<StringLiteral<'src>>)>,
++    keyword_arguments: &mut BTreeMap<&'src str, (Name<'src>, Option<Expression<'src>>)>,
+     key: &'src str,
+-  ) -> CompileResult<'src, Option<(Name<'src>, StringLiteral<'src>)>> {
+-    let Some((key, literal)) = keyword_arguments.remove(key) else {
++  ) -> CompileResult<'src, Option<(Name<'src>, Expression<'src>)>> {
++    let Some((key, expression)) = keyword_arguments.remove(key) else {
+       return Ok(None);
+     };
+ 
+-    let literal =
+-      literal.ok_or_else(|| key.error(CompileErrorKind::AttributeKeyMissingValue { key }))?;
++    let expression =
++      expression.ok_or_else(|| key.error(CompileErrorKind::AttributeKeyMissingValue { key }))?;
++
++    Ok(Some((key, expression)))
++  }
++
++  fn require_string_literal(
++    attribute: Name<'src>,
++    key: Name<'src>,
++    expression: Expression<'src>,
++  ) -> CompileResult<'src, StringLiteral<'src>> {
++    let Expression::StringLiteral { string_literal } = expression else {
++      return Err(key.error(CompileErrorKind::AttributeArgumentExpression {
++        attribute: attribute.lexeme(),
++      }));
++    };
+ 
+-    Ok(Some((key, literal)))
++    Ok(string_literal)
+   }
+ 
+   pub(crate) fn discriminant(&self) -> AttributeDiscriminant {
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index 35d516de..62a5e076 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -739,6 +739,8 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+             recipe: recipe.name(),
+           });
+         }
++      } else if let Some(ref value) = parameter.value {
++        evaluator.evaluate_value(value)?
+       } else {
+         argument.clone()
+       };
+diff --git a/src/invocation_parser.rs b/src/invocation_parser.rs
+index bd066606..738cea96 100644
+--- a/src/invocation_parser.rs
++++ b/src/invocation_parser.rs
+@@ -143,7 +143,8 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+           });
+         };
+ 
+-        let value = if let Some(flag_value) = &recipe.parameters[index].value {
++        let parameter = &recipe.parameters[index];
++        let value = if parameter.flag || parameter.value.is_some() {
+           if value.is_some() {
+             return Err(Error::FlagWithValue {
+               recipe: recipe.name(),
+@@ -151,7 +152,7 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+             });
+           }
+           i += 1;
+-          flag_value
++          "true"
+         } else if let Some(value) = value {
+           i += 1;
+           value
+@@ -236,6 +237,10 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+     }
+ 
+     for (group, parameter) in arguments.iter().zip(&recipe.parameters) {
++      if parameter.value.is_some() {
++        continue;
++      }
++
+       for element in group.elements() {
+         parameter.check_pattern_match(recipe, element)?;
+       }
+diff --git a/src/parameter.rs b/src/parameter.rs
+index 0d7383a7..57930875 100644
+--- a/src/parameter.rs
++++ b/src/parameter.rs
+@@ -13,7 +13,7 @@ pub(crate) struct Parameter<'src> {
+   pub(crate) number: Number,
+   pub(crate) pattern: Option<Pattern<'src>>,
+   pub(crate) short: Option<char>,
+-  pub(crate) value: Option<String>,
++  pub(crate) value: Option<Expression<'src>>,
+ }
+ 
+ impl<'src> Parameter<'src> {
+diff --git a/src/parser.rs b/src/parser.rs
+index b400d7d1..bd40a93d 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -1299,7 +1299,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+           short: short
+             .as_ref()
+             .map(|short| short.cooked.chars().next().unwrap()),
+-          value: value.as_ref().map(|value| value.cooked.clone()),
++          value: value.clone(),
+         },
+       );
+     }
+@@ -1456,13 +1456,10 @@ impl<'run, 'src> Parser<'run, 'src> {
+       return Err(name.error(CompileErrorKind::VariadicParameterWithOption));
+     }
+ 
+-    if flag {
+-      if default.is_some() {
+-        return Err(name.error(CompileErrorKind::FlagWithDefault {
+-          parameter: name.lexeme().into(),
+-        }));
+-      }
+-      value = Some("true".into());
++    if flag && default.is_some() {
++      return Err(name.error(CompileErrorKind::FlagWithDefault {
++        parameter: name.lexeme().into(),
++      }));
+     }
+ 
+     Ok(Parameter {
+@@ -1672,7 +1669,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+ 
+                 let value = self
+                   .accepted(Equals)?
+-                  .then(|| self.parse_string_literal())
++                  .then(|| self.parse_expression())
+                   .transpose()?;
+ 
+                 keyword_arguments.insert(key.lexeme(), (key, value));
+diff --git a/src/unresolved_recipe.rs b/src/unresolved_recipe.rs
+index 5818ddc8..14ede758 100644
+--- a/src/unresolved_recipe.rs
++++ b/src/unresolved_recipe.rs
+@@ -31,6 +31,15 @@ impl<'src> UnresolvedRecipe<'src> {
+           &mut variable_references,
+         )?;
+       }
++      if let Some(expression) = &parameter.value {
++        Self::resolve_expression(
++          assignments,
++          expression,
++          functions,
++          &self.parameters[..i],
++          &mut variable_references,
++        )?;
++      }
+     }
+ 
+     for dependency in &self.dependencies {

@@ -1,0 +1,96 @@
+diff --git a/README.md b/README.md
+index 6b3b53fd..8079de2d 100644
+--- a/README.md
++++ b/README.md
+@@ -1494,7 +1494,8 @@ baz:
+ ```
+ 
+ The number of simultaneously running recipes may be limited with the `--jobs`
+-option<sup>master</sup>.
++option<sup>master</sup>. The `num_jobs()` function returns the number of jobs,
++falling back to the empty list if `--jobs` was not passed.
+ 
+ GNU `parallel` may be used to run recipe lines concurrently:
+ 
+@@ -4964,6 +4965,9 @@ $ just
+   run as a dependency of another recipe, rather than being run directly,
+   otherwise returns the string `false`.
+ 
++- `num_jobs()`<sup>master</sup> — The value of `--jobs` or the empty list,
++  `[]`, if it was not passed.
++
+ - `recipe_name()`<sup>1.53.0</sup> - Returns the name of the current recipe.
+ 
+ #### Invocation Directory
+diff --git a/src/function.rs b/src/function.rs
+index e82613c7..f909d981 100644
+--- a/src/function.rs
++++ b/src/function.rs
+@@ -108,6 +108,7 @@ pub(crate) fn get(name: &str) -> Option<Function> {
+     "module_file" => Nullary(module_file),
+     "module_path" => Nullary(module_path),
+     "num_cpus" => Nullary(num_cpus),
++    "num_jobs" => ValueNullary(num_jobs),
+     "os" => Nullary(os),
+     "os_family" => Nullary(os_family),
+     "parent_directory" => Unary(parent_directory),
+@@ -553,6 +554,17 @@ fn num_cpus(_context: Context) -> StringResult {
+   Ok(num.to_string())
+ }
+ 
++fn num_jobs(context: Context) -> ValueResult {
++  Ok(
++    context
++      .execution_context
++      .config
++      .jobs
++      .map(|jobs| Value::from(jobs.to_string()))
++      .unwrap_or_default(),
++  )
++}
++
+ fn os(_context: Context) -> StringResult {
+   Ok(env::consts::OS.to_owned())
+ }
+diff --git a/src/list_feature.rs b/src/list_feature.rs
+index e277ca05..5bd1ae00 100644
+--- a/src/list_feature.rs
++++ b/src/list_feature.rs
+@@ -15,6 +15,7 @@ pub(crate) enum ListFeature {
+   Multiple,
+   NegationOperator,
+   NonComparisonCondition,
++  NumJobsFunction,
+   ShowFunction,
+   SplitFunction,
+   WhichFunction,
+@@ -25,6 +26,7 @@ impl ListFeature {
+     match self {
+       Self::BoolFunction
+       | Self::JoinListFunction
++      | Self::NumJobsFunction
+       | Self::ShowFunction
+       | Self::SplitFunction
+       | Self::WhichFunction => true,
+@@ -64,6 +66,7 @@ impl Display for ListFeature {
+         f,
+         "`if` and `assert` conditions other than comparisons require `set lists`"
+       ),
++      Self::NumJobsFunction => write!(f, "the `num_jobs()` function requires `set lists`"),
+       Self::ShowFunction => write!(f, "the `show()` function requires `set lists`"),
+       Self::SplitFunction => write!(f, "the `split()` function requires `set lists`"),
+       Self::WhichFunction => write!(f, "the `which()` function requires `set lists`"),
+diff --git a/src/parser.rs b/src/parser.rs
+index 50c5938b..abd2a635 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -956,6 +956,9 @@ impl<'run, 'src> Parser<'run, 'src> {
+             "join_list" => {
+               self.list_feature(ListFeature::JoinListFunction, *name);
+             }
++            "num_jobs" => {
++              self.list_feature(ListFeature::NumJobsFunction, *name);
++            }
+             "show" => {
+               self.list_feature(ListFeature::ShowFunction, *name);
+             }

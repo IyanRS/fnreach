@@ -1,0 +1,297 @@
+diff --git a/README.md b/README.md
+index 8a45ff90..bd4ad511 100644
+--- a/README.md
++++ b/README.md
+@@ -2122,11 +2122,12 @@ $ just
+ 
+ - `which(name)`<sup>1.39.0</sup> — Search directories in the `PATH` environment
+   variable for the executable `name` and return its full path, or the empty
+-  string if no executable with `name` exists. Currently unstable.
++  list if not found. Requires `set lists`<sup>master</sup>.
+ 
+ 
+   ```just
+   set unstable
++  set lists
+ 
+   bosh := which("bosh")
+ 
+diff --git a/src/analyzer.rs b/src/analyzer.rs
+index 1eee429e..3db3d211 100644
+--- a/src/analyzer.rs
++++ b/src/analyzer.rs
+@@ -46,8 +46,7 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+     let mut absent_modules = BTreeSet::new();
+     let mut definitions = HashMap::new();
+     let mut imports = HashSet::new();
+-    let mut list_feature = None;
+-    let mut restricted_functions = Vec::new();
++    let mut list_features = Vec::new();
+     let mut unstable_features = BTreeSet::new();
+ 
+     let mut stack = Vec::new();
+@@ -57,11 +56,7 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+     while let Some(ast) = stack.pop() {
+       unstable_features.extend(&ast.unstable_features);
+ 
+-      restricted_functions.extend(&ast.restricted_functions);
+-
+-      if list_feature.is_none() {
+-        list_feature = ast.list_feature;
+-      }
++      list_features.extend(&ast.list_features);
+ 
+       for item in &ast.items {
+         match item {
+@@ -185,23 +180,6 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+       functions.insert(function.clone());
+     }
+ 
+-    for (restricted_function, token) in restricted_functions {
+-      if functions.contains_key(token.lexeme()) {
+-        continue;
+-      }
+-
+-      match restricted_function {
+-        RestrictedFunction::List(feature) => {
+-          if list_feature.is_none() {
+-            list_feature = Some((feature, token));
+-          }
+-        }
+-        RestrictedFunction::Unstable(feature) => {
+-          unstable_features.insert(feature);
+-        }
+-      }
+-    }
+-
+     AssignmentResolver::resolve_assignments(&assignments, &functions)?;
+ 
+     for set in self.sets.values() {
+@@ -249,8 +227,12 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+     let settings =
+       Evaluator::evaluate_settings(&assignments, overrides, &Scope::root(), self.sets)?;
+ 
+-    if let Some((feature, token)) = list_feature {
+-      if !settings.lists {
++    if !settings.lists {
++      for (feature, token) in list_features {
++        if feature.function() && functions.contains_key(token.lexeme()) {
++          continue;
++        }
++
+         return Err(token.error(CompileErrorKind::ListFeature(feature)).into());
+       }
+     }
+diff --git a/src/ast.rs b/src/ast.rs
+index 096f8bca..6743b216 100644
+--- a/src/ast.rs
++++ b/src/ast.rs
+@@ -6,9 +6,8 @@ use super::*;
+ #[derive(Debug, Clone)]
+ pub(crate) struct Ast<'src> {
+   pub(crate) items: Vec<Item<'src>>,
+-  pub(crate) list_feature: Option<(ListFeature, Token<'src>)>,
++  pub(crate) list_features: Vec<(ListFeature, Token<'src>)>,
+   pub(crate) module_path: Modulepath,
+-  pub(crate) restricted_functions: Vec<(RestrictedFunction, Token<'src>)>,
+   pub(crate) unstable_features: BTreeSet<UnstableFeature>,
+   pub(crate) warnings: Vec<Warning>,
+   pub(crate) working_directory: PathBuf,
+diff --git a/src/function.rs b/src/function.rs
+index 4d649368..1c7c8826 100644
+--- a/src/function.rs
++++ b/src/function.rs
+@@ -752,13 +752,7 @@ fn uuid(_context: Context) -> StringResult {
+ fn which(context: Context, name: &str) -> ValueResult {
+   Ok(match crate::which(&context, name)? {
+     Some(path) => Value::from(path),
+-    None => {
+-      if context.execution_context.module.settings.lists {
+-        Value::new()
+-      } else {
+-        Value::from("")
+-      }
+-    }
++    None => Value::new(),
+   })
+ }
+ 
+diff --git a/src/lib.rs b/src/lib.rs
+index 1e93a582..f59c12d8 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -87,7 +87,6 @@ pub(crate) use {
+     references::References,
+     request::Request,
+     resolution::Resolution,
+-    restricted_function::RestrictedFunction,
+     scope::Scope,
+     search::Search,
+     search_config::SearchConfig,
+@@ -284,7 +283,6 @@ mod recipe_signature;
+ mod reference;
+ mod references;
+ mod resolution;
+-mod restricted_function;
+ mod run;
+ mod scope;
+ mod search;
+diff --git a/src/list_feature.rs b/src/list_feature.rs
+index 64971f74..e4db27d3 100644
+--- a/src/list_feature.rs
++++ b/src/list_feature.rs
+@@ -12,6 +12,24 @@ pub(crate) enum ListFeature {
+   NegationOperator,
+   NonComparisonCondition,
+   ShowFunction,
++  WhichFunction,
++}
++
++impl ListFeature {
++  pub(crate) fn function(self) -> bool {
++    match self {
++      Self::BoolFunction | Self::JoinListFunction | Self::ShowFunction | Self::WhichFunction => {
++        true
++      }
++      Self::ComparisonOperator
++      | Self::Flag
++      | Self::IfWithoutElse
++      | Self::ListLiteral
++      | Self::LogicalOperator
++      | Self::NegationOperator
++      | Self::NonComparisonCondition => false,
++    }
++  }
+ }
+ 
+ impl Display for ListFeature {
+@@ -30,6 +48,7 @@ impl Display for ListFeature {
+         "`if` and `assert` conditions other than comparisons require `set lists`"
+       ),
+       Self::ShowFunction => write!(f, "the `show()` function requires `set lists`"),
++      Self::WhichFunction => write!(f, "the `which()` function requires `set lists`"),
+     }
+   }
+ }
+diff --git a/src/parser.rs b/src/parser.rs
+index 5a5e3119..d4349e38 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -28,12 +28,11 @@ pub(crate) struct Parser<'run, 'src> {
+   file_depth: u32,
+   import_offsets: Vec<usize>,
+   items: Vec<Item<'src>>,
+-  list_feature: Option<(ListFeature, Token<'src>)>,
++  list_features: Vec<(ListFeature, Token<'src>)>,
+   module_namepath: Option<&'run Namepath<'src>>,
+   next_token: usize,
+   numerator: &'run mut Numerator,
+   recursion_depth: usize,
+-  restricted_functions: Vec<(RestrictedFunction, Token<'src>)>,
+   tokens: &'run [Token<'src>],
+   unstable_features: BTreeSet<UnstableFeature>,
+   working_directory: &'run Path,
+@@ -54,12 +53,11 @@ impl<'run, 'src> Parser<'run, 'src> {
+       file_depth,
+       import_offsets: import_offsets.to_vec(),
+       items: Vec::new(),
+-      list_feature: None,
++      list_features: Vec::new(),
+       module_namepath,
+       next_token: 0,
+       numerator,
+       recursion_depth: 0,
+-      restricted_functions: Vec::new(),
+       tokens,
+       unstable_features: BTreeSet::new(),
+       working_directory,
+@@ -97,16 +95,8 @@ impl<'run, 'src> Parser<'run, 'src> {
+     Ok(self.next()?.error(kind))
+   }
+ 
+-  fn list_feature(&mut self, list_feature: ListFeature, token: Token<'src>) {
+-    if self.list_feature.is_none() {
+-      self.list_feature = Some((list_feature, token));
+-    }
+-  }
+-
+-  fn restricted_function(&mut self, restricted_function: RestrictedFunction, name: Name<'src>) {
+-    self
+-      .restricted_functions
+-      .push((restricted_function, name.token));
++  fn list_feature(&mut self, feature: ListFeature, token: Token<'src>) {
++    self.list_features.push((feature, token));
+   }
+ 
+   /// Construct an unexpected token error with the token returned by
+@@ -501,9 +491,8 @@ impl<'run, 'src> Parser<'run, 'src> {
+ 
+     Ok(Ast {
+       items: self.items,
+-      list_feature: self.list_feature,
++      list_features: self.list_features,
+       module_path: self.module_namepath.map(Into::into).unwrap_or_default(),
+-      restricted_functions: self.restricted_functions,
+       unstable_features: self.unstable_features,
+       warnings: Vec::new(),
+       working_directory: self.working_directory.into(),
+@@ -964,22 +953,16 @@ impl<'run, 'src> Parser<'run, 'src> {
+           let arguments = self.parse_sequence()?;
+           match name.lexeme() {
+             "bool" => {
+-              self.restricted_function(RestrictedFunction::List(ListFeature::BoolFunction), name);
++              self.list_feature(ListFeature::BoolFunction, name.token);
+             }
+             "join_list" => {
+-              self.restricted_function(
+-                RestrictedFunction::List(ListFeature::JoinListFunction),
+-                name,
+-              );
++              self.list_feature(ListFeature::JoinListFunction, name.token);
+             }
+             "show" => {
+-              self.restricted_function(RestrictedFunction::List(ListFeature::ShowFunction), name);
++              self.list_feature(ListFeature::ShowFunction, name.token);
+             }
+             "which" => {
+-              self.restricted_function(
+-                RestrictedFunction::Unstable(UnstableFeature::WhichFunction),
+-                name,
+-              );
++              self.list_feature(ListFeature::WhichFunction, name.token);
+             }
+             _ => {}
+           }
+diff --git a/src/restricted_function.rs b/src/restricted_function.rs
+deleted file mode 100644
+index c9dcb36a..00000000
+--- a/src/restricted_function.rs
++++ /dev/null
+@@ -1,7 +0,0 @@
+-use super::*;
+-
+-#[derive(Copy, Clone, Debug)]
+-pub(crate) enum RestrictedFunction {
+-  List(ListFeature),
+-  Unstable(UnstableFeature),
+-}
+diff --git a/src/unstable_feature.rs b/src/unstable_feature.rs
+index 33d66d7d..cd58eeaa 100644
+--- a/src/unstable_feature.rs
++++ b/src/unstable_feature.rs
+@@ -4,7 +4,6 @@ use super::*;
+ pub(crate) enum UnstableFeature {
+   ListsSetting,
+   UserDefinedFunction,
+-  WhichFunction,
+ }
+ 
+ impl Display for UnstableFeature {
+@@ -14,7 +13,6 @@ impl Display for UnstableFeature {
+       Self::UserDefinedFunction => {
+         write!(f, "user-defined functions are currently unstable")
+       }
+-      Self::WhichFunction => write!(f, "the `which()` function is currently unstable"),
+     }
+   }
+ }

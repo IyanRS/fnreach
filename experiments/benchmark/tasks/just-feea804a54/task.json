@@ -1,0 +1,31 @@
+{
+  "id": "just-feea804a54",
+  "repo": "casey/just",
+  "commit": "feea804a543803718ee83b44ade611c869d14465",
+  "parent": "e1d72cbf9d45c72c393fb55ae20205d9ea3caf2b",
+  "date": "2026-07-03",
+  "title": "Add `[arg(min)]`",
+  "pr": 3524,
+  "src_files": [
+    "src/arg_attribute.rs",
+    "src/attribute.rs",
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/error.rs",
+    "src/evaluator.rs",
+    "src/invocation_parser.rs",
+    "src/list_feature.rs",
+    "src/parameter.rs",
+    "src/parser.rs"
+  ],
+  "test_files": [
+    "tests/arg_attribute.rs",
+    "tests/json.rs",
+    "tests/options.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

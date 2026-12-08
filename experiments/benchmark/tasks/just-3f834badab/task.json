@@ -1,0 +1,31 @@
+{
+  "id": "just-3f834badab",
+  "repo": "casey/just",
+  "commit": "3f834badab7474d832e0a182017ad83d12d92bbc",
+  "parent": "a306eb8e775457fdb964b0155b6da65d1fe51d20",
+  "date": "2026-06-24",
+  "title": "Add `set minimum-version`",
+  "pr": 3477,
+  "src_files": [
+    "src/arguments.rs",
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/evaluator.rs",
+    "src/keyword.rs",
+    "src/lib.rs",
+    "src/node.rs",
+    "src/parser.rs",
+    "src/setting.rs",
+    "src/version.rs"
+  ],
+  "test_files": [
+    "tests/lib.rs",
+    "tests/minimum_version.rs"
+  ],
+  "other_files": [
+    "GRAMMAR.md",
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

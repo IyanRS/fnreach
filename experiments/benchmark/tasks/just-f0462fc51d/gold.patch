@@ -1,0 +1,32 @@
+diff --git a/src/justfile.rs b/src/justfile.rs
+index cb8735d9..83a721a4 100644
+--- a/src/justfile.rs
++++ b/src/justfile.rs
+@@ -125,7 +125,7 @@ impl<'src> Justfile<'src> {
+       } else {
+         &search.working_directory
+       };
+-      load_dotenv(config, &self.settings, working_directory)?
++      load_dotenv(config, self, working_directory)?
+     } else {
+       BTreeMap::new()
+     };
+diff --git a/src/load_dotenv.rs b/src/load_dotenv.rs
+index f56e3af3..69b01dcc 100644
+--- a/src/load_dotenv.rs
++++ b/src/load_dotenv.rs
+@@ -2,10 +2,12 @@ use super::*;
+ 
+ pub(crate) fn load_dotenv(
+   config: &Config,
+-  settings: &Settings,
++  justfile: &Justfile,
+   working_directory: &Path,
+ ) -> RunResult<'static, BTreeMap<String, String>> {
+-  let commands = if config.dotenv_command.is_empty() {
++  let settings = &justfile.settings;
++
++  let commands = if config.dotenv_command.is_empty() || justfile.is_submodule() {
+     settings.dotenv_command.elements()
+   } else {
+     &config.dotenv_command

@@ -1,0 +1,31 @@
+diff --git a/tests/usage.rs b/tests/usage.rs
+index d00c51e5..52cc5d20 100644
+--- a/tests/usage.rs
++++ b/tests/usage.rs
+@@ -65,3 +65,26 @@ foo a b c='abc' d e f='xyz' g='bar' *h:
+     )
+     .success();
+ }
++
++#[test]
++fn flags_have_no_value_placeholder() {
++  Test::new()
++    .justfile(
++      "
++        set lists
++
++        [arg('bar', long, flag, help = 'a flag')]
++        foo bar:
++      ",
++    )
++    .args(["--usage", "foo"])
++    .unstable()
++    .stdout(
++      "
++        Usage: just foo [OPTIONS]
++        Options:
++              --bar a flag
++      ",
++    )
++    .success();
++}

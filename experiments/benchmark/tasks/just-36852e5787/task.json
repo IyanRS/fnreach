@@ -1,0 +1,25 @@
+{
+  "id": "just-36852e5787",
+  "repo": "casey/just",
+  "commit": "36852e578769466775d42272825310d87a4bf81b",
+  "parent": "43b85c9e641785f4a43992ca6604fe24f9f09836",
+  "date": "2026-06-14",
+  "title": "Make `show()` require `set lists`",
+  "pr": 3392,
+  "src_files": [
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/list_feature.rs",
+    "src/parser.rs"
+  ],
+  "test_files": [
+    "tests/functions.rs",
+    "tests/parameters.rs"
+  ],
+  "other_files": [
+    "README.md",
+    "examples/rule110.just"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

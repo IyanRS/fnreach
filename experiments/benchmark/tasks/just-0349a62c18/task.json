@@ -1,0 +1,23 @@
+{
+  "id": "just-0349a62c18",
+  "repo": "casey/just",
+  "commit": "0349a62c185b24afa42144b999e3124809b3345e",
+  "parent": "a3091f6593ef6a61f292d7761aa456b16ac7ac66",
+  "date": "2026-06-15",
+  "title": "Allow multiple `--dotenv-filename` and `--dotenv-path` options",
+  "pr": 3413,
+  "src_files": [
+    "src/arguments.rs",
+    "src/config.rs",
+    "src/error.rs",
+    "src/load_dotenv.rs"
+  ],
+  "test_files": [
+    "tests/dotenv.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

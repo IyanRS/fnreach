@@ -1,0 +1,4 @@
+# Keep LF everywhere: setup.sh runs in Linux, and the harness compares text byte for byte.
+* text=auto eol=lf
+# Task patches are applied with `git apply` and must stay exactly as mined.
+*.patch -text

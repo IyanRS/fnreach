@@ -1,0 +1,18 @@
+{
+  "id": "just-49d64e6e48",
+  "repo": "casey/just",
+  "commit": "49d64e6e4879a5a5d96d9f3aacec16e58d6643b2",
+  "parent": "253f72f42adaa218a3bbd32ad0ab6658f8d52145",
+  "date": "2026-07-11",
+  "title": "Don't print parenthesis around dependencies without arguments",
+  "pr": 3653,
+  "src_files": [
+    "src/dependency.rs"
+  ],
+  "test_files": [
+    "tests/show.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

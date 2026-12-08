@@ -1,0 +1,230 @@
+diff --git a/README.md b/README.md
+index 2c143cb0..f4906f36 100644
+--- a/README.md
++++ b/README.md
+@@ -1041,7 +1041,7 @@ foo:
+ | `allow-duplicate-recipes` | boolean | `false` | Allow recipes appearing later in a `justfile` to override earlier recipes with the same name. |
+ | `allow-duplicate-variables` | boolean | `false` | Allow variables appearing later in a `justfile` to override earlier variables with the same name. |
+ | `default-list` | boolean | `false` | List recipes instead of running the default recipe. |
+-| `default-script`<sup>master</sup> | boolean | `false` | Default recipes to script instead of linewise. |
++| `default-script`<sup>master</sup> | boolean | `false` | Default recipes to script instead of shell. |
+ | `dotenv-filename` | string | - | Load a `.env` file with a custom name, if present. |
+ | `dotenv-load` | boolean | `false` | Load a `.env` file, if present. |
+ | `dotenv-override` | boolean | `false` | Override existing environment variables with values from the `.env` file. |
+@@ -1236,8 +1236,8 @@ evaluated.
+ #### Positional Arguments
+ 
+ If `positional-arguments` is `true`, recipe arguments will be passed as
+-positional arguments to commands. For linewise recipes, argument `$0` will be
+-the name of the recipe.
++positional arguments to commands. For shell recipes, argument `$0` will be the
++name of the recipe.
+ 
+ For example, running this recipe:
+ 
+@@ -1741,7 +1741,7 @@ foo := f'I {{{{LOVE} curly braces!'
+ 
+ ### Sigils
+ 
+-Commands in linewise recipes may be prefixed with any combination of the sigils
++Commands in shell recipes may be prefixed with any combination of the sigils
+ `-`, `@`, and `?`.
+ 
+ The `@` sigil toggles command echoing:
+@@ -2371,6 +2371,7 @@ change their behavior.
+ | `[private]`<sup>1.10.0</sup> | alias, recipe | Make recipe, alias, or variable private. See [Private Recipes](#private-recipes). |
+ | `[script(COMMAND)]`<sup>1.32.0</sup> | recipe | Execute recipe as a script interpreted by `COMMAND`. See [script recipes](#script-recipes) for more details. |
+ | `[script]`<sup>1.33.0</sup> | recipe | Execute recipe as script. See [script recipes](#script-recipes) for more details. |
++| `[shell]`<sup>master</sup> | recipe | Execute recipe as a shell recipe, overriding `set default-script`. |
+ | `[unix]`<sup>1.8.0</sup> | recipe | Enable recipe on unixes. (Includes macOS). |
+ | `[windows]`<sup>1.8.0</sup> | recipe | Enable recipe on Windows. |
+ | `[working-directory(PATH)]`<sup>1.38.0</sup> | recipe | Set recipe working directory. `PATH` may be an expression<sup>1.51.0</sup> whose value is relative or absolute. If relative, it is interpreted relative to the default working directory. |
+@@ -3383,7 +3384,8 @@ The body of the recipe is evaluated, written to disk in the temporary
+ directory, and run by passing its path as an argument to `COMMAND`.
+ 
+ With `set default-script := true`<sup>master</sup>, recipes default to script
+-recipes instead of linewise recipes.
++recipes instead of shell recipes, unless overridden with the `[shell]`
++attribute<sup>master</sup>.
+ 
+ ### Script and Shebang Recipe Temporary Files
+ 
+@@ -3454,8 +3456,8 @@ foo:
+ ```
+ 
+ It isn't strictly necessary, but `set -euxo pipefail` turns on a few useful
+-features that make `bash` shebang recipes behave more like normal, linewise
+-`just` recipes:
++features that make `bash` shebang recipes behave more like normal, shell `just`
++recipes:
+ 
+ - `set -e` makes `bash` exit if a command fails.
+ 
+@@ -3464,7 +3466,7 @@ features that make `bash` shebang recipes behave more like normal, linewise
+ - `set -x` makes `bash` print each script line before it's run.
+ 
+ - `set -o pipefail` makes `bash` exit if a command in a pipeline fails. This is
+-  `bash`-specific, so isn't turned on in normal linewise `just` recipes.
++  `bash`-specific, so isn't turned on in normal shell `just` recipes.
+ 
+ Together, these avoid a lot of shell scripting gotchas.
+ 
+@@ -4444,9 +4446,9 @@ with double quotes.
+ 
+ ### Configuring the Shell
+ 
+-There are a number of ways to configure the shell for linewise recipes, which
+-are the default when a recipe does not start with a `#!` shebang. Their
+-precedence, from highest to lowest, is:
++There are a number of ways to configure the shell for shell recipes, which are
++the default when a recipe does not start with a `#!` shebang. Their precedence,
++from highest to lowest, is:
+ 
+ 1. The `--shell` and `--shell-arg` command line options. Passing either of
+    these will cause `just` to ignore any settings in the current justfile.
+diff --git a/examples/kitchen-sink.just b/examples/kitchen-sink.just
+index 6e23fdfa..cb1d7e7b 100644
+--- a/examples/kitchen-sink.just
++++ b/examples/kitchen-sink.just
+@@ -120,8 +120,7 @@ rustfmt:
+ test:
+   echo "{{home_dir}}"
+ 
+-
+-linewise:
++shell:
+   Write-Host "Hello, world!"
+ 
+ serve2:
+diff --git a/examples/powershell.just b/examples/powershell.just
+index 7e57c4de..731200ba 100644
+--- a/examples/powershell.just
++++ b/examples/powershell.just
+@@ -14,7 +14,7 @@ set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
+ # If you have PowerShell Core installed and want to use it,
+ # use `pwsh.exe` instead of `powershell.exe`
+ 
+-linewise:
++shell:
+   Write-Host "Hello, world!"
+ 
+ shebang:
+diff --git a/src/attribute.rs b/src/attribute.rs
+index d2e63aab..743a8763 100644
+--- a/src/attribute.rs
++++ b/src/attribute.rs
+@@ -42,6 +42,7 @@ pub(crate) enum Attribute<'src> {
+   PositionalArguments,
+   Private,
+   Script(Option<Interpreter<StringLiteral<'src>>>),
++  Shell,
+   Unix,
+   Windows,
+   WorkingDirectory(Expression<'src>),
+@@ -73,6 +74,7 @@ impl AttributeDiscriminant {
+       | Self::Parallel
+       | Self::PositionalArguments
+       | Self::Private
++      | Self::Shell
+       | Self::Unix
+       | Self::Windows => 0..=0,
+       Self::Confirm | Self::Doc => 0..=1,
+@@ -252,6 +254,7 @@ impl<'src> Attribute<'src> {
+           arguments: arguments.collect(),
+         })
+       }),
++      AttributeDiscriminant::Shell => Self::Shell,
+       AttributeDiscriminant::Unix => Self::Unix,
+       AttributeDiscriminant::Windows => Self::Windows,
+     };
+@@ -354,6 +357,7 @@ impl Display for Attribute<'_> {
+       | Self::PositionalArguments
+       | Self::Private
+       | Self::Script(None)
++      | Self::Shell
+       | Self::Unix
+       | Self::Windows => {}
+       Self::Confirm(Some(argument)) | Self::WorkingDirectory(argument) => {
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index bfa80401..88aa6268 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -295,6 +295,10 @@ impl Display for CompileError<'_> {
+           )
+         }
+       }
++      ScriptAndShellAttribute { recipe } => write!(
++        f,
++        "recipe `{recipe}` has both `[script]` and `[shell]` attributes"
++      ),
+       ShellExpansion { err } => write!(f, "shell expansion failed: {err}"),
+       ShortOptionWithMultipleCharacters { parameter } => {
+         write!(
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index ea0aad60..2fa59455 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -134,6 +134,9 @@ pub(crate) enum CompileErrorKind<'src> {
+   RequiredParameterFollowsDefaultParameter {
+     parameter: &'src str,
+   },
++  ScriptAndShellAttribute {
++    recipe: &'src str,
++  },
+   ShellExpansion {
+     err: shellexpand::LookupError<env::VarError>,
+   },
+diff --git a/src/parser.rs b/src/parser.rs
+index 677aea1d..e3396766 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -1257,6 +1257,14 @@ impl<'run, 'src> Parser<'run, 'src> {
+       );
+     }
+ 
++    if attributes.contains(AttributeDiscriminant::Script)
++      && attributes.contains(AttributeDiscriminant::Shell)
++    {
++      return Err(name.error(CompileErrorKind::ScriptAndShellAttribute {
++        recipe: name.lexeme(),
++      }));
++    }
++
+     let private =
+       name.lexeme().starts_with('_') || attributes.contains(AttributeDiscriminant::Private);
+ 
+diff --git a/src/recipe.rs b/src/recipe.rs
+index ba04b19b..5def8b1b 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -58,7 +58,11 @@ impl<'src, D> Recipe<'src, D> {
+   }
+ 
+   pub(crate) fn is_script(&self, settings: &Settings) -> bool {
+-    self.shebang || settings.default_script
++    if self.attributes.contains(AttributeDiscriminant::Shell) {
++      false
++    } else {
++      self.shebang || settings.default_script
++    }
+   }
+ 
+   pub(crate) fn name(&self) -> &'src str {
+@@ -252,7 +256,7 @@ impl<'src> Recipe<'src> {
+     let result = if self.is_script(&context.module.settings) {
+       self.run_script(context, env, evaluator, positional, scope)
+     } else {
+-      self.run_linewise(context, env, evaluator, positional, scope)
++      self.run_shell(context, env, evaluator, positional, scope)
+     };
+     let elapsed = start.elapsed();
+ 
+@@ -277,7 +281,7 @@ impl<'src> Recipe<'src> {
+     result
+   }
+ 
+-  fn run_linewise<'run>(
++  fn run_shell<'run>(
+     &self,
+     context: &ExecutionContext<'src, 'run>,
+     env: &BTreeMap<String, String>,

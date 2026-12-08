@@ -1,0 +1,158 @@
+diff --git a/README.md b/README.md
+index bf6fc432..0121fb14 100644
+--- a/README.md
++++ b/README.md
+@@ -3400,8 +3400,9 @@ $ just foo --bar=hello
+ bar=hello
+ ```
+ 
+-The value of `long` can be omitted, in which case the option defaults to the
+-name of the parameter:
++The value of `long` may be omitted, in which case the option defaults to the
++name of the parameter. With the following justfile, `bar` may be passed with
++`--bar`:
+ 
+ ```just
+ [arg("bar", long)]
+@@ -3425,6 +3426,15 @@ $ just foo -b hello
+ bar=hello
+ ```
+ 
++The value of `short` may be omitted, in which case the option defaults to the
++first character of the name of the parameter. With the following justfile,
++`bar` may be passed with `-b`:
++
++```just
++[arg("bar", short)]
++foo bar:
++```
++
+ If a parameter has both a long and short option, it may be passed using either.
+ 
+ Variadic `*` and `+` parameters cannot be options.
+diff --git a/src/attribute.rs b/src/attribute.rs
+index a718bd37..88ef55a1 100644
+--- a/src/attribute.rs
++++ b/src/attribute.rs
+@@ -25,6 +25,8 @@ pub(crate) enum Attribute<'src> {
+     #[serde(skip)]
+     pattern_property: Option<(Name<'src>, Expression<'src>)>,
+     short: Option<StringLiteral<'src>>,
++    #[serde(skip)]
++    short_key: Option<Name<'src>>,
+     value: Option<Expression<'src>>,
+   },
+   Cache {
+@@ -197,23 +199,29 @@ impl<'src> Attribute<'src> {
+           .transpose()?
+           .unwrap_or_default();
+ 
+-        let short = Self::remove_required(&mut keyword_arguments, "short")?
++        let (short, short_key) = keyword_arguments
++          .remove("short")
+           .map(|(key, expression)| {
+-            let literal = Self::require_string_literal(name, key, expression)?;
++            if let Some(expression) = expression {
++              let literal = Self::require_string_literal(name, key, expression)?;
+ 
+-            Self::check_option_name(&arg, &literal)?;
++              Self::check_option_name(&arg, &literal)?;
+ 
+-            if literal.cooked.chars().count() != 1 {
+-              return Err(literal.token.error(
+-                CompileErrorKind::ShortOptionWithMultipleCharacters {
+-                  parameter: arg.cooked.clone(),
+-                },
+-              ));
+-            }
++              if literal.cooked.chars().count() != 1 {
++                return Err(literal.token.error(
++                  CompileErrorKind::ShortOptionWithMultipleCharacters {
++                    parameter: arg.cooked.clone(),
++                  },
++                ));
++              }
+ 
+-            Ok(literal)
++              Ok((Some(literal), None))
++            } else {
++              Ok((Some(arg.clone()), Some(key)))
++            }
+           })
+-          .transpose()?;
++          .transpose()?
++          .unwrap_or_default();
+ 
+         let pattern_property = Self::remove_required(&mut keyword_arguments, "pattern")?;
+ 
+@@ -262,6 +270,7 @@ impl<'src> Attribute<'src> {
+           pattern: None,
+           pattern_property,
+           short,
++          short_key,
+           value,
+         }
+       }
+@@ -388,6 +397,7 @@ impl Display for Attribute<'_> {
+         pattern: _,
+         pattern_property,
+         short,
++        short_key,
+         value,
+       } => {
+         write!(f, "({name}")?;
+@@ -398,7 +408,9 @@ impl Display for Attribute<'_> {
+           write!(f, ", long={long}")?;
+         }
+ 
+-        if let Some(short) = short {
++        if short_key.is_some() {
++          write!(f, ", short")?;
++        } else if let Some(short) = short {
+           write!(f, ", short={short}")?;
+         }
+ 
+diff --git a/src/parser.rs b/src/parser.rs
+index 1ea899f5..7908aeba 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -1256,6 +1256,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+         pattern: _,
+         pattern_property: _,
+         short,
++        short_key,
+         value,
+       } = attribute
+       else {
+@@ -1278,12 +1279,15 @@ impl<'run, 'src> Parser<'run, 'src> {
+       }
+ 
+       if let Some(option) = short
+-        && !shorts.insert(&option.cooked)
++        && let Some(short) = option.cooked.chars().next()
++        && !shorts.insert(short)
+       {
+-        return Err(option.token.error(CompileErrorKind::DuplicateOption {
+-          option: Switch::Short(option.cooked.chars().next().unwrap()),
+-          recipe: name.lexeme(),
+-        }));
++        return Err(short_key.map_or(option.token, |name| *name).error(
++          CompileErrorKind::DuplicateOption {
++            option: Switch::Short(short),
++            recipe: name.lexeme(),
++          },
++        ));
+       }
+ 
+       arg_attributes.insert(
+@@ -1292,9 +1296,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+           flag: flag.is_some(),
+           name: arg.token,
+           long: long.as_ref().map(|long| long.cooked.clone()),
+-          short: short
+-            .as_ref()
+-            .map(|short| short.cooked.chars().next().unwrap()),
++          short: short.as_ref().and_then(|short| short.cooked.chars().next()),
+           value: value.clone(),
+         },
+       );

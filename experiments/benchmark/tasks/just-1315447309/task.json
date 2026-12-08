@@ -1,0 +1,18 @@
+{
+  "id": "just-1315447309",
+  "repo": "casey/just",
+  "commit": "1315447309a6362c039e17368dabe1f197396da5",
+  "parent": "12381f86ada308000267a779acabc4d4b8758ad7",
+  "date": "2026-06-14",
+  "title": "Make `assert()` evaluate to `\"true\"` when `set lists` is enabled",
+  "pr": 3404,
+  "src_files": [
+    "src/evaluator.rs"
+  ],
+  "test_files": [
+    "tests/assertions.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

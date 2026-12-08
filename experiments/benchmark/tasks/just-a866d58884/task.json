@@ -1,0 +1,20 @@
+{
+  "id": "just-a866d58884",
+  "repo": "casey/just",
+  "commit": "a866d58884c70b6ef2d5c55b56a11eb81a32414f",
+  "parent": "c9cef4aef69c720d227cd1033354ce0db6856c17",
+  "date": "2026-07-11",
+  "title": "Suggest similarly named submodules",
+  "pr": 3633,
+  "src_files": [
+    "src/error.rs",
+    "src/invocation_parser.rs",
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/modules.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

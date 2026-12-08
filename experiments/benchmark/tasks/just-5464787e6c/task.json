@@ -1,0 +1,22 @@
+{
+  "id": "just-5464787e6c",
+  "repo": "casey/just",
+  "commit": "5464787e6c8916bb4577e6d4652420f111cd4c75",
+  "parent": "a6bc306dea12a00980fbf834560d786c690806e0",
+  "date": "2026-10-14",
+  "title": "Only emit byte order mark for Powershell on Windows",
+  "pr": 3745,
+  "src_files": [
+    "src/executor.rs"
+  ],
+  "test_files": [
+    "tests/shebang.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "invalid",
+  "n_f2p": 0,
+  "n_p2p": 1830,
+  "reason": "no fail-to-pass test",
+  "validate_seconds": 227
+}

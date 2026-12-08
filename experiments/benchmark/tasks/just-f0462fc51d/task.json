@@ -1,0 +1,19 @@
+{
+  "id": "just-f0462fc51d",
+  "repo": "casey/just",
+  "commit": "f0462fc51d24c11bc1e1955da3abfa5887d37428",
+  "parent": "2f495da2e54b98c7fbf2afd6dcdd800b396f2131",
+  "date": "2026-07-11",
+  "title": "Only run `dotenv-command` in root module",
+  "pr": 3643,
+  "src_files": [
+    "src/justfile.rs",
+    "src/load_dotenv.rs"
+  ],
+  "test_files": [
+    "tests/dotenv.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

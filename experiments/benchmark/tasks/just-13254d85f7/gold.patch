@@ -1,0 +1,536 @@
+diff --git a/README.md b/README.md
+index e49b1ec2..838b43e6 100644
+--- a/README.md
++++ b/README.md
+@@ -1257,6 +1257,15 @@ The following functions apply to each list element individually:
+ `append()` and `prepend()` do not split elements on whitespace and error if the
+ first argument is not a single-element list.
+ 
++The canonical boolean true value is the string `"true"`, and the canonical
++boolean false value is the empty list `[]`. All values other than the empty
++list are truthy, including `''`.
++
++The functions `is_dependency()`, `path_exists()`, and `semver_matches()` return
++the canonical booleans.
++
++`which()` function the empty list when no executable is found.
++
+ Each argument to a dependency binds to exactly one parameter, and supplying
+ extra arguments to a variadic dependency is an error.
+ 
+@@ -1630,25 +1639,27 @@ foobar := 'foo' + 'bar'
+ 
+ #### Logical Operators
+ 
+-The logical operators `&&` and `||` can be used to coalesce string
+-values<sup>1.37.0</sup>, similar to Python's `and` and `or`. These operators
+-consider the empty string `''` to be false, and all other strings to be true.
++The logical operators `&&` and `||` can be used to coalesce
++values<sup>1.37.0</sup>, similar to Python's `and` and `or`. The only false
++value is the empty list `[]`; every other value, including the empty string
++`''`, is true.
+ 
+-These operators are currently unstable.
++These operators require `set lists`<sup>master</sup>, which is currently
++unstable.
+ 
+-The `&&` operator returns the empty string if the left-hand argument is the
+-empty string, otherwise it returns the right-hand argument:
++The `&&` operator returns the empty list if the left-hand argument is false,
++otherwise it returns the right-hand argument:
+ 
+ ```justfile
+-foo := '' && 'goodbye'      # ''
++foo := [] && 'goodbye'      # []
+ bar := 'hello' && 'goodbye' # 'goodbye'
+ ```
+ 
+-The `||` operator returns the left-hand argument if it is non-empty, otherwise
+-it returns the right-hand argument:
++The `||` operator returns the left-hand argument if it is true, otherwise it
++returns the right-hand argument:
+ 
+ ```justfile
+-foo := '' || 'goodbye'      # 'goodbye'
++foo := [] || 'goodbye'      # 'goodbye'
+ bar := 'hello' || 'goodbye' # 'hello'
+ ```
+ 
+@@ -2002,15 +2013,6 @@ $ just
+ - `env_var(key)` — Deprecated alias for `env(key)`.
+ - `env_var_or_default(key, default)` — Deprecated alias for `env(key, default)`.
+ 
+-A default can be substituted for an empty environment variable value with the
+-`||` operator, currently unstable:
+-
+-```just
+-set unstable
+-
+-foo := env('FOO', '') || 'DEFAULT_VALUE'
+-```
+-
+ #### Executables
+ 
+ - `require(name)`<sup>1.39.0</sup> — Search directories in the `PATH`
+diff --git a/src/analyzer.rs b/src/analyzer.rs
+index ac9aca4d..a0079236 100644
+--- a/src/analyzer.rs
++++ b/src/analyzer.rs
+@@ -47,6 +47,7 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+     let mut definitions = HashMap::new();
+     let mut imports = HashSet::new();
+     let mut list_literal = None;
++    let mut logical_operator = None;
+     let mut unstable_features = BTreeSet::new();
+ 
+     let mut stack = Vec::new();
+@@ -60,6 +61,10 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+         list_literal = ast.list_literal;
+       }
+ 
++      if logical_operator.is_none() {
++        logical_operator = ast.logical_operator;
++      }
++
+       for item in &ast.items {
+         match item {
+           Item::Alias(alias) => {
+@@ -239,6 +244,16 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+       }
+     }
+ 
++    if let Some(token) = logical_operator {
++      if !settings.lists {
++        return Err(
++          token
++            .error(CompileErrorKind::LogicalOperatorWithoutListsSetting)
++            .into(),
++        );
++      }
++    }
++
+     let mut deduplicated_recipes = Table::<'src, UnresolvedRecipe<'src>>::default();
+     for recipe in self.recipes {
+       Self::define(
+diff --git a/src/ast.rs b/src/ast.rs
+index c17a929d..96ca1573 100644
+--- a/src/ast.rs
++++ b/src/ast.rs
+@@ -7,6 +7,7 @@ use super::*;
+ pub(crate) struct Ast<'src> {
+   pub(crate) items: Vec<Item<'src>>,
+   pub(crate) list_literal: Option<Token<'src>>,
++  pub(crate) logical_operator: Option<Token<'src>>,
+   pub(crate) module_path: Modulepath,
+   pub(crate) unstable_features: BTreeSet<UnstableFeature>,
+   pub(crate) warnings: Vec<Warning>,
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index bf44d253..b34ad571 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -228,6 +228,9 @@ impl Display for CompileError<'_> {
+       ListLiteralWithoutListsSetting => {
+         write!(f, "list literals require `set lists`")
+       }
++      LogicalOperatorWithoutListsSetting => {
++        write!(f, "logical operators require `set lists`")
++      }
+       MappedDependencyMultipleStarredArguments => {
+         write!(
+           f,
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index 0b8ae1c0..bd9805ab 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -100,6 +100,7 @@ pub(crate) enum CompileErrorKind<'src> {
+     character: char,
+   },
+   ListLiteralWithoutListsSetting,
++  LogicalOperatorWithoutListsSetting,
+   MappedDependencyMultipleStarredArguments,
+   MappedDependencyWithoutListsSetting,
+   MappedDependencyWithoutStarredArgument,
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index c6d3cb52..d1d5edbe 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -304,10 +304,15 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+   ) -> RunResult<'src, Value> {
+     match function {
+       Function::Nullary(f) => f(self.function_context(name).unwrap()).map(Value::from),
++      Function::NullaryValue(f) => f(self.function_context(name).unwrap()),
+       Function::Unary(f) => {
+         let a = self.evaluate_string(&arguments[0])?;
+         f(self.function_context(name).unwrap(), &a).map(Value::from)
+       }
++      Function::UnaryValue(f) => {
++        let a = self.evaluate_string(&arguments[0])?;
++        f(self.function_context(name).unwrap(), &a)
++      }
+       Function::UnaryList(f) => {
+         let a = self.evaluate_value(&arguments[0])?;
+         a.elements()
+@@ -342,6 +347,11 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+         let b = self.evaluate_string(&arguments[1])?;
+         f(self.function_context(name).unwrap(), &a, &b).map(Value::from)
+       }
++      Function::BinaryValue(f) => {
++        let a = self.evaluate_string(&arguments[0])?;
++        let b = self.evaluate_string(&arguments[1])?;
++        f(self.function_context(name).unwrap(), &a, &b)
++      }
+       Function::BinaryPlus(f) => {
+         let a = self.evaluate_string(&arguments[0])?;
+         let b = self.evaluate_string(&arguments[1])?;
+@@ -375,10 +385,11 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+     match expression {
+       Expression::And { lhs, rhs } => {
+         let lhs = self.evaluate_value(lhs)?;
+-        if lhs.is_empty() {
+-          return Ok(Value::from(""));
++        if lhs.is_truthy() {
++          self.evaluate_value(rhs)
++        } else {
++          Ok(Value::new())
+         }
+-        self.evaluate_value(rhs)
+       }
+       Expression::Assert {
+         condition,
+@@ -469,10 +480,11 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+       }
+       Expression::Or { lhs, rhs } => {
+         let lhs = self.evaluate_value(lhs)?;
+-        if !lhs.is_empty() {
+-          return Ok(lhs);
++        if lhs.is_truthy() {
++          Ok(lhs)
++        } else {
++          self.evaluate_value(rhs)
+         }
+-        self.evaluate_value(rhs)
+       }
+       Expression::StringLiteral { string_literal } => Ok(string_literal.cooked.deref().into()),
+       Expression::Variable { name, .. } => {
+diff --git a/src/function.rs b/src/function.rs
+index 794ed0f6..d87c3823 100644
+--- a/src/function.rs
++++ b/src/function.rs
+@@ -12,16 +12,33 @@ use {
+ #[allow(clippy::arbitrary_source_item_ordering)]
+ pub(crate) enum Function {
+   Nullary(fn(Context) -> FunctionResult),
++  NullaryValue(fn(Context) -> Result<Value, String>),
+   Unary(fn(Context, &str) -> FunctionResult),
+   UnaryList(fn(Context, &str) -> FunctionResult),
+   UnaryOpt(fn(Context, &str, Option<&str>) -> FunctionResult),
+   UnaryPlus(fn(Context, &str, &[String]) -> FunctionResult),
++  UnaryValue(fn(Context, &str) -> Result<Value, String>),
+   Binary(fn(Context, &str, &str) -> FunctionResult),
+   BinaryList(fn(Context, &Value, &Value) -> Result<Value, String>),
+   BinaryPlus(fn(Context, &str, &str, &[String]) -> FunctionResult),
++  BinaryValue(fn(Context, &str, &str) -> Result<Value, String>),
+   Ternary(fn(Context, &str, &str, &str) -> FunctionResult),
+ }
+ 
++impl Function {
++  pub(crate) fn expected_arguments(&self) -> RangeInclusive<usize> {
++    match *self {
++      Nullary(_) | NullaryValue(_) => 0..=0,
++      Unary(_) | UnaryList(_) | UnaryValue(_) => 1..=1,
++      UnaryOpt(_) => 1..=2,
++      UnaryPlus(_) => 1..=usize::MAX,
++      Binary(_) | BinaryList(_) | BinaryValue(_) => 2..=2,
++      BinaryPlus(_) => 2..=usize::MAX,
++      Ternary(_) => 3..=3,
++    }
++  }
++}
++
+ pub(crate) struct Context<'src: 'run, 'run> {
+   pub(crate) execution_context: &'run ExecutionContext<'src, 'run>,
+   pub(crate) is_dependency: bool,
+@@ -68,7 +85,7 @@ pub(crate) fn get(name: &str) -> Option<Function> {
+     "home_directory" => Nullary(|_| dir("home", dirs::home_dir)),
+     "invocation_directory" => Nullary(invocation_directory),
+     "invocation_directory_native" => Nullary(invocation_directory_native),
+-    "is_dependency" => Nullary(is_dependency),
++    "is_dependency" => NullaryValue(is_dependency),
+     "join" => BinaryPlus(join),
+     "just_executable" => Nullary(just_executable),
+     "just_pid" => Nullary(just_pid),
+@@ -84,7 +101,7 @@ pub(crate) fn get(name: &str) -> Option<Function> {
+     "os" => Nullary(os),
+     "os_family" => Nullary(os_family),
+     "parent_directory" => Unary(parent_directory),
+-    "path_exists" => Unary(path_exists),
++    "path_exists" => UnaryValue(path_exists),
+     "prepend" => BinaryList(prepend),
+     "quote" => UnaryList(quote),
+     "read" => Unary(read),
+@@ -93,7 +110,7 @@ pub(crate) fn get(name: &str) -> Option<Function> {
+     "replace_regex" => Ternary(replace_regex),
+     "require" => Unary(require),
+     "runtime_directory" => Nullary(|_| dir("runtime", dirs::runtime_dir)),
+-    "semver_matches" => Binary(semver_matches),
++    "semver_matches" => BinaryValue(semver_matches),
+     "sha256" => Unary(sha256),
+     "sha256_file" => Unary(sha256_file),
+     "shell" => UnaryPlus(shell),
+@@ -114,24 +131,20 @@ pub(crate) fn get(name: &str) -> Option<Function> {
+     "uppercamelcase" => Unary(uppercamelcase),
+     "uppercase" => Unary(uppercase),
+     "uuid" => Nullary(uuid),
+-    "which" => Unary(which),
++    "which" => UnaryValue(which),
+     "without_extension" => Unary(without_extension),
+     _ => return None,
+   };
+   Some(function)
+ }
+ 
+-impl Function {
+-  pub(crate) fn expected_arguments(&self) -> RangeInclusive<usize> {
+-    match *self {
+-      Nullary(_) => 0..=0,
+-      Unary(_) | UnaryList(_) => 1..=1,
+-      UnaryOpt(_) => 1..=2,
+-      UnaryPlus(_) => 1..=usize::MAX,
+-      Binary(_) | BinaryList(_) => 2..=2,
+-      BinaryPlus(_) => 2..=usize::MAX,
+-      Ternary(_) => 3..=3,
+-    }
++fn boolean(context: &Context, condition: bool) -> Value {
++  if condition {
++    Value::from("true")
++  } else if context.execution_context.module.settings.lists {
++    Value::new()
++  } else {
++    Value::from("false")
+   }
+ }
+ 
+@@ -388,8 +401,8 @@ fn invocation_directory_native(context: Context) -> FunctionResult {
+     })
+ }
+ 
+-fn is_dependency(context: Context) -> FunctionResult {
+-  Ok(context.is_dependency.to_string())
++fn is_dependency(context: Context) -> Result<Value, String> {
++  Ok(boolean(&context, context.is_dependency))
+ }
+ 
+ fn prepend(context: Context, prefix: &Value, s: &Value) -> Result<Value, String> {
+@@ -540,15 +553,15 @@ fn parent_directory(_context: Context, path: &str) -> FunctionResult {
+   }
+ }
+ 
+-fn path_exists(context: Context, path: &str) -> FunctionResult {
+-  Ok(
++fn path_exists(context: Context, path: &str) -> Result<Value, String> {
++  Ok(boolean(
++    &context,
+     context
+       .execution_context
+       .working_directory()
+       .join(path)
+-      .exists()
+-      .to_string(),
+-  )
++      .exists(),
++  ))
+ }
+ 
+ fn quote(_context: Context, s: &str) -> FunctionResult {
+@@ -572,7 +585,7 @@ fn replace(_context: Context, s: &str, from: &str, to: &str) -> FunctionResult {
+ }
+ 
+ fn require(context: Context, name: &str) -> FunctionResult {
+-  crate::which(context, name)?.ok_or_else(|| format!("could not find executable `{name}`"))
++  crate::which(&context, name)?.ok_or_else(|| format!("could not find executable `{name}`"))
+ }
+ 
+ fn replace_regex(_context: Context, s: &str, regex: &str, replacement: &str) -> FunctionResult {
+@@ -723,8 +736,17 @@ fn uuid(_context: Context) -> FunctionResult {
+   Ok(uuid::Uuid::new_v4().to_string())
+ }
+ 
+-fn which(context: Context, name: &str) -> FunctionResult {
+-  Ok(crate::which(context, name)?.unwrap_or_default())
++fn which(context: Context, name: &str) -> Result<Value, String> {
++  Ok(match crate::which(&context, name)? {
++    Some(path) => Value::from(path),
++    None => {
++      if context.execution_context.module.settings.lists {
++        Value::new()
++      } else {
++        Value::from("")
++      }
++    }
++  })
+ }
+ 
+ fn without_extension(_context: Context, path: &str) -> FunctionResult {
+@@ -741,8 +763,9 @@ fn without_extension(_context: Context, path: &str) -> FunctionResult {
+ 
+ /// Check whether a string processes properly as semver (e.x. "0.1.0")
+ /// and matches a given semver requirement (e.x. ">=0.1.0")
+-fn semver_matches(_context: Context, version: &str, requirement: &str) -> FunctionResult {
+-  Ok(
++fn semver_matches(context: Context, version: &str, requirement: &str) -> Result<Value, String> {
++  Ok(boolean(
++    &context,
+     requirement
+       .parse::<VersionReq>()
+       .map_err(|err| format!("invalid semver requirement: {err}"))?
+@@ -750,9 +773,8 @@ fn semver_matches(_context: Context, version: &str, requirement: &str) -> Functi
+         &version
+           .parse::<Version>()
+           .map_err(|err| format!("invalid semver version: {err}"))?,
+-      )
+-      .to_string(),
+-  )
++      ),
++  ))
+ }
+ 
+ #[cfg(test)]
+diff --git a/src/parser.rs b/src/parser.rs
+index 61b9f9f1..fec60874 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -29,6 +29,7 @@ pub(crate) struct Parser<'run, 'src> {
+   import_offsets: Vec<usize>,
+   items: Vec<Item<'src>>,
+   list_literal: Option<Token<'src>>,
++  logical_operator: Option<Token<'src>>,
+   module_namepath: Option<&'run Namepath<'src>>,
+   next_token: usize,
+   numerator: &'run mut Numerator,
+@@ -54,6 +55,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+       import_offsets: import_offsets.to_vec(),
+       items: Vec::new(),
+       list_literal: None,
++      logical_operator: None,
+       module_namepath,
+       next_token: 0,
+       numerator,
+@@ -480,6 +482,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+     Ok(Ast {
+       items: self.items,
+       list_literal: self.list_literal,
++      logical_operator: self.logical_operator,
+       module_path: self.module_namepath.map(Into::into).unwrap_or_default(),
+       unstable_features: self.unstable_features,
+       warnings: Vec::new(),
+@@ -701,10 +704,10 @@ impl<'run, 'src> Parser<'run, 'src> {
+ 
+     let disjunct = self.parse_disjunct()?;
+ 
+-    let expression = if self.accepted(BarBar)? {
+-      self
+-        .unstable_features
+-        .insert(UnstableFeature::LogicalOperators);
++    let expression = if let Some(token) = self.accept(BarBar)? {
++      if self.logical_operator.is_none() {
++        self.logical_operator = Some(token);
++      }
+       let lhs = disjunct.into();
+       let rhs = self.parse_expression()?.into();
+       Expression::Or { lhs, rhs }
+@@ -720,10 +723,10 @@ impl<'run, 'src> Parser<'run, 'src> {
+   fn parse_disjunct(&mut self) -> CompileResult<'src, Expression<'src>> {
+     let conjunct = self.parse_conjunct()?;
+ 
+-    let disjunct = if self.accepted(AmpersandAmpersand)? {
+-      self
+-        .unstable_features
+-        .insert(UnstableFeature::LogicalOperators);
++    let disjunct = if let Some(token) = self.accept(AmpersandAmpersand)? {
++      if self.logical_operator.is_none() {
++        self.logical_operator = Some(token);
++      }
+       let lhs = conjunct.into();
+       let rhs = self.parse_disjunct()?.into();
+       Expression::And { lhs, rhs }
+diff --git a/src/unstable_feature.rs b/src/unstable_feature.rs
+index e5ce9102..33d66d7d 100644
+--- a/src/unstable_feature.rs
++++ b/src/unstable_feature.rs
+@@ -3,7 +3,6 @@ use super::*;
+ #[derive(Copy, Clone, Debug, PartialEq, Ord, Eq, PartialOrd)]
+ pub(crate) enum UnstableFeature {
+   ListsSetting,
+-  LogicalOperators,
+   UserDefinedFunction,
+   WhichFunction,
+ }
+@@ -12,10 +11,6 @@ impl Display for UnstableFeature {
+   fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+     match self {
+       Self::ListsSetting => write!(f, "the `lists` setting is currently unstable"),
+-      Self::LogicalOperators => write!(
+-        f,
+-        "the logical operators `&&` and `||` are currently unstable"
+-      ),
+       Self::UserDefinedFunction => {
+         write!(f, "user-defined functions are currently unstable")
+       }
+diff --git a/src/value.rs b/src/value.rs
+index 18b9340f..88df82f2 100644
+--- a/src/value.rs
++++ b/src/value.rs
+@@ -38,11 +38,11 @@ impl Value {
+   }
+ 
+   pub(crate) fn is_empty(&self) -> bool {
+-    match self.elements.as_slice() {
+-      [] => true,
+-      [element] => element.is_empty(),
+-      _ => false,
+-    }
++    self.elements.is_empty()
++  }
++
++  pub(crate) fn is_truthy(&self) -> bool {
++    !self.elements.is_empty()
+   }
+ }
+ 
+@@ -130,18 +130,18 @@ mod tests {
+   }
+ 
+   #[test]
+-  fn is_empty() {
++  fn is_truthy() {
+     #[track_caller]
+     fn case(elements: &[&str], expected: bool) {
+       let value = elements.iter().map(ToString::to_string).collect::<Value>();
+-      assert_eq!(value.is_empty(), expected);
++      assert_eq!(value.is_truthy(), expected);
+     }
+ 
+-    case(&[], true);
++    case(&[], false);
+     case(&[""], true);
+-    case(&["foo"], false);
+-    case(&["", ""], false);
+-    case(&["foo", "bar"], false);
++    case(&["foo"], true);
++    case(&["", ""], true);
++    case(&["foo", "bar"], true);
+   }
+ 
+   #[test]
+diff --git a/src/which.rs b/src/which.rs
+index 88172f01..dec7a783 100644
+--- a/src/which.rs
++++ b/src/which.rs
+@@ -1,6 +1,6 @@
+ use super::*;
+ 
+-pub(crate) fn which(context: function::Context, name: &str) -> Result<Option<String>, String> {
++pub(crate) fn which(context: &function::Context, name: &str) -> Result<Option<String>, String> {
+   let name = Path::new(name);
+ 
+   let paths = match name.components().count() {

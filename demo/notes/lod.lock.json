@@ -1,0 +1,354 @@
+{
+  "specs": {
+    "08996d639f19be1f": {
+      "intent": "Command-line note keeper: add, list and search short tagged notes kept in a local file.",
+      "effects": [
+        "fs",
+        "stdout",
+        "stderr",
+        "env",
+        "process"
+      ]
+    },
+    "5283b6a7dfe6a821": {
+      "intent": "Plain data types for notes and the matching rule (case-insensitive). Pure: no I/O of any kind.",
+      "effects": [],
+      "interface": [
+        "struct Note",
+        "fn Note::new(id: u64, text: String, tags: Vec<String>) -> Note",
+        "fn Note::matches(&self, query: &str) -> bool"
+      ]
+    },
+    "5d0829c99aeb5e2d": {
+      "intent": "Reads and appends the notes file, one note per line.",
+      "effects": [
+        "fs"
+      ],
+      "interface": [
+        "enum StorageError",
+        "fn load(path: &Path) -> Result<Vec<Note>, StorageError>",
+        "fn append(path: &Path, note: &Note) -> Result<(), StorageError>"
+      ],
+      "uses": [
+        "std::path::Path",
+        "crate::model::Note"
+      ]
+    },
+    "80fb4910eadba0d3": {
+      "intent": "Reads and appends the notes file, one note per line.",
+      "effects": [
+        "fs"
+      ],
+      "interface": [
+        "enum StorageError",
+        "fn load(path: &Path) -> Result<Vec<Note>, StorageError>",
+        "fn append(path: &Path, note: &Note) -> Result<(), StorageError>",
+        "fn remove(path: &Path, id: u64) -> Result<bool, StorageError>"
+      ],
+      "uses": [
+        "std::path::Path",
+        "crate::model::Note"
+      ]
+    },
+    "f1bbcd9c3702b81b": {
+      "intent": "Parses arguments and runs commands. All user-facing output happens here.",
+      "effects": [
+        "fs",
+        "stdout",
+        "stderr",
+        "env"
+      ],
+      "interface": [
+        "enum Command",
+        "fn parse(args: &[String]) -> Result<Command, String>",
+        "fn run(cmd: Command) -> Result<(), StorageError>"
+      ],
+      "uses": [
+        "crate::storage::StorageError"
+      ]
+    }
+  },
+  "nodes": {
+    "crate": {
+      "facts": {
+        "kind": "mod",
+        "interface": [
+          "pub mod cli",
+          "pub mod model",
+          "pub mod storage"
+        ],
+        "effects": [
+          "env",
+          "fs.read",
+          "fs.write",
+          "process",
+          "stderr",
+          "stdout"
+        ],
+        "errors": [
+          "StorageError",
+          "String"
+        ]
+      },
+      "parent_spec": null
+    },
+    "crate::cli": {
+      "facts": {
+        "kind": "mod",
+        "interface": [
+          "pub enum Command",
+          "pub fn parse(args: &[String]) -> Result<Command, String>",
+          "pub fn run(cmd: Command) -> Result<(), StorageError>"
+        ],
+        "effects": [
+          "env",
+          "fs.read",
+          "fs.write",
+          "stderr",
+          "stdout"
+        ],
+        "errors": [
+          "StorageError",
+          "String"
+        ]
+      },
+      "parent_spec": "08996d639f19be1f"
+    },
+    "crate::cli::notes_path": {
+      "facts": {
+        "kind": "fn",
+        "interface": [
+          "fn notes_path() -> PathBuf"
+        ],
+        "effects": [
+          "env"
+        ],
+        "errors": [],
+        "body": "bdc6eb2522dc1899"
+      },
+      "parent_spec": "f1bbcd9c3702b81b"
+    },
+    "crate::cli::parse": {
+      "facts": {
+        "kind": "fn",
+        "interface": [
+          "pub fn parse(args: &[String]) -> Result<Command, String>"
+        ],
+        "effects": [],
+        "errors": [
+          "String"
+        ],
+        "body": "4713f2ba20735619"
+      },
+      "parent_spec": "f1bbcd9c3702b81b",
+      "doc": "51c6757fe51ebf35",
+      "doc_facts": "b50aff37092cd1d1"
+    },
+    "crate::cli::print_note": {
+      "facts": {
+        "kind": "fn",
+        "interface": [
+          "fn print_note(note: &Note)"
+        ],
+        "effects": [
+          "stdout"
+        ],
+        "errors": [],
+        "body": "ad977d1a9d8194db"
+      },
+      "parent_spec": "f1bbcd9c3702b81b"
+    },
+    "crate::cli::run": {
+      "facts": {
+        "kind": "fn",
+        "interface": [
+          "pub fn run(cmd: Command) -> Result<(), StorageError>"
+        ],
+        "effects": [
+          "env",
+          "fs.read",
+          "fs.write",
+          "stderr",
+          "stdout"
+        ],
+        "errors": [
+          "StorageError"
+        ],
+        "body": "03f1dd01db0318ea"
+      },
+      "parent_spec": "f1bbcd9c3702b81b",
+      "doc": "6334dab1541f16b6",
+      "doc_facts": "db61d54108f57ed9"
+    },
+    "crate::main": {
+      "facts": {
+        "kind": "fn",
+        "interface": [
+          "fn main()"
+        ],
+        "effects": [
+          "env",
+          "fs.read",
+          "fs.write",
+          "process",
+          "stderr",
+          "stdout"
+        ],
+        "errors": [],
+        "body": "38dbd259fd58b93a"
+      },
+      "parent_spec": "08996d639f19be1f"
+    },
+    "crate::model": {
+      "facts": {
+        "kind": "mod",
+        "interface": [
+          "pub struct Note",
+          "pub fn Note::new(id: u64, text: String, tags: Vec<String>) -> Note",
+          "pub fn Note::matches(&self, query: &str) -> bool"
+        ],
+        "effects": [],
+        "errors": []
+      },
+      "parent_spec": "08996d639f19be1f"
+    },
+    "crate::model::Note::matches": {
+      "facts": {
+        "kind": "fn",
+        "interface": [
+          "pub fn Note::matches(&self, query: &str) -> bool"
+        ],
+        "effects": [],
+        "errors": [],
+        "body": "4b1c0db44accaef6"
+      },
+      "parent_spec": "5283b6a7dfe6a821",
+      "doc": "4637a89a94eca1e4",
+      "doc_facts": "7786149688578144"
+    },
+    "crate::model::Note::new": {
+      "facts": {
+        "kind": "fn",
+        "interface": [
+          "pub fn Note::new(id: u64, text: String, tags: Vec<String>) -> Note"
+        ],
+        "effects": [],
+        "errors": [],
+        "body": "1f047c154a905610"
+      },
+      "parent_spec": "5283b6a7dfe6a821"
+    },
+    "crate::storage": {
+      "facts": {
+        "kind": "mod",
+        "interface": [
+          "pub enum StorageError",
+          "pub fn load(path: &Path) -> Result<Vec<Note>, StorageError>",
+          "pub fn append(path: &Path, note: &Note) -> Result<(), StorageError>",
+          "pub fn remove(path: &Path, id: u64) -> Result<bool, StorageError>"
+        ],
+        "effects": [
+          "fs.read",
+          "fs.write"
+        ],
+        "errors": [
+          "StorageError"
+        ]
+      },
+      "parent_spec": "08996d639f19be1f"
+    },
+    "crate::storage::StorageError::fmt": {
+      "facts": {
+        "kind": "fn",
+        "interface": [
+          "fn StorageError::fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result  (impl std::fmt::Display)"
+        ],
+        "effects": [],
+        "errors": [],
+        "body": "288651d8fa494e74"
+      },
+      "parent_spec": "5d0829c99aeb5e2d"
+    },
+    "crate::storage::append": {
+      "facts": {
+        "kind": "fn",
+        "interface": [
+          "pub fn append(path: &Path, note: &Note) -> Result<(), StorageError>"
+        ],
+        "effects": [
+          "fs.write"
+        ],
+        "errors": [
+          "StorageError"
+        ],
+        "body": "e491dea50a6eca44"
+      },
+      "parent_spec": "5d0829c99aeb5e2d",
+      "doc": "896f203485bbed33",
+      "doc_facts": "a1ce2a5127533ad4"
+    },
+    "crate::storage::format_line": {
+      "facts": {
+        "kind": "fn",
+        "interface": [
+          "fn format_line(note: &Note) -> String"
+        ],
+        "effects": [],
+        "errors": [],
+        "body": "253dd3eaca53abe9"
+      },
+      "parent_spec": "5d0829c99aeb5e2d"
+    },
+    "crate::storage::load": {
+      "facts": {
+        "kind": "fn",
+        "interface": [
+          "pub fn load(path: &Path) -> Result<Vec<Note>, StorageError>"
+        ],
+        "effects": [
+          "fs.read"
+        ],
+        "errors": [
+          "StorageError"
+        ],
+        "body": "1123aec355762eb6"
+      },
+      "parent_spec": "5d0829c99aeb5e2d",
+      "doc": "ced042060a02b027",
+      "doc_facts": "335a74ebf8c2e42e"
+    },
+    "crate::storage::parse_line": {
+      "facts": {
+        "kind": "fn",
+        "interface": [
+          "fn parse_line(line: &str) -> Result<Note, String>"
+        ],
+        "effects": [],
+        "errors": [
+          "String"
+        ],
+        "body": "eef3dee90d876828"
+      },
+      "parent_spec": "5d0829c99aeb5e2d"
+    },
+    "crate::storage::remove": {
+      "facts": {
+        "kind": "fn",
+        "interface": [
+          "pub fn remove(path: &Path, id: u64) -> Result<bool, StorageError>"
+        ],
+        "effects": [
+          "fs.read",
+          "fs.write"
+        ],
+        "errors": [
+          "StorageError"
+        ],
+        "body": "1844ec0afda5b50b"
+      },
+      "parent_spec": "80fb4910eadba0d3",
+      "doc": "a01634e3b64bbbab",
+      "doc_facts": "f2227db122623e66"
+    }
+  }
+}

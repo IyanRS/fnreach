@@ -1,0 +1,21 @@
+{
+  "id": "just-ae5f43706a",
+  "repo": "casey/just",
+  "commit": "ae5f43706a6840524b1b16b46165f54528a63ce8",
+  "parent": "68302be5fe1b24012812ace95cff65fe275f8c5f",
+  "date": "2026-06-12",
+  "title": "Map `absolute_path()` over lists",
+  "pr": 3374,
+  "src_files": [
+    "src/evaluator.rs",
+    "src/function.rs"
+  ],
+  "test_files": [
+    "tests/lists.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

@@ -1,0 +1,21 @@
+{
+  "id": "just-504032e477",
+  "repo": "casey/just",
+  "commit": "504032e477e3ebaff81e9488f74ef394fdc088a0",
+  "parent": "bc2e6db4c46190593d5708d2631cd24354647d2e",
+  "date": "2026-07-05",
+  "title": "Remove `!include` error",
+  "pr": 3541,
+  "src_files": [
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/lexer.rs"
+  ],
+  "test_files": [
+    "tests/imports.rs",
+    "tests/negation.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

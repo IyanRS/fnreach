@@ -1,0 +1,18 @@
+{
+  "id": "just-ce080968b0",
+  "repo": "casey/just",
+  "commit": "ce080968b0cdf68fb79d6b29424e84a3a5f3b201",
+  "parent": "85ba4bd51d2c9e23178b7da2cfe6a2565e4dd110",
+  "date": "2026-07-11",
+  "title": "Print full recipe path for alias targets in `--show` and `--usage`",
+  "pr": 3649,
+  "src_files": [
+    "src/alias.rs"
+  ],
+  "test_files": [
+    "tests/show.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

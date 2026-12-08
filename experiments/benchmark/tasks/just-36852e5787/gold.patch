@@ -1,0 +1,107 @@
+diff --git a/README.md b/README.md
+index 71beb6a0..66da49b4 100644
+--- a/README.md
++++ b/README.md
+@@ -1266,6 +1266,11 @@ values. It returns `[]` when `value` is `""` `"0"` `"false"`, or `[]`, and
+ `"true"` when `value` is `"1"` or `"true"`. All other values are an error. It
+ can be used to parse booleans passed as arguments or environment variables.
+ 
++A `show(value)` function is available for converting `value` into a string
++containing its literal representation. Brackets are used for empty and
++multi-element lists, e.g., `"[]"` and `"["foo", "bar"]"`, but not
++single-element lists, e.g., `"foo"`.
++
+ The functions `is_dependency()`, `path_exists()`, and `semver_matches()` return
+ the canonical booleans.
+ 
+@@ -2188,10 +2193,6 @@ The process ID is: 420
+ - `quote(s)` - Replace all single quotes with `'\''` and prepend and append
+   single quotes to `s`. This is sufficient to escape special characters for
+   many shells, including most Bourne shell descendants.
+-- `show(value)`<sup>master</sup> - Convert `value` to a string containing its
+-  literal representation. Brackets are used for empty and multi-element lists,
+-  e.g., `"[]"` and `"["foo", "bar"]"`, but not single-element lists, e.g.,
+-  `"foo"`.
+ - `replace(s, from, to)` - Replace all occurrences of `from` in `s` with `to`.
+ - `replace_regex(s, regex, replacement)` - Replace all occurrences of `regex`
+   in `s` with `replacement`. Regular expressions are provided by the
+diff --git a/examples/rule110.just b/examples/rule110.just
+index 35431788..d9d08062 100644
+--- a/examples/rule110.just
++++ b/examples/rule110.just
+@@ -44,14 +44,14 @@ evolve(cells) := step('0', cells, '')
+ 
+ pixel(c) := if c == '1' { '█' } else { ' ' }
+ 
+-show(s) := if s == '' { '' } else { pixel(head(s)) + show(tail(s)) }
++render(s) := if s == '' { '' } else { pixel(head(s)) + render(tail(s)) }
+ 
+ dec(n) := trim_start_match(n, '.')
+ 
+ run(cells, n) := if n == '' {
+-  show(cells)
++  render(cells)
+ } else {
+-  show(cells) + "\n" + run(evolve(cells), dec(n))
++  render(cells) + "\n" + run(evolve(cells), dec(n))
+ }
+ 
+ initial := '0000000000000000000000000000000000000000000000000000000000001'
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index 4accd809..de78fee8 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -328,6 +328,9 @@ impl Display for CompileError<'_> {
+           "short option name for parameter `{parameter}` contains multiple characters"
+         )
+       }
++      ShowFunctionWithoutListsSetting => {
++        write!(f, "the `show()` function requires `set lists`")
++      }
+       StarredArgumentOutsideMappedDependency => write!(
+         f,
+         "starred arguments may not be used outside mapped dependencies",
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index a1d3d599..011bc901 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -152,6 +152,7 @@ pub(crate) enum CompileErrorKind<'src> {
+   ShortOptionWithMultipleCharacters {
+     parameter: String,
+   },
++  ShowFunctionWithoutListsSetting,
+   StarredArgumentOutsideMappedDependency,
+   UndefinedArgAttribute {
+     argument: String,
+diff --git a/src/list_feature.rs b/src/list_feature.rs
+index bac25cbe..dcc4a7b4 100644
+--- a/src/list_feature.rs
++++ b/src/list_feature.rs
+@@ -8,6 +8,7 @@ pub(crate) enum ListFeature {
+   LogicalOperator,
+   NegationOperator,
+   NonComparisonCondition,
++  ShowFunction,
+ }
+ 
+ impl ListFeature {
+@@ -19,6 +20,7 @@ impl ListFeature {
+       Self::LogicalOperator => CompileErrorKind::LogicalOperatorWithoutListsSetting,
+       Self::NegationOperator => CompileErrorKind::NegationOperatorWithoutListsSetting,
+       Self::NonComparisonCondition => CompileErrorKind::NonComparisonConditionWithoutListsSetting,
++      Self::ShowFunction => CompileErrorKind::ShowFunctionWithoutListsSetting,
+     }
+   }
+ }
+diff --git a/src/parser.rs b/src/parser.rs
+index 12296e87..4b5281e2 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -942,6 +942,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+           let arguments = self.parse_sequence()?;
+           match name.lexeme() {
+             "bool" => self.list_feature(ListFeature::BoolFunction, name.token),
++            "show" => self.list_feature(ListFeature::ShowFunction, name.token),
+             "which" => {
+               self
+                 .unstable_features

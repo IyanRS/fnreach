@@ -1,0 +1,18 @@
+{
+  "id": "just-3712e096d2",
+  "repo": "casey/just",
+  "commit": "3712e096d2670d9ee70625fb9750c57d56ba340b",
+  "parent": "c84cd5d7144088aee8f5ec9e66e1487d652c3b51",
+  "date": "2026-07-06",
+  "title": "Fix variable shadowing",
+  "pr": 3543,
+  "src_files": [
+    "src/evaluator.rs"
+  ],
+  "test_files": [
+    "tests/assignment.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

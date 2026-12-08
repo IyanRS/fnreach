@@ -1,0 +1,18 @@
+{
+  "id": "just-af06bc49df",
+  "repo": "casey/just",
+  "commit": "af06bc49df4d4df4924db97cb984675a94e6d895",
+  "parent": "7c5985a20054abf99c59c68f1423c13506c5ee65",
+  "date": "2026-07-23",
+  "title": "Accept multiple `,`-separated values in `--justfile-name`",
+  "pr": 3676,
+  "src_files": [
+    "src/arguments.rs"
+  ],
+  "test_files": [
+    "tests/search.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

@@ -1,0 +1,18 @@
+{
+  "id": "just-6f0a4704ce",
+  "repo": "casey/just",
+  "commit": "6f0a4704ce4e5c96b639218132ea19266a8e6994",
+  "parent": "5ae4566c3af003604a9ebe5b1d714f17e7b4343b",
+  "date": "2026-07-07",
+  "title": "Remove debug assert in `Recipe::group_arguments()`",
+  "pr": 3560,
+  "src_files": [
+    "src/recipe.rs"
+  ],
+  "test_files": [
+    "tests/options.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

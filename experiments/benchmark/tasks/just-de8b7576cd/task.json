@@ -1,0 +1,30 @@
+{
+  "id": "just-de8b7576cd",
+  "repo": "casey/just",
+  "commit": "de8b7576cd2462b208e095c27507223de84bc819",
+  "parent": "b40292b0a73ab15f66667c0333adcc5ae72b4951",
+  "date": "2026-06-14",
+  "title": "Add `flag` `[arg]` attribute",
+  "pr": 3398,
+  "src_files": [
+    "src/arg_attribute.rs",
+    "src/attribute.rs",
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/evaluator.rs",
+    "src/invocation_parser.rs",
+    "src/list_feature.rs",
+    "src/parameter.rs",
+    "src/parser.rs"
+  ],
+  "test_files": [
+    "tests/format.rs",
+    "tests/json.rs",
+    "tests/options.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

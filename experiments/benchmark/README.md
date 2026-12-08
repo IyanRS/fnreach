@@ -1,0 +1,89 @@
+# Agent benchmark: phase 0 (build)
+
+[DESIGN.md](DESIGN.md) has the method and its reasons. This page covers how to run the
+phase 0 pieces.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `bench/mine.py` | Mines candidate tasks from `repos/just` and validates them (finds F2P/P2P tests) |
+| `bench/tools.py` | The agent's tools for each arm (A, B, C, R) and their sandboxed implementations |
+| `bench/models.py` | The Messages API backend; scripted backends (`oracle`, `noop`); prices |
+| `bench/agent.py` | One run: workspace, append-only loop, budgets, transcript, grading |
+| `bench/grade.py` | Discards changes under `tests/`, applies the acceptance tests, checks F2P and P2P |
+| `tasks/<id>/` | `task.json`, `gold.patch`, `test.patch`, `statement.md`, and after validation `tests.json` |
+| `runs/<name>/` | `results.jsonl`, plus per-run `transcripts/*.jsonl` and `patches/*.patch` |
+| `work/` | Scratch space: workspaces and per-worker cargo target dirs (gitignored) |
+
+## Setup
+
+The subject repository is not part of this repo (`repos/` is gitignored). Clone it once from the
+project root, and build `lod`:
+
+```
+git clone https://github.com/casey/just repos/just
+cargo build --release
+```
+
+`mine` reads just's history up to the commit it finds, and every task pins its own parent commit,
+so a newer clone gives the same tasks plus any new ones.
+
+## Commands
+
+Run these from `experiments/benchmark`:
+
+```
+python -m bench mine --since 2026-06-01        # writes tasks/ (no model, no build)
+python -m bench prefetch                       # downloads the dependencies of every task (network)
+python -m bench validate --limit 20            # newest unvalidated first, about 4 min per task
+python -m bench tasks                          # status and stratum of every task
+python -m bench run --out dry-oracle --model scripted-oracle --limit 3
+python -m bench run --out dry-noop   --model scripted-noop   --limit 3
+python -m bench summary --out dry-oracle
+```
+
+Real-model runs (`--model claude-opus-5-5`, `claude-sonnet-5-5` or `claude-haiku-5-5`) refuse to
+start unless `BENCH_SANDBOXED=1` is set. The agent's `cargo` calls compile and run code it wrote
+(build scripts, and tests that execute justfiles), so they run in the WSL2 sandbox described in
+[sandbox/README.md](sandbox/README.md). There, the harness runs as `bench`, and every cargo and
+`lod` process runs as `agent`, which has no network, no sudo and no access to the API key
+(`BENCH_RUN_AS`). Credentials come from `ant auth login` or `ANTHROPIC_API_KEY`, as `bench`.
+
+A run resumes where it stopped: runs already in `results.jsonl` are skipped. The plan is shuffled
+with `--seed`, so the arms are interleaved.
+
+## Notes on phase 0 on this machine
+
+- **Platform.** The pilot's tasks are validated in the Linux sandbox, where a task keeps about
+  1,894 P2P tests and the gold state has no failing test (the `signals::` and `parallel::` tests
+  are `#[ignore]` upstream). On Windows a few tests fail for environment reasons (PowerShell,
+  symlinks), which left about 1,867 P2P tests. Phase 0's first validations ran there.
+- **Environment.** `cargo_env` builds the test environment from a whitelist with a fixed `PATH`
+  (cargo, Git's `usr\bin` for `sh`, System32, Windows PowerShell). just's tests look up
+  interpreters on `PATH`, so an inherited environment made validation (started detached) and
+  grading (started from Git Bash) disagree on 4 tests. With the whitelist, a no-op run graded
+  from Git Bash shows 0 P2P failures against tests validated in a detached process.
+- **Offline dependencies.** Builds run offline, and older tasks pin dependency versions that
+  were not in the cache. That made 18 tasks fail to build in 3 s and get marked invalid.
+  `prefetch` now fetches the dependencies of all 15 distinct `Cargo.lock` files. Validation also
+  builds the untouched parent first. If that fails, the task's status is `error` (environment)
+  instead of `invalid`, and the next `validate` retries it.
+- **Grading retry.** Tests that fail in the full run are run once more on their own (exact
+  names, at most 200), because some of just's tests are timing-sensitive under load.
+- **Cost of the suite.** About 1,900 tests. Validating one task (one filtered run before the fix,
+  two full runs after it) takes about 72 s in the sandbox and about 4 min natively on Windows.
+- **`grep`.** It uses Python's `re` module, not ripgrep, so no external binary is needed.
+
+## Phase 0 checks
+
+| Check | Result |
+|---|---|
+| Mining | 214 candidates since 2026-06-01 (82 in stratum 1, 71 in 2-4, 61 in 5+) |
+| Validation (Windows) | 14 of the newest 30 are done: 13 valid (1 to 46 F2P tests, about 1,790–1,870 P2P), 1 invalid (no F2P test). The other 16 wait for the Linux sandbox, where every task is re-validated anyway |
+| Oracle (gold patch through the tools), 3 tasks incl. one 5+ (9 files) × 4 arms | 12/12 resolved, 0 P2P failures |
+| No-op, 2 tasks | 0/2 resolved, F2P fails, 0 P2P failures |
+| Fake input tokens per run (median, oracle) | A 158k, B 186k, C 290k, R 1.25M |
+
+The fake token counts only show that the preloads and caching are counted. They do not predict
+what a real model will do.

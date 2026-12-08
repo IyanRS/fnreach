@@ -1,0 +1,21 @@
+{
+  "id": "just-29c3ed5774",
+  "repo": "casey/just",
+  "commit": "29c3ed5774f94b915e713a33b1eaca60b6ae7216",
+  "parent": "944495bc972af5cdb2c47480e999a290530937a3",
+  "date": "2026-06-30",
+  "title": "Fix panic when empty path is passed to `--show` and `--usage`",
+  "pr": 3511,
+  "src_files": [
+    "src/arguments.rs",
+    "src/error.rs",
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/show.rs",
+    "tests/usage.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

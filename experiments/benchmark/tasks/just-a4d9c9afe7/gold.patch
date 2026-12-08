@@ -1,0 +1,182 @@
+diff --git a/src/cache.rs b/src/cache.rs
+index 48e5bb9b..753137a0 100644
+--- a/src/cache.rs
++++ b/src/cache.rs
+@@ -14,12 +14,7 @@ impl Cache {
+     key: CacheKey,
+     outputs: &BTreeMap<String, Utf8PathBuf>,
+   ) -> RunResult<'static, CacheStatus> {
+-    let mut hasher = blake3::Hasher::new();
+-
+-    serde_json::to_writer(&mut hasher, &key)
+-      .map_err(|source| Error::CacheKeySerialize { source })?;
+-
+-    let hash = hasher.finalize();
++    let hash = Hash::json(&key).map_err(|source| Error::CacheKeySerialize { source })?;
+ 
+     let path = self.entry(hash)?;
+ 
+@@ -81,7 +76,7 @@ impl Cache {
+     }
+   }
+ 
+-  fn entry(&self, key: blake3::Hash) -> RunResult<'static, Utf8PathBuf> {
++  fn entry(&self, key: Hash) -> RunResult<'static, Utf8PathBuf> {
+     let mut initialized = self.initialized.lock().unwrap();
+ 
+     if !*initialized {
+@@ -95,7 +90,7 @@ impl Cache {
+   pub(crate) fn inputs(
+     value: Value,
+     working_directory: &Utf8Path,
+-  ) -> RunResult<'static, BTreeMap<String, blake3::Hash>> {
++  ) -> RunResult<'static, BTreeMap<String, Hash>> {
+     let mut inputs = BTreeMap::new();
+ 
+     for input in value {
+@@ -109,7 +104,7 @@ impl Cache {
+         return Err(Error::CacheInputDirectory { path });
+       }
+ 
+-      inputs.insert(input, Self::hash(&path)?);
++      inputs.insert(input, Hash::file(&path)?);
+     }
+ 
+     Ok(inputs)
+@@ -126,7 +121,7 @@ impl Cache {
+           if metadata.is_dir() {
+             Some(CacheOutput::Directory)
+           } else {
+-            Some(CacheOutput::File(Self::hash(path)?))
++            Some(CacheOutput::File(Hash::file(path)?))
+           }
+         }
+         None => None,
+@@ -138,19 +133,6 @@ impl Cache {
+     Ok(outputs)
+   }
+ 
+-  fn hash(path: &Utf8Path) -> RunResult<'static, blake3::Hash> {
+-    let mut hasher = blake3::Hasher::new();
+-
+-    hasher
+-      .update_mmap_rayon(path)
+-      .map_err(|source| Error::FilesystemIo {
+-        source,
+-        path: path.into(),
+-      })?;
+-
+-    Ok(hasher.finalize())
+-  }
+-
+   pub(crate) fn dir(search: &Search) -> Utf8PathBuf {
+     search.justfile_parent().join(DIR)
+   }
+diff --git a/src/cache_key.rs b/src/cache_key.rs
+index d2297d1f..bcace041 100644
+--- a/src/cache_key.rs
++++ b/src/cache_key.rs
+@@ -7,7 +7,7 @@ pub(crate) struct CacheKey<'a> {
+   pub(crate) executor: &'a Executor<'a>,
+   pub(crate) extension: Option<&'a str>,
+   pub(crate) extra: Option<Value>,
+-  pub(crate) inputs: Option<BTreeMap<String, blake3::Hash>>,
++  pub(crate) inputs: Option<BTreeMap<String, Hash>>,
+   pub(crate) positional: Option<&'a [String]>,
+   pub(crate) recipe: &'a Modulepath,
+   pub(crate) working_directory: Option<&'a Utf8Path>,
+diff --git a/src/cache_output.rs b/src/cache_output.rs
+index 4e8db45c..18c18930 100644
+--- a/src/cache_output.rs
++++ b/src/cache_output.rs
+@@ -4,5 +4,5 @@ use super::*;
+ #[serde(rename_all = "kebab-case")]
+ pub(crate) enum CacheOutput {
+   Directory,
+-  File(blake3::Hash),
++  File(Hash),
+ }
+diff --git a/src/hash.rs b/src/hash.rs
+new file mode 100644
+index 00000000..f50f29ca
+--- /dev/null
++++ b/src/hash.rs
+@@ -0,0 +1,58 @@
++use super::*;
++
++#[derive(Clone, Copy, PartialEq)]
++pub(crate) struct Hash(blake3::Hash);
++
++impl Hash {
++  pub(crate) fn file(path: &Utf8Path) -> RunResult<'static, Self> {
++    let mut hasher = blake3::Hasher::new();
++
++    hasher
++      .update_mmap_rayon(path)
++      .map_err(|source| Error::FilesystemIo {
++        source,
++        path: path.into(),
++      })?;
++
++    Ok(Self(hasher.finalize()))
++  }
++
++  pub(crate) fn json(value: &impl Serialize) -> serde_json::Result<Self> {
++    let mut hasher = blake3::Hasher::new();
++
++    serde_json::to_writer(&mut hasher, value)?;
++
++    Ok(Self(hasher.finalize()))
++  }
++}
++
++impl Display for Hash {
++  fn fmt(&self, f: &mut Formatter) -> fmt::Result {
++    write!(f, "{}", self.0)
++  }
++}
++
++impl Serialize for Hash {
++  fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
++  where
++    S: Serializer,
++  {
++    serializer.serialize_str(&self.to_string())
++  }
++}
++
++impl<'de> Deserialize<'de> for Hash {
++  fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
++  where
++    D: Deserializer<'de>,
++  {
++    let string = String::deserialize(deserializer)?;
++
++    match blake3::Hash::from_hex(&string) {
++      Ok(hash) => Ok(Self(hash)),
++      Err(_) => Err(serde::de::Error::custom(format!(
++        "invalid hash: `{string}`"
++      ))),
++    }
++  }
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index 125596d7..29a9eaf3 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -63,6 +63,7 @@ pub(crate) use {
+     fragment::Fragment,
+     function::Function,
+     function_definition::FunctionDefinition,
++    hash::Hash,
+     indentation::Indentation,
+     interpreter::Interpreter,
+     invocation::Invocation,
+@@ -302,6 +303,7 @@ mod format_string_part;
+ mod fragment;
+ mod function;
+ mod function_definition;
++mod hash;
+ mod indentation;
+ mod interpreter;
+ mod invocation;

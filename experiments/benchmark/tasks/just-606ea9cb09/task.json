@@ -1,0 +1,21 @@
+{
+  "id": "just-606ea9cb09",
+  "repo": "casey/just",
+  "commit": "606ea9cb091f9f91a1e5e135ecf408f3ffb7314c",
+  "parent": "aecffc8f5d2de197f739b42750394d794fabc16f",
+  "date": "2026-07-11",
+  "title": "Add extension to cache key",
+  "pr": 3600,
+  "src_files": [
+    "src/cache_key.rs",
+    "src/recipe.rs"
+  ],
+  "test_files": [
+    "tests/cache.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

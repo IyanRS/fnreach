@@ -1,0 +1,18 @@
+{
+  "id": "just-85ba4bd51d",
+  "repo": "casey/just",
+  "commit": "85ba4bd51d2c9e23178b7da2cfe6a2565e4dd110",
+  "parent": "5c9e0c7a30d1be0724b88e872533ee38b3351c8b",
+  "date": "2026-07-11",
+  "title": "Accept markdown justfiles found by name",
+  "pr": 3648,
+  "src_files": [
+    "src/search.rs"
+  ],
+  "test_files": [
+    "tests/markdown.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

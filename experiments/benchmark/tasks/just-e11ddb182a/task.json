@@ -1,0 +1,21 @@
+{
+  "id": "just-e11ddb182a",
+  "repo": "casey/just",
+  "commit": "e11ddb182a4ffcc831f01b100c4581bd7652730b",
+  "parent": "d753bf3a27cd6ea35cdf1b59d444ca3cfab89ee1",
+  "date": "2026-07-12",
+  "title": "Remove on-demand assignment evaluation",
+  "pr": 3658,
+  "src_files": [
+    "src/assignment.rs",
+    "src/evaluator.rs",
+    "src/justfile.rs"
+  ],
+  "test_files": [
+    "tests/attributes.rs",
+    "tests/lazy.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

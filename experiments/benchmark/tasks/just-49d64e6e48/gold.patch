@@ -1,0 +1,13 @@
+diff --git a/src/dependency.rs b/src/dependency.rs
+index 1abf2526..81b42aaa 100644
+--- a/src/dependency.rs
++++ b/src/dependency.rs
+@@ -44,7 +44,7 @@ impl Serialize for Dependency<'_> {
+ 
+ impl Display for Dependency<'_> {
+   fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+-    if self.arguments.is_empty() {
++    if self.arguments.iter().all(Vec::is_empty) {
+       write!(f, "{}", self.path)
+     } else {
+       if self.star().is_some() {

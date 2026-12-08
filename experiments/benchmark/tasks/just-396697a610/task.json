@@ -1,0 +1,18 @@
+{
+  "id": "just-396697a610",
+  "repo": "casey/just",
+  "commit": "396697a6103d21d92886fcdf3212f10d30cfb9ad",
+  "parent": "f768dc6d87fa8e1b088566fab2404b50c6a2693e",
+  "date": "2026-07-07",
+  "title": "Make `path_exists('')` return false",
+  "pr": 3570,
+  "src_files": [
+    "src/function.rs"
+  ],
+  "test_files": [
+    "tests/functions.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

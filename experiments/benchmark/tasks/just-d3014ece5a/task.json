@@ -1,0 +1,28 @@
+{
+  "id": "just-d3014ece5a",
+  "repo": "casey/just",
+  "commit": "d3014ece5af07fbe69cb4db8513618172612c3b9",
+  "parent": "4fafd48912941204225fd16a2e1a0b1b7ef237e2",
+  "date": "2026-06-17",
+  "title": "Allow `[arg]` `value` to be expression",
+  "pr": 3429,
+  "src_files": [
+    "src/arg_attribute.rs",
+    "src/attribute.rs",
+    "src/evaluator.rs",
+    "src/invocation_parser.rs",
+    "src/parameter.rs",
+    "src/parser.rs",
+    "src/unresolved_recipe.rs"
+  ],
+  "test_files": [
+    "tests/format.rs",
+    "tests/json.rs",
+    "tests/options.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

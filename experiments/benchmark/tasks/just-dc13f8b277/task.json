@@ -1,0 +1,25 @@
+{
+  "id": "just-dc13f8b277",
+  "repo": "casey/just",
+  "commit": "dc13f8b277f9e18bc75df0a20397c3c2c3e6e7e7",
+  "parent": "7b7b51bec9359a5b4a76321018db65d07978fecc",
+  "date": "2026-11-10",
+  "title": "Preserve trailing comments on recipes",
+  "pr": 3775,
+  "src_files": [
+    "src/justfile.rs",
+    "src/parser.rs",
+    "src/recipe.rs",
+    "src/unresolved_recipe.rs"
+  ],
+  "test_files": [
+    "tests/format.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "valid",
+  "n_f2p": 2,
+  "n_p2p": 1857,
+  "reason": "",
+  "validate_seconds": 237
+}

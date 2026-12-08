@@ -1,0 +1,25 @@
+{
+  "id": "just-2f9dfaec10",
+  "repo": "casey/just",
+  "commit": "2f9dfaec10fb6125931e830a748a544f158dc206",
+  "parent": "dc13f8b277f9e18bc75df0a20397c3c2c3e6e7e7",
+  "date": "2026-11-10",
+  "title": "Preserve trailing comments on attributes",
+  "pr": 3776,
+  "src_files": [
+    "src/attribute_set.rs",
+    "src/item.rs",
+    "src/parser.rs",
+    "src/unresolved_recipe.rs"
+  ],
+  "test_files": [
+    "tests/format.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "valid",
+  "n_f2p": 1,
+  "n_p2p": 1859,
+  "reason": "",
+  "validate_seconds": 232
+}

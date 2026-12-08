@@ -1,0 +1,23 @@
+{
+  "id": "just-7487105aa5",
+  "repo": "casey/just",
+  "commit": "7487105aa5327935975a46ab2def667cc88385de",
+  "parent": "d9bb7fa4f0e52d4a7c07ea158c4878f0f78e0055",
+  "date": "2026-07-11",
+  "title": "Forbid duplicate groups",
+  "pr": 3626,
+  "src_files": [
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/parser.rs"
+  ],
+  "test_files": [
+    "tests/arg_attribute.rs",
+    "tests/attributes.rs",
+    "tests/groups.rs",
+    "tests/working_directory.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

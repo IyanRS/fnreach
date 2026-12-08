@@ -1,0 +1,18 @@
+{
+  "id": "just-bae0f48ac1",
+  "repo": "casey/just",
+  "commit": "bae0f48ac126643873840b52e253d08f5af14e70",
+  "parent": "734c3dd57e85554edbd672854fc8ab731d93ea9a",
+  "date": "2026-07-11",
+  "title": "Respect `--no-highlight` when echoing script recipes",
+  "pr": 3630,
+  "src_files": [
+    "src/recipe.rs"
+  ],
+  "test_files": [
+    "tests/misc.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

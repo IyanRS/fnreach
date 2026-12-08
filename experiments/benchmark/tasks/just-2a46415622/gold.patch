@@ -1,0 +1,39 @@
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index 8cfa103c..4ada1c67 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -174,6 +174,9 @@ impl Display for CompileError<'_> {
+       DuplicateUnexport { variable } => {
+         write!(f, "variable `{variable}` is unexported multiple times")
+       }
++      EscapeEndOfFile => {
++        write!(f, "expected escape sequence but found end-of-file")
++      }
+       ExitMessageAndNoExitMessageAttribute { recipe } => write!(
+         f,
+         "recipe `{recipe}` has both `[exit-message]` and `[no-exit-message]` attributes"
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index fcb7a300..b118312e 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -89,6 +89,7 @@ pub(crate) enum CompileErrorKind<'src> {
+   DuplicateVariable {
+     variable: &'src str,
+   },
++  EscapeEndOfFile,
+   ExitMessageAndNoExitMessageAttribute {
+     recipe: &'src str,
+   },
+diff --git a/src/lexer.rs b/src/lexer.rs
+index cf24932f..77260247 100644
+--- a/src/lexer.rs
++++ b/src/lexer.rs
+@@ -755,6 +755,8 @@ impl<'src> Lexer<'src> {
+       self.token(Whitespace);
+     } else if let Some(character) = self.next {
+       return Err(self.error(InvalidEscapeSequence { character }));
++    } else {
++      return Err(self.error(EscapeEndOfFile));
+     }
+ 
+     Ok(())

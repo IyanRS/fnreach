@@ -1,0 +1,20 @@
+{
+  "id": "just-efe8c101dc",
+  "repo": "casey/just",
+  "commit": "efe8c101dc99466616433a45cf81597e6723038a",
+  "parent": "754b4a8704dddd77b24fb129c3d352083835ef47",
+  "date": "2026-07-11",
+  "title": "Dump unexports in alphabetical order",
+  "pr": 3623,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/environment.rs",
+    "src/justfile.rs"
+  ],
+  "test_files": [
+    "tests/json.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

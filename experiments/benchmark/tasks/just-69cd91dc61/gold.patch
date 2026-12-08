@@ -1,0 +1,176 @@
+diff --git a/examples/rule124.just b/examples/rule124.just
+index eab643cf..434fe117 100644
+--- a/examples/rule124.just
++++ b/examples/rule124.just
+@@ -44,14 +44,14 @@ evolve(cells) := step('0', cells, '')
+ 
+ pixel(c) := if c == '1' { '█' } else { ' ' }
+ 
+-render(s) := if s == '' { '' } else { pixel(head(s)) + render(tail(s)) }
++show(s) := if s == '' { '' } else { pixel(head(s)) + show(tail(s)) }
+ 
+ dec(n) := trim_start_match(n, '.')
+ 
+ run(cells, n) := if n == '' {
+-  render(cells)
++  show(cells)
+ } else {
+-  render(cells) + "\n" + run(evolve(cells), dec(n))
++  show(cells) + "\n" + run(evolve(cells), dec(n))
+ }
+ 
+ initial := '1000000000000000000000000000000000000000000000000000000000000'
+diff --git a/src/analyzer.rs b/src/analyzer.rs
+index ed6c41b8..1eee429e 100644
+--- a/src/analyzer.rs
++++ b/src/analyzer.rs
+@@ -47,6 +47,7 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+     let mut definitions = HashMap::new();
+     let mut imports = HashSet::new();
+     let mut list_feature = None;
++    let mut restricted_functions = Vec::new();
+     let mut unstable_features = BTreeSet::new();
+ 
+     let mut stack = Vec::new();
+@@ -56,6 +57,8 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+     while let Some(ast) = stack.pop() {
+       unstable_features.extend(&ast.unstable_features);
+ 
++      restricted_functions.extend(&ast.restricted_functions);
++
+       if list_feature.is_none() {
+         list_feature = ast.list_feature;
+       }
+@@ -182,6 +185,23 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+       functions.insert(function.clone());
+     }
+ 
++    for (restricted_function, token) in restricted_functions {
++      if functions.contains_key(token.lexeme()) {
++        continue;
++      }
++
++      match restricted_function {
++        RestrictedFunction::List(feature) => {
++          if list_feature.is_none() {
++            list_feature = Some((feature, token));
++          }
++        }
++        RestrictedFunction::Unstable(feature) => {
++          unstable_features.insert(feature);
++        }
++      }
++    }
++
+     AssignmentResolver::resolve_assignments(&assignments, &functions)?;
+ 
+     for set in self.sets.values() {
+diff --git a/src/ast.rs b/src/ast.rs
+index e6cac8e7..096f8bca 100644
+--- a/src/ast.rs
++++ b/src/ast.rs
+@@ -8,6 +8,7 @@ pub(crate) struct Ast<'src> {
+   pub(crate) items: Vec<Item<'src>>,
+   pub(crate) list_feature: Option<(ListFeature, Token<'src>)>,
+   pub(crate) module_path: Modulepath,
++  pub(crate) restricted_functions: Vec<(RestrictedFunction, Token<'src>)>,
+   pub(crate) unstable_features: BTreeSet<UnstableFeature>,
+   pub(crate) warnings: Vec<Warning>,
+   pub(crate) working_directory: PathBuf,
+diff --git a/src/lib.rs b/src/lib.rs
+index 3af5765b..4fcdc212 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -86,6 +86,7 @@ pub(crate) use {
+     references::References,
+     request::Request,
+     resolution::Resolution,
++    restricted_function::RestrictedFunction,
+     scope::Scope,
+     search::Search,
+     search_config::SearchConfig,
+@@ -279,6 +280,7 @@ mod recipe_signature;
+ mod reference;
+ mod references;
+ mod resolution;
++mod restricted_function;
+ mod run;
+ mod scope;
+ mod search;
+diff --git a/src/parser.rs b/src/parser.rs
+index 4b5281e2..e679b44d 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -33,6 +33,7 @@ pub(crate) struct Parser<'run, 'src> {
+   next_token: usize,
+   numerator: &'run mut Numerator,
+   recursion_depth: usize,
++  restricted_functions: Vec<(RestrictedFunction, Token<'src>)>,
+   tokens: &'run [Token<'src>],
+   unstable_features: BTreeSet<UnstableFeature>,
+   working_directory: &'run Path,
+@@ -58,6 +59,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+       next_token: 0,
+       numerator,
+       recursion_depth: 0,
++      restricted_functions: Vec::new(),
+       tokens,
+       unstable_features: BTreeSet::new(),
+       working_directory,
+@@ -101,6 +103,12 @@ impl<'run, 'src> Parser<'run, 'src> {
+     }
+   }
+ 
++  fn restricted_function(&mut self, restricted_function: RestrictedFunction, name: Name<'src>) {
++    self
++      .restricted_functions
++      .push((restricted_function, name.token));
++  }
++
+   /// Construct an unexpected token error with the token returned by
+   /// `Parser::next`
+   fn unexpected_token(&self) -> CompileResult<'src, CompileError<'src>> {
+@@ -487,6 +495,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+       items: self.items,
+       list_feature: self.list_feature,
+       module_path: self.module_namepath.map(Into::into).unwrap_or_default(),
++      restricted_functions: self.restricted_functions,
+       unstable_features: self.unstable_features,
+       warnings: Vec::new(),
+       working_directory: self.working_directory.into(),
+@@ -941,12 +950,17 @@ impl<'run, 'src> Parser<'run, 'src> {
+         if self.next_is(ParenL) {
+           let arguments = self.parse_sequence()?;
+           match name.lexeme() {
+-            "bool" => self.list_feature(ListFeature::BoolFunction, name.token),
+-            "show" => self.list_feature(ListFeature::ShowFunction, name.token),
++            "bool" => {
++              self.restricted_function(RestrictedFunction::List(ListFeature::BoolFunction), name);
++            }
++            "show" => {
++              self.restricted_function(RestrictedFunction::List(ListFeature::ShowFunction), name);
++            }
+             "which" => {
+-              self
+-                .unstable_features
+-                .insert(UnstableFeature::WhichFunction);
++              self.restricted_function(
++                RestrictedFunction::Unstable(UnstableFeature::WhichFunction),
++                name,
++              );
+             }
+             _ => {}
+           }
+diff --git a/src/restricted_function.rs b/src/restricted_function.rs
+new file mode 100644
+index 00000000..c9dcb36a
+--- /dev/null
++++ b/src/restricted_function.rs
+@@ -0,0 +1,7 @@
++use super::*;
++
++#[derive(Copy, Clone, Debug)]
++pub(crate) enum RestrictedFunction {
++  List(ListFeature),
++  Unstable(UnstableFeature),
++}

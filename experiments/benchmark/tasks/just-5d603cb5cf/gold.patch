@@ -1,0 +1,136 @@
+diff --git a/README.md b/README.md
+index c5a5e059..99be2d7a 100644
+--- a/README.md
++++ b/README.md
+@@ -4095,9 +4095,9 @@ understand their limitations before relying on them. Please read this section
+ thoroughly, including the friendly admonitions below.
+ 
+ The cache is a directory named `.justcache` alongside the `justfile` and should
+-not be committed to version control systems. It contains cache entry named
++not be committed to version control systems. It contains cache entries named
+ `HASH.json`, where `HASH` is the BLAKE3 hash of a serialized cache key JSON
+-object.
++object. The cache can be cleared with `just --clean`.
+ 
+ The keys of the cache key object are:
+ 
+diff --git a/src/arguments.rs b/src/arguments.rs
+index 7a25f5b6..82cfcb4d 100644
+--- a/src/arguments.rs
++++ b/src/arguments.rs
+@@ -355,6 +355,12 @@ pub(crate) struct Subcommand {
+     long,
+   )]
+   pub(crate) choose: bool,
++  #[arg(
++    help = "Clear the recipe cache",
++    help_heading = Self::HEADING,
++    long,
++  )]
++  pub(crate) clean: bool,
+   #[arg(
+     allow_hyphen_values = true,
+     help = "Run an arbitrary command with the working directory, `.env`, overrides, and exports \
+diff --git a/src/cache.rs b/src/cache.rs
+index fafa2cba..56b121b0 100644
+--- a/src/cache.rs
++++ b/src/cache.rs
+@@ -60,7 +60,7 @@ impl Cache {
+ 
+   pub(crate) fn new(search: &Search) -> Self {
+     Self {
+-      path: search.justfile_parent().join(DIR),
++      path: Self::dir(search),
+       initialized: Mutex::new(false),
+     }
+   }
+@@ -114,4 +114,8 @@ impl Cache {
+ 
+     Ok(inputs)
+   }
++
++  pub(crate) fn dir(search: &Search) -> PathBuf {
++    search.justfile_parent().join(DIR)
++  }
+ }
+diff --git a/src/config.rs b/src/config.rs
+index 618ae40d..fdad61d8 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -169,6 +169,8 @@ impl Config {
+       Ok(Subcommand::Choose {
+         chooser: arguments.chooser.clone(),
+       })
++    } else if arguments.subcommand.clean {
++      Ok(Subcommand::Clean)
+     } else if let Some(mut command) = arguments.subcommand.command.clone() {
+       Ok(Subcommand::Command {
+         binary: command.remove(0),
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index b1a3328d..e430dee9 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -18,6 +18,7 @@ pub(crate) enum Subcommand {
+   Choose {
+     chooser: Option<PathBuf>,
+   },
++  Clean,
+   Command {
+     arguments: Vec<OsString>,
+     binary: OsString,
+@@ -109,6 +110,7 @@ impl Subcommand {
+       Command { .. } | Evaluate { .. } => {
+         justfile.run(config, &search, &[], &compilation.overrides)?;
+       }
++      Clean => Self::clean(search)?,
+       Dump { format } => Self::dump(config, compilation, *format)?,
+       Groups => Self::groups(config, justfile),
+       List { path } => Self::list(config, justfile, path)?,
+@@ -342,6 +344,39 @@ impl Subcommand {
+     Ok(())
+   }
+ 
++  fn clean(search: Search) -> RunResult<'static> {
++    let entry_re = Regex::new(r"^[0-9a-f]{64}\.json$").unwrap();
++
++    let path = Cache::dir(&search);
++
++    let context = |source| Error::FilesystemIo {
++      source,
++      path: path.clone(),
++    };
++
++    let dir = match fs::read_dir(&path) {
++      Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
++      result => result.map_err(context)?,
++    };
++
++    for entry in dir {
++      let entry = entry.map_err(context)?;
++
++      if entry_re.is_match(&entry.file_name().to_string_lossy()) {
++        let path = entry.path();
++        fs::remove_file(&path).map_err(|source| Error::FilesystemIo { source, path })?;
++      }
++    }
++
++    if let Err(err) = fs::remove_dir(&path)
++      && err.kind() != io::ErrorKind::DirectoryNotEmpty
++    {
++      return Err(context(err));
++    }
++
++    Ok(())
++  }
++
+   fn completions(shell: Shell) {
+     print!("{}", shell.completion_script());
+   }
+@@ -846,6 +881,7 @@ impl Subcommand {
+   pub(crate) fn takes_arguments(&self) -> bool {
+     match self {
+       Self::Changelog
++      | Self::Clean
+       | Self::Dump { .. }
+       | Self::Edit
+       | Self::Format

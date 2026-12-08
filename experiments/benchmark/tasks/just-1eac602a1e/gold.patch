@@ -1,0 +1,66 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 61368f94..621236b5 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -642,7 +642,6 @@ dependencies = [
+  "strsim",
+  "strum",
+  "tempfile",
+- "temptree",
+  "typed-arena",
+  "unicode-width",
+  "uuid",
+@@ -1184,15 +1183,6 @@ dependencies = [
+  "windows-sys",
+ ]
+ 
+-[[package]]
+-name = "temptree"
+-version = "0.2.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8fda94d8251b40088cb769576f436da19ac1d1ae792c97d0afe1cadc890c8630"
+-dependencies = [
+- "tempfile",
+-]
+-
+ [[package]]
+ name = "terminal_size"
+ version = "0.4.4"
+diff --git a/Cargo.toml b/Cargo.toml
+index 9584f93d..9a1a9f2d 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -58,7 +58,6 @@ ctrlc = { version = "3.1.1", features = ["termination"] }
+ 
+ [dev-dependencies]
+ pretty_assertions = "1.0.0"
+-temptree = "0.2.0"
+ which = "8.0.0"
+ 
+ [lints.rust]
+diff --git a/src/compiler.rs b/src/compiler.rs
+index 0396088e..06268d37 100644
+--- a/src/compiler.rs
++++ b/src/compiler.rs
+@@ -246,16 +246,14 @@ impl Compiler {
+ 
+ #[cfg(test)]
+ mod tests {
+-  use {super::*, temptree::temptree};
++  use super::*;
+ 
+   #[test]
+   fn recursive_includes_fail() {
+-    let tmp = temptree! {
+-      justfile: "import './subdir/b'\na: b",
+-      subdir: {
+-        b: "import '../justfile'\nb:"
+-      }
+-    };
++    let tmp = tempfile::tempdir().unwrap();
++    fs::write(tmp.path().join("justfile"), "import './subdir/b'\na: b").unwrap();
++    fs::create_dir_all(tmp.path().join("subdir")).unwrap();
++    fs::write(tmp.path().join("subdir/b"), "import '../justfile'\nb:").unwrap();
+ 
+     let loader = Loader::new();
+ 

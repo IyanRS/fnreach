@@ -1,0 +1,20 @@
+{
+  "id": "just-3c46015c64",
+  "repo": "casey/just",
+  "commit": "3c46015c64e4d39f2b805965cecee78947bb80a1",
+  "parent": "7f73152a2c8829fd7c5164bfbd30b6449e403396",
+  "date": "2026-07-11",
+  "title": "Reject duplicate function parameters",
+  "pr": 3611,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs"
+  ],
+  "test_files": [
+    "tests/function_definitions.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

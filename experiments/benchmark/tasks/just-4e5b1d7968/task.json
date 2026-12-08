@@ -1,0 +1,21 @@
+{
+  "id": "just-4e5b1d7968",
+  "repo": "casey/just",
+  "commit": "4e5b1d79680f113eeae4b0b3dd73af46bd54d642",
+  "parent": "dfc489ef69210b86f4d4c999f2a321bd4568e9b3",
+  "date": "2026-06-13",
+  "title": "Add `show()` function",
+  "pr": 3383,
+  "src_files": [
+    "src/evaluator.rs",
+    "src/function.rs"
+  ],
+  "test_files": [
+    "tests/functions.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

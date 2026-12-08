@@ -1,0 +1,25 @@
+{
+  "id": "just-7715e4e30b",
+  "repo": "casey/just",
+  "commit": "7715e4e30b356915587976c24c6b307274118cb5",
+  "parent": "56ccb1c9a9f42421079c787c904bfef2fbe4bc8b",
+  "date": "2026-07-04",
+  "title": "Add `--jobs` option to limit parallelism",
+  "pr": 3531,
+  "src_files": [
+    "src/arguments.rs",
+    "src/config.rs",
+    "src/justfile.rs",
+    "src/lib.rs",
+    "src/recipe.rs",
+    "src/semaphore.rs"
+  ],
+  "test_files": [
+    "tests/parallel.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

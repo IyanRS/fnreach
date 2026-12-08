@@ -1,0 +1,36 @@
+diff --git a/tests/shebang.rs b/tests/shebang.rs
+index 844dab94..84b1a42b 100644
+--- a/tests/shebang.rs
++++ b/tests/shebang.rs
+@@ -51,6 +51,31 @@ fn powershell_utf8() {
+     .success();
+ }
+ 
++#[test]
++fn powershell_shebang_on_unix_has_no_bom() {
++  if cfg!(not(unix)) {
++    return;
++  }
++
++  let tempdir = tempdir();
++
++  let pwsh = tempdir.path().canonicalize().unwrap().join("pwsh");
++
++  #[cfg(unix)]
++  std::os::unix::fs::symlink(which("cat").unwrap(), &pwsh).unwrap();
++
++  Test::with_tempdir(tempdir)
++    .justfile(
++      "
++        foo:
++          #!{{justfile_directory()}}/pwsh
++          echo bar
++      ",
++    )
++    .stdout(format!("#!{}\n\necho bar\n", pwsh.to_str().unwrap()))
++    .success();
++}
++
+ #[test]
+ fn cmd() {
+   if cfg!(not(windows)) {

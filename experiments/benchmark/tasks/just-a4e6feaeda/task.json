@@ -1,0 +1,30 @@
+{
+  "id": "just-a4e6feaeda",
+  "repo": "casey/just",
+  "commit": "a4e6feaeda8b2aceda0cac209e047e0b6af246f3",
+  "parent": "93215280507ffa4fd276737f3b50058859c16f24",
+  "date": "2026-06-25",
+  "title": "Add `ConstEvalError`",
+  "pr": 3480,
+  "src_files": [
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/const_error.rs",
+    "src/const_eval_error.rs",
+    "src/error.rs",
+    "src/evaluator.rs",
+    "src/expression.rs",
+    "src/lib.rs",
+    "src/list_operator.rs",
+    "src/node.rs",
+    "src/parser.rs",
+    "src/string_context.rs"
+  ],
+  "test_files": [
+    "tests/regexes.rs",
+    "tests/settings.rs"
+  ],
+  "other_files": [],
+  "stratum": "5+",
+  "status": "candidate"
+}

@@ -1,0 +1,107 @@
+diff --git a/README.md b/README.md
+index c7f4e914..6a789e28 100644
+--- a/README.md
++++ b/README.md
+@@ -4129,6 +4129,8 @@ recipe, write to the cache entry, and relinquish the lock. The second will
+ block until the first relinquishes the lock, see that the entry is non-empty,
+ and skip the invocation.
+ 
++The cache can be bypassed entirely with the `--no-cache` flag.
++
+ #### Clearing the Cache
+ 
+ The recipe cache is stored in a directory named `.justcache` alongside the
+diff --git a/src/arguments.rs b/src/arguments.rs
+index 6f12fd72..be077868 100644
+--- a/src/arguments.rs
++++ b/src/arguments.rs
+@@ -231,6 +231,8 @@ pub struct Arguments {
+   pub(crate) list_submodules: bool,
+   #[arg(env = "JUST_NO_ALIASES", help = "Don't show aliases in list", long)]
+   pub(crate) no_aliases: bool,
++  #[arg(env = "JUST_NO_CACHE", help = "Bypass recipe cache", long)]
++  pub(crate) no_cache: bool,
+   #[arg(
+     alias = "no-dependencies",
+     env = "JUST_NO_DEPS",
+diff --git a/src/config.rs b/src/config.rs
+index 4eb7414f..f82fea86 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -25,6 +25,7 @@ pub(crate) struct Config {
+   pub(crate) list_submodules: bool,
+   pub(crate) load_dotenv: bool,
+   pub(crate) no_aliases: bool,
++  pub(crate) no_cache: bool,
+   pub(crate) no_dependencies: bool,
+   pub(crate) one: bool,
+   pub(crate) overrides: BTreeMap<(Modulepath, String), String>,
+@@ -69,6 +70,7 @@ impl Config {
+       list_submodules: false,
+       load_dotenv: true,
+       no_aliases: false,
++      no_cache: false,
+       no_dependencies: false,
+       one: false,
+       overrides: BTreeMap::new(),
+@@ -343,6 +345,7 @@ impl Config {
+       list_submodules: arguments.list_submodules,
+       load_dotenv: !arguments.no_dotenv,
+       no_aliases: arguments.no_aliases,
++      no_cache: arguments.no_cache,
+       no_dependencies: arguments.no_deps,
+       one: arguments.one,
+       overrides,
+@@ -414,6 +417,7 @@ mod tests {
+       $(dry_run: $dry_run:expr,)?
+       $(dump_format: $dump_format:expr,)?
+       $(highlight: $highlight:expr,)?
++      $(no_cache: $no_cache:expr,)?
+       $(no_dependencies: $no_dependencies:expr,)?
+       $(overrides: $overrides:expr,)?
+       $(search_config: $search_config:expr,)?
+@@ -436,6 +440,7 @@ mod tests {
+           $(dry_run: $dry_run,)?
+           $(dump_format: $dump_format,)?
+           $(highlight: $highlight,)?
++          $(no_cache: $no_cache,)?
+           $(no_dependencies: $no_dependencies,)?
+           $(overrides: $overrides,)?
+           $(search_config: $search_config,)?
+@@ -631,6 +636,12 @@ mod tests {
+     highlight: false,
+   }
+ 
++  test! {
++    name: no_cache,
++    args: ["--no-cache"],
++    no_cache: true,
++  }
++
+   test! {
+     name: no_deps,
+     args: ["--no-deps"],
+diff --git a/src/recipe.rs b/src/recipe.rs
+index 6c25ca92..5eb151a1 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -556,16 +556,13 @@ impl<'src> Recipe<'src> {
+         .insert(name.clone(), Some(value.clone()));
+     }
+ 
+-    let (cache_lock, outputs) = if self.attributes.contains(AttributeKind::Cache) {
+-      let Some(Attribute::Cache {
++    let (cache_lock, outputs) = if !config.no_cache
++      && let Some(Attribute::Cache {
+         extra,
+         inputs,
+         outputs,
+       }) = self.attributes.get(AttributeKind::Cache)
+-      else {
+-        unreachable!()
+-      };
+-
++    {
+       let working_directory = match &working_directory {
+         Some(working_directory) => working_directory.to_owned(),
+         None => env::current_dir().map_err(|source| Error::CurrentDirectory { source })?,

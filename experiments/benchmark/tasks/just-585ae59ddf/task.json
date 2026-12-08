@@ -1,0 +1,19 @@
+{
+  "id": "just-585ae59ddf",
+  "repo": "casey/just",
+  "commit": "585ae59ddf0a6c960c8d8438348e03323589cdc8",
+  "parent": "bae0f48ac126643873840b52e253d08f5af14e70",
+  "date": "2026-07-11",
+  "title": "Make `[env]` variables visible to `shell()` invocations",
+  "pr": 3631,
+  "src_files": [
+    "src/evaluator.rs",
+    "src/function.rs"
+  ],
+  "test_files": [
+    "tests/attributes.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

@@ -1,0 +1,180 @@
+"""Paths, subprocess helpers and the cargo environment shared by every stage."""
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+from dataclasses import dataclass
+from pathlib import Path
+
+BENCH = Path(__file__).resolve().parent.parent          # experiments/benchmark
+ROOT = BENCH.parent.parent                              # Rust-experiment
+REPO = ROOT / "repos" / "just"                          # source of tasks
+TASKS = BENCH / "tasks"                                 # committed: task.json + patches
+# scratch: workspaces, target dirs. In the sandbox it is a dir shared with the agent user.
+WORK = Path(os.environ["BENCH_WORK"]) if os.environ.get("BENCH_WORK") else BENCH / "work"
+RUNS = BENCH / "runs"                                   # run logs and results
+LOD = (Path(os.environ["BENCH_LOD"]) if os.environ.get("BENCH_LOD")
+       else ROOT / "target" / "release" / ("lod.exe" if os.name == "nt" else "lod"))
+CARGO_HOME_BIN = (Path(shutil.which("cargo")).parent if os.name != "nt" and shutil.which("cargo")
+                  else Path.home() / ".cargo" / "bin")
+# Windows resolves the program from the parent's PATH, not the env we pass, so use a full path.
+CARGO = shutil.which("cargo") or str(CARGO_HOME_BIN / ("cargo.exe" if os.name == "nt" else "cargo"))
+GIT_USR_BIN = next((p for p in [Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "usr" / "bin"]
+                    if os.name == "nt" and (p / "sh.exe").exists()), None)
+
+
+def sh(args: list[str], cwd: Path | None = None, env: dict | None = None, timeout: float | None = None,
+       check: bool = True, input: bytes | None = None) -> subprocess.CompletedProcess:
+    p = subprocess.run(args, cwd=cwd, env=env, timeout=timeout, input=input, capture_output=True)
+    if check and p.returncode != 0:
+        raise RuntimeError(f"{' '.join(map(str, args))} failed ({p.returncode}):\n{p.stderr.decode(errors='replace')[-4000:]}")
+    return p
+
+
+# Sandbox (see sandbox/README.md): code the model can influence (cargo, tests, lod) runs as this
+# user, which has no sudo, no network and no access to the harness user's files.
+RUN_AS = os.environ.get("BENCH_RUN_AS") or None
+AGENT_CARGO_HOME = os.environ.get("BENCH_AGENT_CARGO_HOME") or None
+if RUN_AS:
+    os.umask(0o002)   # files the harness writes in WORK stay writable for the agent's group
+
+
+def run_code(args: list[str], cwd: Path, env: dict, timeout: float, input: bytes | None = None
+             ) -> subprocess.CompletedProcess:
+    """Run a command the model can influence. Without a sandbox user it is a plain `sh`.
+
+    With one, it runs through sudo as that user, with exactly `env`, umask 002, and coreutils
+    `timeout`, which kills the whole process group (sudo would not pass a kill on to it)."""
+    if not RUN_AS:
+        return sh(args, cwd=cwd, env=env, timeout=timeout, check=False, input=input)
+    wrapped = ["sudo", "-n", "-u", RUN_AS, "--", "/usr/bin/env", "-i", *[f"{k}={v}" for k, v in env.items()],
+               "/usr/bin/timeout", "-k", "10", str(int(timeout)),
+               "/bin/sh", "-c", 'umask 002 && exec "$@"', "sh", *args]
+    p = sh(wrapped, cwd=cwd, timeout=timeout + 60, check=False, input=input)
+    if p.returncode == 124:
+        raise subprocess.TimeoutExpired(args, timeout)
+    return p
+
+
+def kill_agent_processes() -> None:
+    """Leftovers of an earlier run (a test that never exits) must not leak into the next one."""
+    if RUN_AS:
+        sh(["sudo", "-n", "-u", RUN_AS, "--", "pkill", "-KILL", "-u", RUN_AS], check=False)
+
+
+def git(*args: str, cwd: Path = REPO, input: bytes | None = None, check: bool = True) -> str:
+    return sh(["git", *args], cwd=cwd, input=input, check=check).stdout.decode(errors="replace")
+
+
+KEEP_ENV = {"SYSTEMROOT", "WINDIR", "TEMP", "TMP", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "HOME",
+            "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "COMSPEC",
+            "PATHEXT", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "USERNAME",
+            "CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "LANG"}
+
+
+def cargo_env(target_dir: Path) -> dict:
+    """Offline cargo with a per-worker target dir (reused across tasks, so builds are incremental).
+
+    The environment is built from a whitelist with a fixed PATH, not inherited: just's tests
+    look up `sh`, PowerShell and other interpreters, so validation and grading must see the same
+    environment whether they were started from Git Bash, PowerShell or a detached process."""
+    env = {k: v for k, v in os.environ.items() if k.upper() in KEEP_ENV}
+    if os.name == "nt":
+        sysroot = os.environ.get("SYSTEMROOT", r"C:\Windows")
+        path = [str(CARGO_HOME_BIN)] + ([str(GIT_USR_BIN)] if GIT_USR_BIN else []) + [
+            rf"{sysroot}\System32", sysroot, rf"{sysroot}\System32\Wbem",
+            rf"{sysroot}\System32\WindowsPowerShell\v1.0"]
+    else:
+        path = [str(CARGO_HOME_BIN), "/usr/local/bin", "/usr/bin", "/bin"]
+    env["PATH"] = os.pathsep.join(path)
+    if RUN_AS:
+        env.update(HOME=f"/home/{RUN_AS}", USER=RUN_AS, LOGNAME=RUN_AS, LANG="C.UTF-8",
+                   XDG_RUNTIME_DIR=f"/srv/bench/xdg-{RUN_AS}")   # made by sandbox/setup.sh
+        if AGENT_CARGO_HOME:
+            env["CARGO_HOME"] = AGENT_CARGO_HOME
+    env["CARGO_TARGET_DIR"] = str(target_dir)
+    env["CARGO_NET_OFFLINE"] = "true"
+    env["CARGO_TERM_COLOR"] = "never"
+    env.pop("RUSTFLAGS", None)
+    return env
+
+
+# --- workspaces -------------------------------------------------------------------------------
+
+def make_workspace(commit: str, dest: Path) -> Path:
+    """A fresh copy of `commit` with a one-commit git repo: no history to peek at."""
+    if dest.exists():
+        rmtree(dest)
+    dest.mkdir(parents=True)
+    data = sh(["git", "archive", "--format=tar", commit], cwd=REPO).stdout
+    with tarfile.open(fileobj=io.BytesIO(data)) as t:
+        t.extractall(dest, filter="data")
+    if RUN_AS:   # the "data" filter drops group write; the agent's group needs it
+        sh(["chmod", "-R", "g+rwX", str(dest)])
+    for a in (["init", "-q"], ["add", "-A"],
+              ["-c", "user.name=bench", "-c", "user.email=bench@localhost", "commit", "-q", "-m", "base"]):
+        git(*a, cwd=dest)
+    return dest
+
+
+def apply_patch(ws: Path, patch: str) -> None:
+    if patch.strip():
+        git("apply", "--whitespace=nowarn", "-", cwd=ws, input=patch.encode())
+
+
+def rmtree(p: Path) -> None:
+    def onerr(func, path, _exc):
+        os.chmod(path, 0o700)
+        func(path)
+    shutil.rmtree(p, onexc=onerr)
+
+
+# --- running the integration suite ------------------------------------------------------------
+
+TEST_LINE = re.compile(r"^test (\S+) \.\.\. (ok|FAILED|ignored)", re.M)
+
+
+@dataclass
+class SuiteResult:
+    built: bool
+    results: dict[str, str]          # test name -> ok | FAILED | ignored
+    seconds: float
+    log_tail: str
+
+    def passed(self) -> set[str]:
+        return {t for t, s in self.results.items() if s == "ok"}
+
+
+def run_suite(ws: Path, target_dir: Path, timeout: float = 1800, filters: list[str] | None = None,
+              exact: bool = False) -> SuiteResult:
+    """`cargo test --test integration`, parsed per test. A build failure counts every test as failed.
+
+    `filters` are libtest name filters (substring, or full names with `exact`)."""
+    import time
+    env = cargo_env(target_dir)
+    t0 = time.time()
+    b = run_code([CARGO, "test", "--test", "integration", "--no-run", "--quiet"], cwd=ws, env=env, timeout=timeout)
+    if b.returncode != 0:
+        return SuiteResult(False, {}, time.time() - t0, b.stderr.decode(errors="replace")[-4000:])
+    # no --quiet here: libtest would print dots instead of one line per test
+    args = [CARGO, "test", "--test", "integration", "--"]
+    if filters:
+        args += filters + (["--exact"] if exact else [])
+    p = run_code(args, cwd=ws, env=env, timeout=timeout)
+    out = p.stdout.decode(errors="replace")
+    results = {m.group(1): m.group(2) for m in TEST_LINE.finditer(out)}
+    return SuiteResult(True, results, time.time() - t0, (out + p.stderr.decode(errors="replace"))[-4000:])
+
+
+def load_json(p: Path):
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def save_json(p: Path, obj) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

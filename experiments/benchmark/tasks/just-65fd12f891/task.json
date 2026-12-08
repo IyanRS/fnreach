@@ -1,0 +1,23 @@
+{
+  "id": "just-65fd12f891",
+  "repo": "casey/just",
+  "commit": "65fd12f891757bec386e6280f129abfef06d5bdb",
+  "parent": "f2f8809e0351272f7af92219d80d367fd22f543e",
+  "date": "2026-07-12",
+  "title": "Collect references transitively",
+  "pr": 3655,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/variable_resolver.rs"
+  ],
+  "test_files": [
+    "tests/lazy.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "valid",
+  "n_f2p": 1,
+  "n_p2p": 1788,
+  "reason": "",
+  "validate_seconds": 229
+}

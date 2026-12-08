@@ -1,0 +1,25 @@
+{
+  "id": "just-a3091f6593",
+  "repo": "casey/just",
+  "commit": "a3091f6593ef6a61f292d7761aa456b16ac7ac66",
+  "parent": "d7f5d6198e643c6cbca482bfab7e38f77bdd74c4",
+  "date": "2026-06-15",
+  "title": "Load multiple `.env` files",
+  "pr": 3412,
+  "src_files": [
+    "src/arguments.rs",
+    "src/config.rs",
+    "src/evaluator.rs",
+    "src/load_dotenv.rs",
+    "src/settings.rs"
+  ],
+  "test_files": [
+    "tests/dotenv.rs",
+    "tests/json.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

@@ -1,0 +1,13 @@
+diff --git a/src/usage.rs b/src/usage.rs
+index 997180a3..881d7d47 100644
+--- a/src/usage.rs
++++ b/src/usage.rs
+@@ -139,7 +139,7 @@ impl ColorDisplay for UsageParameter<'_> {
+         write!(f, "{}", color.option().paint(&format!("--{long}")))?;
+       }
+ 
+-      if self.parameter.value.is_none() {
++      if self.parameter.value.is_none() && !self.parameter.flag {
+         write!(
+           f,
+           " {}",

@@ -1,0 +1,24 @@
+commits: 2005 (analyzed with src changes: 1135, no src change: 869, load errors: 0)
+final size: 783 fns, 149 modules, 689 KB of source, coarse view 38 KB
+
+per commit that touched src (n=1135):
+  no summary changed anywhere (bodies/comments/formatting only): 50.0%
+  some fn summary changed, no module summary changed:           17.1%
+  at least one module summary changed (or module added/removed): 33.0%
+  crate root summary changed:                                     12.5%
+  module summary change kinds (commits): interface 30.5%, effects 7.0%, errors 2.2%
+  summaries changed in files the commit did not touch:           2.3%
+
+context held vs invalidated per commit (tokens ~ chars/4)      median      mean
+  held:        coarse view (all module summaries)              4839      4904
+  held:        raw files (all of src/)                       102490     98466
+  held:        raw files without inline tests (estimate)      68997     70091
+  invalidated: coarse view                                        0       136
+  invalidated: raw files (changed files re-read)              10469     14711
+  invalidated: changed files without inline tests               6650     10318
+  update by reading the git diff (3 lines of context)           614      1700
+  invalidated share: coarse view                               0.0%      4.1%
+  invalidated share: raw files                                13.3%     26.0%
+  invalidated share: raw files without inline tests           11.2%     25.2%
+
+max levels a fn summary change travelled up (commits): {0: 783, 1: 233, 2: 118, 3: 1}

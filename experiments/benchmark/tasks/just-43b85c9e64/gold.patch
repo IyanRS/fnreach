@@ -1,0 +1,131 @@
+diff --git a/README.md b/README.md
+index 352735fa..71beb6a0 100644
+--- a/README.md
++++ b/README.md
+@@ -1261,6 +1261,11 @@ The canonical boolean true value is the string `"true"`, and the canonical
+ boolean false value is the empty list `[]`. All values other than the empty
+ list are truthy, including `''`.
+ 
++A `bool(value)` function is available for converting to the canonical boolean
++values. It returns `[]` when `value` is `""` `"0"` `"false"`, or `[]`, and
++`"true"` when `value` is `"1"` or `"true"`. All other values are an error. It
++can be used to parse booleans passed as arguments or environment variables.
++
+ The functions `is_dependency()`, `path_exists()`, and `semver_matches()` return
+ the canonical booleans.
+ 
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index fa83b81b..4accd809 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -225,6 +225,9 @@ impl Display for CompileError<'_> {
+           _ => character.escape_default().collect(),
+         }
+       ),
++      BoolFunctionWithoutListsSetting => {
++        write!(f, "the `bool()` function requires `set lists`")
++      }
+       ComparisonOperatorWithoutListsSetting => {
+         write!(f, "comparison operators require `set lists`")
+       }
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index 361dd772..a1d3d599 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -20,6 +20,7 @@ pub(crate) enum CompileErrorKind<'src> {
+   },
+   AttributePositionalFollowsKeyword,
+   BacktickShebang,
++  BoolFunctionWithoutListsSetting,
+   CircularRecipeDependency {
+     recipe: &'src str,
+     circle: Vec<&'src str>,
+diff --git a/src/function.rs b/src/function.rs
+index 7287ed63..89ffb52a 100644
+--- a/src/function.rs
++++ b/src/function.rs
+@@ -63,6 +63,7 @@ pub(crate) fn get(name: &str) -> Option<Function> {
+     "arch" => Nullary(arch),
+     "blake3" => Unary(blake3),
+     "blake3_file" => Unary(blake3_file),
++    "bool" => UnaryList(bool),
+     "cache_directory" => Nullary(|_| dir("cache", dirs::cache_dir)),
+     "canonicalize" => Unary(canonicalize),
+     "capitalize" => Unary(capitalize),
+@@ -141,15 +142,28 @@ pub(crate) fn get(name: &str) -> Option<Function> {
+ }
+ 
+ fn boolean(context: &Context, condition: bool) -> Value {
+-  if condition {
+-    Value::from("true")
+-  } else if context.execution_context.module.settings.lists {
+-    Value::new()
++  if context.execution_context.module.settings.lists {
++    condition.into()
+   } else {
+-    Value::from("false")
++    Value::from(condition.to_string())
+   }
+ }
+ 
++fn bool(context: Context, value: &Value) -> Result<Value, String> {
++  let condition = match value.elements() {
++    [] => false,
++    [element] => match element.as_str() {
++      "" | "0" | "false" => false,
++      "1" | "true" => true,
++      _ => return Err(format!("`{element}` is not a valid boolean string")),
++    },
++    _ => {
++      return Err("multi-element lists cannot be converted into booleans".into());
++    }
++  };
++  Ok(boolean(&context, condition))
++}
++
+ fn absolute_path(context: Context, path: &str) -> FunctionResult {
+   let abs_path_unchecked = context
+     .execution_context
+diff --git a/src/list_feature.rs b/src/list_feature.rs
+index 9d316f84..bac25cbe 100644
+--- a/src/list_feature.rs
++++ b/src/list_feature.rs
+@@ -2,6 +2,7 @@ use super::*;
+ 
+ #[derive(Copy, Clone, Debug)]
+ pub(crate) enum ListFeature {
++  BoolFunction,
+   ComparisonOperator,
+   ListLiteral,
+   LogicalOperator,
+@@ -12,6 +13,7 @@ pub(crate) enum ListFeature {
+ impl ListFeature {
+   pub(crate) fn error_kind(self) -> CompileErrorKind<'static> {
+     match self {
++      Self::BoolFunction => CompileErrorKind::BoolFunctionWithoutListsSetting,
+       Self::ComparisonOperator => CompileErrorKind::ComparisonOperatorWithoutListsSetting,
+       Self::ListLiteral => CompileErrorKind::ListLiteralWithoutListsSetting,
+       Self::LogicalOperator => CompileErrorKind::LogicalOperatorWithoutListsSetting,
+diff --git a/src/parser.rs b/src/parser.rs
+index 2e231ee4..12296e87 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -940,10 +940,14 @@ impl<'run, 'src> Parser<'run, 'src> {
+ 
+         if self.next_is(ParenL) {
+           let arguments = self.parse_sequence()?;
+-          if name.lexeme() == "which" {
+-            self
+-              .unstable_features
+-              .insert(UnstableFeature::WhichFunction);
++          match name.lexeme() {
++            "bool" => self.list_feature(ListFeature::BoolFunction, name.token),
++            "which" => {
++              self
++                .unstable_features
++                .insert(UnstableFeature::WhichFunction);
++            }
++            _ => {}
+           }
+           Ok(Expression::Call { name, arguments })
+         } else {

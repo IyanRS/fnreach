@@ -1,0 +1,709 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 6dc51423..3df2cd7f 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -488,7 +488,7 @@ dependencies = [
+ name = "generate-book"
+ version = "0.0.0"
+ dependencies = [
+- "pulldown-cmark",
++ "pulldown-cmark 0.9.6",
+  "pulldown-cmark-to-cmark",
+ ]
+ 
+@@ -659,6 +659,7 @@ dependencies = [
+  "num_cpus",
+  "percent-encoding",
+  "pretty_assertions",
++ "pulldown-cmark 0.13.4",
+  "rand",
+  "regex",
+  "semver",
+@@ -891,13 +892,24 @@ dependencies = [
+  "unicase",
+ ]
+ 
++[[package]]
++name = "pulldown-cmark"
++version = "0.13.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e9f068eba8e7071c5f9511831b44f32c740d5adf574e990f946ddb53db2f314e"
++dependencies = [
++ "bitflags",
++ "memchr",
++ "unicase",
++]
++
+ [[package]]
+ name = "pulldown-cmark-to-cmark"
+ version = "10.0.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "0194e6e1966c23cc5fd988714f85b18d548d773e81965413555d96569931833d"
+ dependencies = [
+- "pulldown-cmark",
++ "pulldown-cmark 0.9.6",
+ ]
+ 
+ [[package]]
+diff --git a/Cargo.toml b/Cargo.toml
+index 83c01398..a6ab94ce 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -33,6 +33,7 @@ libc = "0.2.0"
+ nu-ansi-term = "0.50.3"
+ num_cpus = "1.15.0"
+ percent-encoding = "2.3.1"
++pulldown-cmark = { version = "0.13.4", default-features = false }
+ rand = "0.10.0"
+ regex = "1.10.4"
+ semver = "1.0.20"
+diff --git a/README.md b/README.md
+index 5289e877..381c4443 100644
+--- a/README.md
++++ b/README.md
+@@ -4295,6 +4295,29 @@ default:
+   echo foo
+ ```
+ 
++### Markdown `justfile`s
++
++If the argument to `--justfile` ends in `.md`, `just` extracts the contents of
++unindented `just` fenced code blocks and writes them to a `justfile` in a
++temporary directory<sup>master</sup>:
++
++````markdown
++# Project
++
++Build the project:
++
++```just
++build:
++  echo Building…
++```
++````
++
++```console
++$ just --justfile README.md build
++echo Building…
++Building…
++```
++
+ ### Formatting and dumping `justfile`s
+ 
+ Each `justfile` has a canonical formatting with respect to whitespace and
+@@ -4321,8 +4344,9 @@ some-recipe:
+     echo "foo"
+ ```
+ 
+-When the `justfile` is read from standard input with `--justfile -`, `--fmt`
+-prints the formatted `justfile` to stdout.
++When the `justfile` is read from standard input with `--justfile -` or
++extracted from a markdown file, `--fmt` prints the formatted `justfile` to
++stdout.
+ 
+ Note that formatting is not covered by any backwards compatibility guarantee
+ and is subject to change from time to time.
+diff --git a/src/lib.rs b/src/lib.rs
+index 50fec6d3..8bf13082 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -107,6 +107,7 @@ pub(crate) use {
+     suggestion::Suggestion,
+     switch::Switch,
+     table::Table,
++    tangle::tangle,
+     token::Token,
+     token_kind::TokenKind,
+     unresolved_dependency::UnresolvedDependency,
+@@ -305,6 +306,7 @@ mod subcommand;
+ mod suggestion;
+ mod switch;
+ mod table;
++mod tangle;
+ mod token;
+ mod token_kind;
+ mod unindent;
+diff --git a/src/search.rs b/src/search.rs
+index 3fac6df2..6be3f0e9 100644
+--- a/src/search.rs
++++ b/src/search.rs
+@@ -7,7 +7,6 @@ const PROJECT_ROOT_CHILDREN: &[&str] = &[".bzr", ".git", ".hg", ".svn", "_darcs"
+ #[derive(Debug)]
+ pub(crate) struct Search {
+   pub(crate) justfile: PathBuf,
+-  #[allow(unused)]
+   pub(crate) tempdir: Option<TempDir>,
+   pub(crate) working_directory: PathBuf,
+ }
+@@ -54,23 +53,7 @@ impl Search {
+         let source =
+           io::read_to_string(io::stdin()).map_err(|io_error| SearchError::StdinIo { io_error })?;
+ 
+-        let mut builder = tempfile::Builder::new();
+-
+-        builder.prefix(TEMPDIR_PREFIX);
+-
+-        let tempdir = if let Some(tempdir) = &config.tempdir {
+-          builder.tempdir_in(tempdir)
+-        } else {
+-          builder.tempdir()
+-        }
+-        .map_err(|io_error| SearchError::TempdirIo { io_error })?;
+-
+-        let justfile = tempdir.path().join("justfile");
+-
+-        fs::write(&justfile, source).map_err(|io_error| SearchError::FilesystemIo {
+-          io_error,
+-          path: justfile.clone(),
+-        })?;
++        let (justfile, tempdir) = Self::tempdir_justfile(config, &source)?;
+ 
+         Ok(Self {
+           justfile,
+@@ -89,23 +72,74 @@ impl Search {
+       SearchConfig::WithJustfile { justfile } => {
+         let justfile = Self::clean(&config.invocation_directory, justfile);
+         let working_directory = Self::working_directory_from_justfile(&justfile)?;
+-        Ok(Self {
+-          justfile,
+-          tempdir: None,
+-          working_directory,
+-        })
++        Self::with_justfile(config, justfile, working_directory)
+       }
+       SearchConfig::WithJustfileAndWorkingDirectory {
+         justfile,
+         working_directory,
+-      } => Ok(Self {
+-        justfile: Self::clean(&config.invocation_directory, justfile),
++      } => Self::with_justfile(
++        config,
++        Self::clean(&config.invocation_directory, justfile),
++        Self::clean(&config.invocation_directory, working_directory),
++      ),
++    }
++  }
++
++  fn with_justfile(
++    config: &Config,
++    justfile: PathBuf,
++    working_directory: PathBuf,
++  ) -> SearchResult<Self> {
++    if justfile
++      .extension()
++      .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
++    {
++      let markdown =
++        fs::read_to_string(&justfile).map_err(|io_error| SearchError::FilesystemIo {
++          io_error,
++          path: justfile.clone(),
++        })?;
++
++      let source = tangle(&markdown);
++
++      let (justfile, tempdir) = Self::tempdir_justfile(config, &source)?;
++
++      Ok(Self {
++        justfile,
++        tempdir: Some(tempdir),
++        working_directory,
++      })
++    } else {
++      Ok(Self {
++        justfile,
+         tempdir: None,
+-        working_directory: Self::clean(&config.invocation_directory, working_directory),
+-      }),
++        working_directory,
++      })
+     }
+   }
+ 
++  fn tempdir_justfile(config: &Config, source: &str) -> SearchResult<(PathBuf, TempDir)> {
++    let mut builder = tempfile::Builder::new();
++
++    builder.prefix(TEMPDIR_PREFIX);
++
++    let tempdir = if let Some(tempdir) = &config.tempdir {
++      builder.tempdir_in(tempdir)
++    } else {
++      builder.tempdir()
++    }
++    .map_err(|io_error| SearchError::TempdirIo { io_error })?;
++
++    let justfile = tempdir.path().join("justfile");
++
++    fs::write(&justfile, source).map_err(|io_error| SearchError::FilesystemIo {
++      io_error,
++      path: justfile.clone(),
++    })?;
++
++    Ok((justfile, tempdir))
++  }
++
+   fn find_global_justfile() -> SearchResult<PathBuf> {
+     for (directory, filename) in Self::global_justfile_paths() {
+       if let Ok(read_dir) = fs::read_dir(&directory) {
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index 1f48f0e5..bc86bca0 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -401,11 +401,11 @@ impl Subcommand {
+       .color_display(config.color.use_color(UseColor::Never))
+       .to_string();
+ 
+-    if formatted == src {
+-      return Ok(());
+-    }
+-
+     if config.check {
++      if formatted == src {
++        return Ok(());
++      }
++
+       if !config.verbosity.quiet() {
+         use similar::{ChangeTag, TextDiff};
+ 
+@@ -427,17 +427,19 @@ impl Subcommand {
+       }
+ 
+       Err(Error::FormatCheckFoundDiff)
+-    } else if matches!(config.search_config, SearchConfig::FromStandardInput { .. }) {
++    } else if search.tempdir.is_some() {
+       print!("{formatted}");
+       Ok(())
+     } else {
+-      fs::write(&search.justfile, formatted).map_err(|io_error| Error::WriteJustfile {
+-        justfile: search.justfile.clone(),
+-        io_error,
+-      })?;
++      if formatted != src {
++        fs::write(&search.justfile, formatted).map_err(|io_error| Error::WriteJustfile {
++          justfile: search.justfile.clone(),
++          io_error,
++        })?;
+ 
+-      if config.verbosity.loud() {
+-        eprintln!("Wrote justfile to `{}`", search.justfile.display());
++        if config.verbosity.loud() {
++          eprintln!("Wrote justfile to `{}`", search.justfile.display());
++        }
+       }
+ 
+       Ok(())
+diff --git a/src/tangle.rs b/src/tangle.rs
+new file mode 100644
+index 00000000..26fcf6ca
+--- /dev/null
++++ b/src/tangle.rs
+@@ -0,0 +1,410 @@
++use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
++
++pub(crate) fn tangle(markdown: &str) -> String {
++  let mut ranges = Vec::new();
++
++  let mut keep = false;
++
++  for (event, range) in Parser::new(markdown).into_offset_iter() {
++    match event {
++      Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
++        keep = info.split_whitespace().next() == Some("just")
++          && (range.start == 0 || markdown.as_bytes()[range.start - 1] == b'\n');
++      }
++      Event::End(TagEnd::CodeBlock) => keep = false,
++      Event::Text(_) if keep => ranges.push(range),
++      _ => {}
++    }
++  }
++
++  let mut ranges = ranges.into_iter().peekable();
++
++  let mut output = String::new();
++
++  let mut offset = 0;
++
++  for line in markdown.split_inclusive('\n') {
++    let end = offset + line.len();
++
++    while ranges.next_if(|range| range.end <= offset).is_some() {}
++
++    if ranges
++      .peek()
++      .is_some_and(|range| range.start <= offset && end <= range.end)
++    {
++      output.push_str(line.strip_suffix('\n').unwrap_or(line));
++    }
++
++    output.push('\n');
++
++    offset = end;
++  }
++
++  output
++}
++
++#[cfg(test)]
++mod tests {
++  use {super::*, crate::unindent::unindent};
++
++  #[track_caller]
++  fn case(markdown: &str, expected: &str) {
++    assert_eq!(tangle(&unindent(markdown)), unindent(expected));
++  }
++
++  #[test]
++  fn blocks() {
++    case("", "");
++
++    case(
++      "foo", "
++
++      ",
++    );
++
++    case(
++      "
++        foo
++        bar
++      ",
++      "
++
++
++      ",
++    );
++
++    case(
++      "
++        # foo
++
++        ```just
++        bar:
++         echo bar
++        ```
++        baz
++      ",
++      "
++
++
++
++        bar:
++         echo bar
++
++
++      ",
++    );
++
++    case(
++      "
++        ```just
++        foo := 'bar'
++        ```
++        baz
++        ```just
++        bob:
++         echo {{ foo }}
++        ```
++      ",
++      "
++
++        foo := 'bar'
++
++
++
++        bob:
++         echo {{ foo }}
++
++      ",
++    );
++
++    case(
++      "
++        ```sh
++        foo
++        ```
++      ",
++      "
++
++
++
++      ",
++    );
++  }
++
++  #[test]
++  fn info_strings() {
++    case(
++      "
++        ```just foo
++        bar:
++        ```
++      ",
++      "
++
++        bar:
++
++      ",
++    );
++
++    case(
++      "
++        ``` just
++        foo:
++        ```
++      ",
++      "
++
++        foo:
++
++      ",
++    );
++
++    case(
++      "
++        ```justfile
++        foo
++        ```
++      ",
++      "
++
++
++
++      ",
++    );
++
++    case(
++      "
++        ```JUST
++        foo
++        ```
++      ",
++      "
++
++
++
++      ",
++    );
++
++    case(
++      "
++        ```just`
++        foo
++      ",
++      "
++
++
++      ",
++    );
++  }
++
++  #[test]
++  fn fences() {
++    case(
++      "
++        ~~~just
++        foo:
++        ~~~
++      ",
++      "
++
++        foo:
++
++      ",
++    );
++
++    case(
++      "
++        ``just
++        foo
++      ",
++      "
++
++
++      ",
++    );
++
++    case(
++      "
++          ```just
++        foo
++        ```
++      ",
++      "
++
++
++
++      ",
++    );
++
++    case(
++      "
++        ```just
++        foo:
++        ```\x20\x20
++      ",
++      "
++
++        foo:
++
++      ",
++    );
++
++    case(
++      "
++        ```just
++        foo:
++        `````
++      ",
++      "
++
++        foo:
++
++      ",
++    );
++
++    case(
++      "
++        ```just
++        foo:
++        ~~~
++        bar
++        ```
++      ",
++      "
++
++        foo:
++        ~~~
++        bar
++
++      ",
++    );
++
++    case(
++      "
++        ````just
++        foo:
++        ```
++        ````
++      ",
++      "
++
++        foo:
++        ```
++
++      ",
++    );
++
++    case(
++      "
++        ```just
++        foo:
++        bar
++      ",
++      "
++
++        foo:
++        bar
++      ",
++    );
++  }
++
++  #[test]
++  fn nested() {
++    case(
++      "
++        ~~~
++        ```just
++        foo
++        ```
++        ~~~
++      ",
++      "
++
++
++
++
++
++      ",
++    );
++
++    case(
++      "
++        ````
++        ```just
++        foo
++        ```
++        ````
++      ",
++      "
++
++
++
++
++
++      ",
++    );
++
++    case(
++      "
++        ```
++        ```just
++        foo
++      ",
++      "
++
++
++
++      ",
++    );
++  }
++
++  #[test]
++  fn invisible() {
++    case(
++      "
++        <!--
++        ```just
++        foo:
++        ```
++        -->
++      ",
++      "
++
++
++
++
++
++      ",
++    );
++
++    case(
++      "
++        > ```just
++        > foo:
++        > ```
++      ",
++      "
++
++
++
++      ",
++    );
++
++    case(
++      "
++        - foo
++
++          ```just
++          bar:
++          ```
++      ",
++      "
++
++
++
++
++
++      ",
++    );
++  }
++}

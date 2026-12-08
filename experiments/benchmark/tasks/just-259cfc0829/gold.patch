@@ -1,0 +1,18 @@
+diff --git a/src/variable_resolver.rs b/src/variable_resolver.rs
+index a3504c94..f4ab69b7 100644
+--- a/src/variable_resolver.rs
++++ b/src/variable_resolver.rs
+@@ -230,7 +230,12 @@ impl<'src: 'run, 'run> VariableResolver<'src, 'run> {
+           .name
+           .error(CircularVariableDependency {
+             variable: name,
+-            circle: self.stack.clone(),
++            circle: self
++              .stack
++              .iter()
++              .skip_while(|variable| **variable != name)
++              .copied()
++              .collect(),
+           }),
+       );
+     }

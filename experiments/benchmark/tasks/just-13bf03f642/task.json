@@ -1,0 +1,23 @@
+{
+  "id": "just-13bf03f642",
+  "repo": "casey/just",
+  "commit": "13bf03f642f4cec7799c19f1f8f039e1cb3b095d",
+  "parent": "8b4f505a5f80b0e4aea8ce487b0a15aa2349f0ab",
+  "date": "2026-07-26",
+  "title": "Add format argument to `[timestamp]` attribute",
+  "pr": 3681,
+  "src_files": [
+    "src/attribute.rs",
+    "src/recipe.rs",
+    "src/string_context.rs",
+    "src/unresolved_recipe.rs"
+  ],
+  "test_files": [
+    "tests/timestamps.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

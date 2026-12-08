@@ -1,0 +1,129 @@
+diff --git a/README.md b/README.md
+index 8a1aafb0..45f4f4b8 100644
+--- a/README.md
++++ b/README.md
+@@ -1264,13 +1264,14 @@ Otherwise it is set to `value` joined with spaces.
+ The `script-interpreter`, `shell`, and `windows-shell` settings flatten their
+ elements like list literals.
+ 
+-The `dotenv-filename` and `dotenv-path` settings accept lists, in which case
+-multiple environment files may be loaded. The values of `dotenv-path` are tried
+-first. If none are found the current directory is searched for the names in
+-`dotenv-filename`, followed by its ancestors, stopping in the first directory
+-that contains any of them and loading all maching files in that directory. If
+-multiple environment files are loaded, variables in files later in list take
+-precedence over earlier ones.
++The `--dotenv-filename` and `--dotenv-path` options may be passed multiple
++times, and the `dotenv-filename` and `dotenv-path` settings accept lists, in
++which case multiple environment files may be loaded. The values of
++`dotenv-path` are tried first. If none are found the current directory is
++searched for the names in `dotenv-filename`, followed by its ancestors,
++stopping in the first directory that contains any of them and loading all
++matching files in that directory. If multiple environment files are loaded,
++variables in files later in list take precedence over earlier ones.
+ 
+ The following functions apply to each list element individually:
+ 
+diff --git a/src/arguments.rs b/src/arguments.rs
+index c81e7bc8..cac978cb 100644
+--- a/src/arguments.rs
++++ b/src/arguments.rs
+@@ -111,14 +111,14 @@ pub struct Arguments {
+     help = "Search for environment file named <DOTENV-FILENAME> instead of `.env`",
+     long
+   )]
+-  pub(crate) dotenv_filename: Option<String>,
++  pub(crate) dotenv_filename: Vec<String>,
+   #[arg(
+     add = ArgValueCompleter::new(PathCompleter::file()),
+     help = "Load <DOTENV-PATH> as environment file instead of searching for one",
+     long,
+     short = 'E',
+   )]
+-  pub(crate) dotenv_path: Option<String>,
++  pub(crate) dotenv_path: Vec<String>,
+   #[arg(
+     conflicts_with = "quiet",
+     env = "JUST_DRY_RUN",
+diff --git a/src/config.rs b/src/config.rs
+index 3bc77bf3..2ea9525e 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -11,8 +11,8 @@ pub(crate) struct Config {
+   pub(crate) complete_aliases: bool,
+   pub(crate) cygpath: PathBuf,
+   pub(crate) default_list: bool,
+-  pub(crate) dotenv_filename: Option<String>,
+-  pub(crate) dotenv_path: Option<String>,
++  pub(crate) dotenv_filename: Vec<String>,
++  pub(crate) dotenv_path: Vec<String>,
+   pub(crate) dry_run: bool,
+   pub(crate) explain: bool,
+   pub(crate) groups: Vec<String>,
+@@ -54,8 +54,8 @@ impl Config {
+       complete_aliases: false,
+       cygpath: Arguments::DEFAULT_CYGPATH.into(),
+       default_list: false,
+-      dotenv_filename: None,
+-      dotenv_path: None,
++      dotenv_filename: Vec::new(),
++      dotenv_path: Vec::new(),
+       dry_run: false,
+       explain: false,
+       groups: Vec::new(),
+diff --git a/src/error.rs b/src/error.rs
+index 2d4bea9a..36a7448a 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -83,6 +83,7 @@ pub(crate) enum Error<'src> {
+     dotenv_error: dotenvy::Error,
+     path: PathBuf,
+   },
++  DotenvArgumentsRequireLists,
+   DotenvRequired,
+   DumpJson {
+     source: serde_json::Error,
+@@ -595,6 +596,12 @@ impl ColorDisplay for Error<'_> {
+           path.display(),
+         )?;
+       }
++      DotenvArgumentsRequireLists => {
++        write!(
++          f,
++          "multiple `--dotenv-filename` or `--dotenv-path` arguments require `set lists`"
++        )?;
++      }
+       DotenvRequired => {
+         write!(f, "dotenv file not found")?;
+       }
+diff --git a/src/load_dotenv.rs b/src/load_dotenv.rs
+index 3df9f061..2b616307 100644
+--- a/src/load_dotenv.rs
++++ b/src/load_dotenv.rs
+@@ -5,14 +5,20 @@ pub(crate) fn load_dotenv(
+   settings: &Settings,
+   working_directory: &Path,
+ ) -> RunResult<'static, BTreeMap<String, String>> {
+-  let filenames = match &config.dotenv_filename {
+-    Some(filename) => filename.into(),
+-    None => settings.dotenv_filename.clone(),
++  if !settings.lists && (config.dotenv_filename.len() > 1 || config.dotenv_path.len() > 1) {
++    return Err(Error::DotenvArgumentsRequireLists);
++  }
++
++  let filenames = if config.dotenv_filename.is_empty() {
++    settings.dotenv_filename.clone()
++  } else {
++    config.dotenv_filename.clone().into()
+   };
+ 
+-  let paths = match &config.dotenv_path {
+-    Some(path) => path.into(),
+-    None => settings.dotenv_path.clone(),
++  let paths = if config.dotenv_path.is_empty() {
++    settings.dotenv_path.clone()
++  } else {
++    config.dotenv_path.clone().into()
+   };
+ 
+   if !settings.dotenv_load

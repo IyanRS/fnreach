@@ -1,0 +1,33 @@
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index 638cb5f7..fb5b7c72 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -265,6 +265,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+ 
+   fn function_context(&self, name: Name<'src>) -> RunResult<'src, function::Context> {
+     Ok(function::Context {
++      env: &self.env,
+       execution_context: self.context(ConstError::FunctionCall(name))?,
+       is_dependency: self.is_dependency,
+       name,
+diff --git a/src/function.rs b/src/function.rs
+index a841730b..bd253d03 100644
+--- a/src/function.rs
++++ b/src/function.rs
+@@ -47,6 +47,7 @@ impl Function {
+ }
+ 
+ pub(crate) struct Context<'src: 'run, 'run> {
++  pub(crate) env: &'run BTreeMap<String, String>,
+   pub(crate) execution_context: &'run ExecutionContext<'src, 'run>,
+   pub(crate) is_dependency: bool,
+   pub(crate) name: Name<'src>,
+@@ -650,7 +651,7 @@ fn shell(context: Context, command: &str, args: &[String]) -> StringResult {
+ 
+   Evaluator::run_command(
+     context.execution_context,
+-    &BTreeMap::new(),
++    context.env,
+     context.scope,
+     command,
+     Some(args),

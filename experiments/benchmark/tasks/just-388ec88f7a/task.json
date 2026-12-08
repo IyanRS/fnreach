@@ -1,0 +1,19 @@
+{
+  "id": "just-388ec88f7a",
+  "repo": "casey/just",
+  "commit": "388ec88f7afcfd76d1c31d494e0ba83b380c98b9",
+  "parent": "a74c305e4bc70cd5b974a958c860e4fdb8b6ae72",
+  "date": "2026-07-06",
+  "title": "Handle invalid shebang lines",
+  "pr": 3545,
+  "src_files": [
+    "src/error.rs",
+    "src/recipe.rs"
+  ],
+  "test_files": [
+    "tests/shebang.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

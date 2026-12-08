@@ -1,0 +1,23 @@
+{
+  "id": "just-3653ef518e",
+  "repo": "casey/just",
+  "commit": "3653ef518e792872d2c7dff9570c7772a3832b08",
+  "parent": "63148e914b8883f730fb34d0b934dea84dce204f",
+  "date": "2026-06-15",
+  "title": "Add `split()` function",
+  "pr": 3420,
+  "src_files": [
+    "src/evaluator.rs",
+    "src/function.rs",
+    "src/list_feature.rs",
+    "src/parser.rs"
+  ],
+  "test_files": [
+    "tests/lists.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

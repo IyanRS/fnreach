@@ -1,0 +1,26 @@
+{
+  "id": "just-a4d9c9afe7",
+  "repo": "casey/just",
+  "commit": "a4d9c9afe797406dab271ff1f6041183d2d8dc14",
+  "parent": "da59fed7d5db8c01055f32817ace383b6daf5379",
+  "date": "2026-11-01",
+  "title": "Serialize BLAKE3 hashes as hexadecimal",
+  "pr": 3765,
+  "src_files": [
+    "src/cache.rs",
+    "src/cache_key.rs",
+    "src/cache_output.rs",
+    "src/hash.rs",
+    "src/lib.rs"
+  ],
+  "test_files": [
+    "tests/cache.rs"
+  ],
+  "other_files": [],
+  "stratum": "5+",
+  "status": "valid",
+  "n_f2p": 1,
+  "n_p2p": 1858,
+  "reason": "",
+  "validate_seconds": 239
+}

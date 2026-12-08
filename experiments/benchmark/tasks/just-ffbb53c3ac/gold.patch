@@ -1,0 +1,17 @@
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index fea40fb9..2e05ad71 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -219,7 +219,11 @@ impl Subcommand {
+       if config.allow_missing
+         && matches!(
+           result,
+-          Err(Error::UnknownRecipe { .. } | Error::UnknownSubmodule { .. })
++          Err(
++            Error::ModuleAbsent { .. }
++              | Error::UnknownRecipe { .. }
++              | Error::UnknownSubmodule { .. }
++          )
+         )
+       {
+         return Ok(());

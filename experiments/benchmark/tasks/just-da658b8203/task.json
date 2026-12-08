@@ -1,0 +1,21 @@
+{
+  "id": "just-da658b8203",
+  "repo": "casey/just",
+  "commit": "da658b8203ef95e3c5e1384c831226f828dc234b",
+  "parent": "3095fc171a1369505e0c6a2fd30616e5ff46c139",
+  "date": "2026-09-25",
+  "title": "Complete arguments for `--clean` and `--list`",
+  "pr": 3716,
+  "src_files": [
+    "src/alias.rs",
+    "src/arguments.rs",
+    "src/completer.rs",
+    "src/justfile.rs"
+  ],
+  "test_files": [
+    "tests/completions.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

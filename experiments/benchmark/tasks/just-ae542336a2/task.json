@@ -1,0 +1,24 @@
+{
+  "id": "just-ae542336a2",
+  "repo": "casey/just",
+  "commit": "ae542336a2c41ed31005a67fe49c27545164904f",
+  "parent": "974724807a442547445c17ff5ba80322e2edf698",
+  "date": "2026-06-16",
+  "title": "Allow omitting `assert()` message",
+  "pr": 3423,
+  "src_files": [
+    "src/evaluator.rs",
+    "src/expression.rs",
+    "src/node.rs",
+    "src/parser.rs",
+    "src/references.rs"
+  ],
+  "test_files": [
+    "tests/assertions.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

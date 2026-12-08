@@ -1,0 +1,257 @@
+diff --git a/GRAMMAR.md b/GRAMMAR.md
+index 1d5fc6ec..89af9409 100644
+--- a/GRAMMAR.md
++++ b/GRAMMAR.md
+@@ -120,8 +120,9 @@ comparison    : conjunct '==' conjunct
+ conjunct      : 'if' expression '{' expression '}' ('else' '{' expression '}')?
+               | 'assert' '(' expression ',' expression ')'
+               | '/' expression
+-              | value '/' expression
+               | value '+' expression
++              | value '++' expression
++              | value '/' expression
+               | value
+ 
+ value         : '!' value
+diff --git a/README.md b/README.md
+index dce07aa4..8f84e798 100644
+--- a/README.md
++++ b/README.md
+@@ -1281,6 +1281,8 @@ Two lists of the same length are combined into a list containing the pairwise
+ concatenated elements of both operands. Combining two lists of different
+ lengths is an error.
+ 
++The `++` operator performs list concatenation.
++
+ ##### Booleans
+ 
+ The canonical boolean true value is the string `"true"`, and the canonical
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index f1d12276..35d516de 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -499,6 +499,17 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+         let rhs = self.evaluate_value(rhs)?;
+         lhs.apply(&rhs, ListOperator::Concatenate, *operator)
+       }
++      Expression::ListConcatenation { lhs, rhs, .. } => {
++        let lhs = self.evaluate_value(lhs)?;
++        let rhs = self.evaluate_value(rhs)?;
++        Ok(
++          lhs
++            .into_elements()
++            .into_iter()
++            .chain(rhs.into_elements())
++            .collect(),
++        )
++      }
+       Expression::Conditional {
+         condition,
+         then,
+diff --git a/src/expression.rs b/src/expression.rs
+index c147ec7f..3db885dc 100644
+--- a/src/expression.rs
++++ b/src/expression.rs
+@@ -62,6 +62,12 @@ pub(crate) enum Expression<'src> {
+     elements: Vec<Expression<'src>>,
+     open: Token<'src>,
+   },
++  /// `lhs ++ rhs`
++  ListConcatenation {
++    lhs: Box<Self>,
++    operator: Token<'src>,
++    rhs: Box<Self>,
++  },
+   /// `!operand`
+   Not { operand: Box<Self> },
+   /// `lhs || rhs`
+@@ -104,6 +110,7 @@ impl Display for Expression<'_> {
+       }
+       Self::Comparison { lhs, operator, rhs } => write!(f, "{lhs} {operator} {rhs}"),
+       Self::Concatenation { lhs, rhs, .. } => write!(f, "{lhs} + {rhs}"),
++      Self::ListConcatenation { lhs, rhs, .. } => write!(f, "{lhs} ++ {rhs}"),
+       Self::Conditional {
+         condition,
+         then,
+@@ -204,6 +211,13 @@ impl Serialize for Expression<'_> {
+         seq.serialize_element(rhs)?;
+         seq.end()
+       }
++      Self::ListConcatenation { lhs, rhs, .. } => {
++        let mut seq = serializer.serialize_seq(None)?;
++        seq.serialize_element("list-concatenate")?;
++        seq.serialize_element(lhs)?;
++        seq.serialize_element(rhs)?;
++        seq.end()
++      }
+       Self::Conditional {
+         condition,
+         then,
+diff --git a/src/lexer.rs b/src/lexer.rs
+index e12b38ee..cf24932f 100644
+--- a/src/lexer.rs
++++ b/src/lexer.rs
+@@ -478,7 +478,7 @@ impl<'src> Lexer<'src> {
+       '(' => self.lex_delimiter(ParenL),
+       ')' => self.lex_delimiter(ParenR),
+       '*' => self.lex_single(Asterisk),
+-      '+' => self.lex_single(Plus),
++      '+' => self.lex_choices('+', &[('+', PlusPlus)], Plus),
+       ',' => self.lex_single(Comma),
+       '/' => self.lex_single(Slash),
+       ':' => self.lex_colon(),
+@@ -1027,6 +1027,7 @@ mod tests {
+       ParenL => "(",
+       ParenR => ")",
+       Plus => "+",
++      PlusPlus => "++",
+       QuestionMark => "?",
+       Slash => "/",
+       Whitespace => " ",
+@@ -1148,6 +1149,12 @@ mod tests {
+     tokens: (AmpersandAmpersand),
+   }
+ 
++  test! {
++    name:   plus_plus,
++    text:   "++",
++    tokens: (PlusPlus),
++  }
++
+   test! {
+     name:   equals,
+     text:   "=",
+diff --git a/src/list_feature.rs b/src/list_feature.rs
+index 8a31d3dc..5fcc54c3 100644
+--- a/src/list_feature.rs
++++ b/src/list_feature.rs
+@@ -7,6 +7,7 @@ pub(crate) enum ListFeature {
+   Flag,
+   IfWithoutElse,
+   JoinListFunction,
++  ListConcatenationOperator,
+   ListLiteral,
+   LogicalOperator,
+   NegationOperator,
+@@ -27,6 +28,7 @@ impl ListFeature {
+       Self::ComparisonOperator
+       | Self::Flag
+       | Self::IfWithoutElse
++      | Self::ListConcatenationOperator
+       | Self::ListLiteral
+       | Self::LogicalOperator
+       | Self::NegationOperator
+@@ -43,6 +45,9 @@ impl Display for ListFeature {
+       Self::Flag => write!(f, "`flag` arguments require `set lists`"),
+       Self::IfWithoutElse => write!(f, "`if` without `else` requires `set lists`"),
+       Self::JoinListFunction => write!(f, "the `join_list()` function requires `set lists`"),
++      Self::ListConcatenationOperator => {
++        write!(f, "list concatenation operator `++` requires `set lists`")
++      }
+       Self::ListLiteral => write!(f, "list literals require `set lists`"),
+       Self::LogicalOperator => write!(f, "logical operators require `set lists`"),
+       Self::NegationOperator => write!(f, "negation operator requires `set lists`"),
+diff --git a/src/node.rs b/src/node.rs
+index 34302c12..2b4b7c9b 100644
+--- a/src/node.rs
++++ b/src/node.rs
+@@ -142,6 +142,9 @@ impl<'src> Node<'src> for Expression<'src> {
+         .push(lhs.tree())
+         .push(rhs.tree()),
+       Self::Concatenation { lhs, rhs, .. } => Tree::atom("+").push(lhs.tree()).push(rhs.tree()),
++      Self::ListConcatenation { lhs, rhs, .. } => {
++        Tree::atom("++").push(lhs.tree()).push(rhs.tree())
++      }
+       Self::Conditional {
+         condition,
+         then,
+diff --git a/src/parser.rs b/src/parser.rs
+index bc5f4860..b400d7d1 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -791,6 +791,11 @@ impl<'run, 'src> Parser<'run, 'src> {
+         let lhs = Some(Box::new(value));
+         let rhs = self.parse_conjunct()?.into();
+         Ok(Expression::Join { lhs, operator, rhs })
++      } else if let Some(operator) = self.accept(PlusPlus)? {
++        self.list_feature(ListFeature::ListConcatenationOperator, operator);
++        let lhs = value.into();
++        let rhs = self.parse_conjunct()?.into();
++        Ok(Expression::ListConcatenation { lhs, operator, rhs })
+       } else if let Some(operator) = self.accept(Plus)? {
+         let lhs = value.into();
+         let rhs = self.parse_conjunct()?.into();
+@@ -2021,6 +2026,12 @@ mod tests {
+     tree: (justfile (assignment x (+ a b))),
+   }
+ 
++  test! {
++    name: list_concatenation_single,
++    text: "x := a ++ b",
++    tree: (justfile (assignment x (++ a b))),
++  }
++
+   test! {
+     name: addition_chained,
+     text: "x := a + b + c",
+diff --git a/src/references.rs b/src/references.rs
+index ec793c04..958d1cb6 100644
+--- a/src/references.rs
++++ b/src/references.rs
+@@ -38,7 +38,9 @@ impl<'src> Iterator for References<'_, 'src> {
+             arguments: arguments.len(),
+           });
+         }
+-        Expression::Comparison { lhs, rhs, .. } | Expression::Concatenation { lhs, rhs, .. } => {
++        Expression::Comparison { lhs, rhs, .. }
++        | Expression::Concatenation { lhs, rhs, .. }
++        | Expression::ListConcatenation { lhs, rhs, .. } => {
+           self.stack.push(rhs);
+           self.stack.push(lhs);
+         }
+diff --git a/src/token_kind.rs b/src/token_kind.rs
+index cd222aac..5d2a6e20 100644
+--- a/src/token_kind.rs
++++ b/src/token_kind.rs
+@@ -37,6 +37,7 @@ pub(crate) enum TokenKind {
+   ParenL,
+   ParenR,
+   Plus,
++  PlusPlus,
+   QuestionMark,
+   Slash,
+   StringToken,
+@@ -85,6 +86,7 @@ impl Display for TokenKind {
+         ParenL => "'('",
+         ParenR => "')'",
+         Plus => "'+'",
++        PlusPlus => "'++'",
+         QuestionMark => "?",
+         Slash => "'/'",
+         StringToken => "string",
+diff --git a/src/tree.rs b/src/tree.rs
+index cd0e51f3..f296f68f 100644
+--- a/src/tree.rs
++++ b/src/tree.rs
+@@ -4,6 +4,10 @@ use {super::*, std::borrow::Cow};
+ /// Tree type, are only used in the Parser unit tests, providing a concise
+ /// notation for representing the expected results of parsing a given string.
+ macro_rules! tree {
++  { (++ $($child:tt)*) } => {
++    $crate::tree::Tree::atom("++")$(.push(tree!($child)))*
++  };
++
+   { ($($child:tt)*) } => {
+     $crate::tree::Tree::List(vec![$(tree!($child),)*])
+   };
+@@ -28,6 +32,10 @@ macro_rules! tree {
+     $crate::tree::Tree::atom("+")
+   };
+ 
++  { ++ } => {
++    $crate::tree::Tree::atom("++")
++  };
++
+   { * } => {
+     $crate::tree::Tree::atom("*")
+   };

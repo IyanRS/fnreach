@@ -1,0 +1,18 @@
+{
+  "id": "just-3095fc171a",
+  "repo": "casey/just",
+  "commit": "3095fc171a1369505e0c6a2fd30616e5ff46c139",
+  "parent": "1d3ddccda956cdcce24c104c14dddcb1a9f46cf3",
+  "date": "2026-09-25",
+  "title": "Use consistent spacing in `--usage` output",
+  "pr": 3715,
+  "src_files": [
+    "src/usage.rs"
+  ],
+  "test_files": [
+    "tests/usage.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

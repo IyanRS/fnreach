@@ -1,0 +1,14 @@
+diff --git a/src/recipe_resolver.rs b/src/recipe_resolver.rs
+index 5d731dec..2af6ff96 100644
+--- a/src/recipe_resolver.rs
++++ b/src/recipe_resolver.rs
+@@ -119,8 +119,7 @@ impl<'src: 'run, 'run> RecipeResolver<'src, 'run> {
+       Ok(Some(Resolution::Disabled(disabled.modules.clone())))
+     } else if stack.contains(&name) {
+       // recipe depends on itself
+-      let first = stack[0];
+-      stack.push(first);
++      stack.push(name);
+       Err(
+         dependency.recipe.last().error(CircularRecipeDependency {
+           recipe: recipe.name(),

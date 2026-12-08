@@ -1,0 +1,434 @@
+diff --git a/README.md b/README.md
+index b13e7082..fd415e56 100644
+--- a/README.md
++++ b/README.md
+@@ -1237,11 +1237,11 @@ evaluated.
+ #### Lists
+ 
+ The `lists` setting<sup>master</sup> allows values that are lists of strings.
+-It is currently unstable and will change in backwards incompatible ways.
++It is currently unstable and will change in backwards incompatible ways. This
++section documents changes in behavior when `set lists` is enabled.
+ 
+-Currently, the only place that lists of strings are produced are variadic
+-recipe parameters. Without `set lists`, they are joined into a single
+-space-separated string.
++Variadic recipe parameters are lists of strings instead of single
++space-separated strings.
+ 
+ The following functions apply to each list element individually:
+ 
+@@ -1250,11 +1250,23 @@ The following functions apply to each list element individually:
+ - `prepend()`
+ - `quote()`
+ 
+-Additionally, `append()` and `prepend()` do not split elements on whitespace
+-when `set lists` is set, and error if the first argument is not a single
++`append()` and `prepend()` do not split elements on whitespace and error if the
++first argument is not a single-element list.
++
++Each argument to a dependency binds to exactly one parameter, and supplying
++extra arguments to a variadic dependency is an error.
++
++A parameter evaluates to the default when the argument is an empty list.
++
++Passing an empty list to a non-`*` parameter without a default is an error.
++
++When `positional-arguments` is set, list arguments are space-joined unless they
++are variadic, in which case they are passed as one positional argument per
+ element.
+ 
+-For example, with `quote()`:
++##### Examples
++
++Each list element is `quote()`'ed separately:
+ 
+ ```just
+ set unstable
+@@ -1273,6 +1285,32 @@ baz bob
+ The return value of `quote(args)` is `'bar' 'baz bob'`, instead of
+ `'bar baz bob'`, as would be the case without `set lists`.
+ 
++Variadic positional arguments:
++
++```just
++set unstable
++set lists
++set positional-arguments
++
++foo *args: (bar args 'bob') (baz args)
++
++@bar first second:
++  echo first=$1
++  echo second=$2
++
++@baz *args:
++  echo '$1='$1
++  echo '$2='$2
++```
++
++```console
++$ just foo one two
++first=one two
++second=bob
++$1=one
++$2=two
++```
++
+ #### Positional Arguments
+ 
+ If `positional-arguments` is `true`, recipe arguments will be passed as
+diff --git a/src/error.rs b/src/error.rs
+index e7d482b3..bb4a76b9 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -99,6 +99,10 @@ pub(crate) enum Error<'src> {
+     editor: OsString,
+     status: ExitStatus,
+   },
++  EmptyListArgument {
++    parameter: &'src str,
++    recipe: &'src str,
++  },
+   EvalUnknownSubmodule {
+     component: String,
+     suggestion: Option<Suggestion<'src>>,
+@@ -601,6 +605,12 @@ impl ColorDisplay for Error<'_> {
+         let editor = editor.to_string_lossy();
+         write!(f, "editor `{editor}` failed: {status}")?;
+       }
++      EmptyListArgument { parameter, recipe } => {
++        write!(
++          f,
++          "recipe `{recipe}` parameter `{parameter}` requires at least one element but received an empty list"
++        )?;
++      }
+       EvalUnknownSubmodule { component, .. } => {
+         write!(f, "justfile does not contain submodule `{component}`")?;
+       }
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index d7e3f2e2..6db602e0 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -574,7 +574,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+   }
+ 
+   pub(crate) fn evaluate_parameters(
+-    arguments: &[Vec<String>],
++    arguments: &[Value],
+     context: &ExecutionContext<'src, 'run>,
+     is_dependency: bool,
+     parameters: &[Parameter<'src>],
+@@ -603,34 +603,32 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+       return Err(Error::internal("arguments do not match parameter count"));
+     }
+ 
+-    for (parameter, group) in parameters.iter().zip(arguments) {
+-      let value = if group.is_empty() {
++    for (parameter, argument) in parameters.iter().zip(arguments) {
++      let value = if argument.elements().is_empty() {
+         if let Some(ref default) = parameter.default {
+-          let value = evaluator.evaluate_value(default)?;
+-          positional.push(value.join().into_owned());
+-          value
++          evaluator.evaluate_value(default)?
+         } else if parameter.kind == ParameterKind::Star {
+           Value::new()
+         } else {
+-          return Err(Error::internal("missing parameter without default"));
++          return Err(Error::EmptyListArgument {
++            parameter: parameter.name.lexeme(),
++            recipe: recipe.name(),
++          });
+         }
+-      } else if parameter.kind.is_variadic() {
+-        positional.extend_from_slice(group);
+-        group.iter().cloned().collect()
+       } else {
+-        if group.len() != 1 {
+-          return Err(Error::internal(
+-            "multiple values for non-variadic parameter",
+-          ));
+-        }
+-        positional.push(group[0].clone());
+-        Value::from(group[0].clone())
++        argument.clone()
+       };
+ 
+       for element in value.elements() {
+         parameter.check_pattern_match(recipe, element)?;
+       }
+ 
++      if parameter.kind.is_variadic() {
++        positional.extend(value.elements().iter().cloned());
++      } else {
++        positional.push(value.join().into_owned());
++      }
++
+       let value = if context.module.settings.lists {
+         value
+       } else {
+diff --git a/src/invocation.rs b/src/invocation.rs
+index 9f26f2e7..60006864 100644
+--- a/src/invocation.rs
++++ b/src/invocation.rs
+@@ -2,6 +2,6 @@ use super::*;
+ 
+ #[derive(Debug, PartialEq)]
+ pub(crate) struct Invocation<'src, 'run> {
+-  pub(crate) arguments: Vec<Vec<String>>,
++  pub(crate) arguments: Vec<Value>,
+   pub(crate) recipe: &'run Recipe<'src>,
+ }
+diff --git a/src/invocation_parser.rs b/src/invocation_parser.rs
+index 9b05d18d..6e88b589 100644
+--- a/src/invocation_parser.rs
++++ b/src/invocation_parser.rs
+@@ -73,7 +73,7 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+       recipe
+     };
+ 
+-    let mut arguments = vec![Vec::<String>::new(); recipe.parameters.len()];
++    let mut arguments = vec![Value::new(); recipe.parameters.len()];
+ 
+     let long = recipe
+       .parameters
+@@ -181,7 +181,7 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+           break;
+         };
+         let group = &mut arguments[index];
+-        group.push((*argument).into());
++        group.push(argument);
+         if !recipe.parameters[index].kind.is_variadic() {
+           positional_index += 1;
+         }
+@@ -236,8 +236,8 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+     }
+ 
+     for (group, parameter) in arguments.iter().zip(&recipe.parameters) {
+-      for argument in group {
+-        parameter.check_pattern_match(recipe, argument)?;
++      for element in group.elements() {
++        parameter.check_pattern_match(recipe, element)?;
+       }
+     }
+ 
+@@ -360,7 +360,7 @@ mod tests {
+ 
+     assert_eq!(invocations.len(), 1);
+     assert_eq!(invocations[0].recipe.recipe_path().to_string(), "foo");
+-    assert_eq!(invocations[0].arguments, vec![vec![String::from("baz")]]);
++    assert_eq!(invocations[0].arguments, vec![Value::from("baz")]);
+   }
+ 
+   #[test]
+@@ -590,20 +590,16 @@ BAZ +Z:
+ 
+     assert_eq!(invocations.len(), 3);
+     assert_eq!(invocations[0].recipe.recipe_path().to_string(), "BAR");
+-    assert_eq!(invocations[0].arguments, vec![vec![String::from("0")]]);
++    assert_eq!(invocations[0].arguments, vec![Value::from("0")]);
+     assert_eq!(invocations[1].recipe.recipe_path().to_string(), "FOO");
+     assert_eq!(
+       invocations[1].arguments,
+-      vec![vec![String::from("1")], vec![String::from("2")]]
++      vec![Value::from("1"), Value::from("2")]
+     );
+     assert_eq!(invocations[2].recipe.recipe_path().to_string(), "BAZ");
+     assert_eq!(
+       invocations[2].arguments,
+-      vec![vec![
+-        String::from("3"),
+-        String::from("4"),
+-        String::from("5")
+-      ]]
++      vec![["3", "4", "5"].into_iter().map(String::from).collect()]
+     );
+   }
+ 
+@@ -621,7 +617,7 @@ foo bar:
+ 
+     assert_eq!(invocations.len(), 1);
+     assert_eq!(invocations[0].recipe.recipe_path().to_string(), "foo");
+-    assert_eq!(invocations[0].arguments, vec![vec![String::from("baz")]]);
++    assert_eq!(invocations[0].arguments, vec![Value::from("baz")]);
+   }
+ 
+   #[test]
+@@ -640,7 +636,7 @@ foo baz bar:
+     assert_eq!(invocations[0].recipe.recipe_path().to_string(), "foo");
+     assert_eq!(
+       invocations[0].arguments,
+-      vec![vec![String::from("qux")], vec![String::from("baz")]]
++      vec![Value::from("qux"), Value::from("baz")]
+     );
+   }
+ 
+@@ -660,7 +656,7 @@ foo baz qux='qux' bar='bar':
+     assert_eq!(invocations[0].recipe.recipe_path().to_string(), "foo");
+     assert_eq!(
+       invocations[0].arguments,
+-      vec![vec![String::from("--bar")], Vec::new(), Vec::new()]
++      vec![Value::from("--bar"), Value::new(), Value::new()]
+     );
+   }
+ 
+diff --git a/src/justfile.rs b/src/justfile.rs
+index 32c84985..4c7c4c5f 100644
+--- a/src/justfile.rs
++++ b/src/justfile.rs
+@@ -438,7 +438,7 @@ impl<'src> Justfile<'src> {
+   }
+ 
+   fn run_recipe(
+-    arguments: &[Vec<String>],
++    arguments: &[Value],
+     config: &Config,
+     is_dependency: bool,
+     overrides: &HashMap<Number, String>,
+@@ -536,11 +536,23 @@ impl<'src> Justfile<'src> {
+     for Dependency { recipe, arguments } in dependencies {
+       let mut grouped = Vec::new();
+       for group in arguments {
+-        let evaluated_group = group
+-          .iter()
+-          .map(|argument| evaluator.evaluate_string(argument))
+-          .collect::<RunResult<Vec<String>>>()?;
+-        grouped.push(evaluated_group);
++        let value = if context.module.settings.lists {
++          match group.as_slice() {
++            [] => Value::new(),
++            [argument] => evaluator.evaluate_value(argument)?,
++            _ => {
++              return Err(Error::internal(
++                "multiple arguments grouped to one parameter with lists setting",
++              ));
++            }
++          }
++        } else {
++          group
++            .iter()
++            .map(|argument| evaluator.evaluate_string(argument))
++            .collect::<RunResult<Value>>()?
++        };
++        grouped.push(value);
+       }
+       evaluated.push((recipe, grouped));
+     }
+diff --git a/src/ran.rs b/src/ran.rs
+index fe5a4f83..eee234ee 100644
+--- a/src/ran.rs
++++ b/src/ran.rs
+@@ -1,10 +1,10 @@
+ use super::*;
+ 
+ #[derive(Default)]
+-pub(crate) struct Ran(Mutex<BTreeMap<Modulepath, BTreeMap<Vec<Vec<String>>, Arc<Mutex<bool>>>>>);
++pub(crate) struct Ran(Mutex<BTreeMap<Modulepath, BTreeMap<Vec<Value>, Arc<Mutex<bool>>>>>);
+ 
+ impl Ran {
+-  pub(crate) fn mutex(&self, recipe: &Recipe, arguments: &[Vec<String>]) -> Arc<Mutex<bool>> {
++  pub(crate) fn mutex(&self, recipe: &Recipe, arguments: &[Value]) -> Arc<Mutex<bool>> {
+     self
+       .0
+       .lock()
+diff --git a/src/recipe.rs b/src/recipe.rs
+index c36df1cc..71040fa4 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -83,25 +83,26 @@ impl<'src> Recipe<'src> {
+     self.recipe_path().to_string().replace("::", " ")
+   }
+ 
+-  pub(crate) fn argument_range(&self) -> RangeInclusive<usize> {
+-    self.min_arguments()..=self.max_arguments()
++  pub(crate) fn argument_range(&self, settings: &Settings) -> RangeInclusive<usize> {
++    self.min_arguments()..=self.max_arguments(settings)
+   }
+ 
+   pub(crate) fn group_arguments(
+     &self,
+     arguments: &[Expression<'src>],
++    settings: &Settings,
+   ) -> Vec<Vec<Expression<'src>>> {
+     let mut groups = Vec::new();
+     let mut rest = arguments;
+ 
+     for parameter in &self.parameters {
+-      let group = if parameter.kind.is_variadic() {
++      let group = if parameter.kind.is_variadic() && !settings.lists {
+         mem::take(&mut rest).into()
+       } else if let Some(argument) = rest.first() {
+         rest = &rest[1..];
+         vec![argument.clone()]
+       } else {
+-        debug_assert!(parameter.default.is_some());
++        debug_assert!(parameter.default.is_some() || parameter.kind == ParameterKind::Star);
+         Vec::new()
+       };
+ 
+@@ -115,8 +116,8 @@ impl<'src> Recipe<'src> {
+     self.parameters.iter().filter(|p| p.is_required()).count()
+   }
+ 
+-  pub(crate) fn max_arguments(&self) -> usize {
+-    if self.parameters.iter().any(|p| p.kind.is_variadic()) {
++  pub(crate) fn max_arguments(&self, settings: &Settings) -> usize {
++    if !settings.lists && self.parameters.iter().any(|p| p.kind.is_variadic()) {
+       usize::MAX - 1
+     } else {
+       self.parameters.len()
+diff --git a/src/unresolved_recipe.rs b/src/unresolved_recipe.rs
+index eae174e5..f8d9ea3e 100644
+--- a/src/unresolved_recipe.rs
++++ b/src/unresolved_recipe.rs
+@@ -85,7 +85,7 @@ impl<'src> UnresolvedRecipe<'src> {
+     for (unresolved, resolved) in self.dependencies.iter().zip(&resolved) {
+       assert_eq!(unresolved.recipe.last().lexeme(), resolved.name.lexeme());
+       if !resolved
+-        .argument_range()
++        .argument_range(settings)
+         .contains(&unresolved.arguments.len())
+       {
+         return Err(unresolved.recipe.last().error(
+@@ -93,7 +93,7 @@ impl<'src> UnresolvedRecipe<'src> {
+             dependency: unresolved.recipe.clone(),
+             found: unresolved.arguments.len(),
+             min: resolved.min_arguments(),
+-            max: resolved.max_arguments(),
++            max: resolved.max_arguments(settings),
+           },
+         ));
+       }
+@@ -104,7 +104,7 @@ impl<'src> UnresolvedRecipe<'src> {
+       .into_iter()
+       .zip(resolved)
+       .map(|(unresolved, resolved)| Dependency {
+-        arguments: resolved.group_arguments(&unresolved.arguments),
++        arguments: resolved.group_arguments(&unresolved.arguments, settings),
+         recipe: resolved,
+       })
+       .collect();
+diff --git a/src/value.rs b/src/value.rs
+index 9e78d8bc..7538843c 100644
+--- a/src/value.rs
++++ b/src/value.rs
+@@ -1,6 +1,6 @@
+ use super::*;
+ 
+-#[derive(Clone, Debug, Default, PartialEq)]
++#[derive(Clone, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+ pub(crate) struct Value {
+   elements: Vec<String>,
+ }
+@@ -14,6 +14,10 @@ impl Value {
+     &self.elements
+   }
+ 
++  pub(crate) fn push(&mut self, element: &str) {
++    self.elements.push(element.into());
++  }
++
+   pub(crate) fn join(&self) -> Cow<'_, str> {
+     match self.elements.as_slice() {
+       [element] => Cow::Borrowed(element),

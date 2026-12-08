@@ -1,0 +1,24 @@
+{
+  "id": "just-69cd91dc61",
+  "repo": "casey/just",
+  "commit": "69cd91dc61ef9f2a0f7b817c4a75fcd2d8154699",
+  "parent": "85109a1197fdd194f10b302daa3e58d16b6c09a8",
+  "date": "2026-06-13",
+  "title": "Allow stable calls to user-defined functions that shadow unstable functions",
+  "pr": 3395,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/ast.rs",
+    "src/lib.rs",
+    "src/parser.rs",
+    "src/restricted_function.rs"
+  ],
+  "test_files": [
+    "tests/function_definitions.rs"
+  ],
+  "other_files": [
+    "examples/rule124.just"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

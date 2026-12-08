@@ -1,0 +1,237 @@
+diff --git a/README.md b/README.md
+index f773bebe..774c43f4 100644
+--- a/README.md
++++ b/README.md
+@@ -1493,6 +1493,9 @@ baz:
+   sleep 1
+ ```
+ 
++The number of simultaneously running recipes may be limited with the `--jobs`
++option<sup>master</sup>.
++
+ GNU `parallel` may be used to run recipe lines concurrently:
+ 
+ ```just
+diff --git a/src/arguments.rs b/src/arguments.rs
+index d1700d28..00da69c0 100644
+--- a/src/arguments.rs
++++ b/src/arguments.rs
+@@ -191,6 +191,13 @@ pub struct Arguments {
+     long
+   )]
+   pub(crate) indentation: Option<Indentation>,
++  #[arg(
++    env = "JUST_JOBS",
++    help = "Run at most <N> recipes simultaneously with the [parallel] attribute",
++    long,
++    value_name = "N"
++  )]
++  pub(crate) jobs: Option<NonZeroU64>,
+   #[arg(
+     add = ArgValueCompleter::new(PathCompleter::file()),
+     env = "JUST_JUSTFILE",
+diff --git a/src/config.rs b/src/config.rs
+index 771e5dce..b6e4a5ff 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -20,6 +20,7 @@ pub(crate) struct Config {
+   pub(crate) highlight: bool,
+   pub(crate) indentation: Option<Indentation>,
+   pub(crate) invocation_directory: PathBuf,
++  pub(crate) jobs: Option<NonZeroU64>,
+   pub(crate) justfile_names: Option<Vec<String>>,
+   pub(crate) list_heading: String,
+   pub(crate) list_prefix: String,
+@@ -66,6 +67,7 @@ impl Config {
+       highlight: true,
+       indentation: None,
+       invocation_directory: env::current_dir().context(config_error::CurrentDir)?,
++      jobs: None,
+       justfile_names: None,
+       list_heading: Arguments::DEFAULT_LIST_HEADING.into(),
+       list_prefix: Arguments::DEFAULT_LIST_PREFIX.into(),
+@@ -342,6 +344,7 @@ impl Config {
+       highlight: !arguments.no_highlight,
+       indentation: arguments.indentation,
+       invocation_directory,
++      jobs: arguments.jobs,
+       justfile_names: arguments.justfile_names,
+       list_heading: arguments.list_heading,
+       list_prefix: arguments.list_prefix,
+diff --git a/src/justfile.rs b/src/justfile.rs
+index 2eb1efcf..d659a8b5 100644
+--- a/src/justfile.rs
++++ b/src/justfile.rs
+@@ -227,6 +227,7 @@ impl<'src> Justfile<'src> {
+ 
+         let ran = Ran::new();
+         let cache = Cache::new(search);
++        let jobs = Semaphore::new(config.jobs.unwrap_or(NonZeroU64::MAX));
+         for invocation in invocations {
+           Self::run_recipe(
+             &invocation.arguments,
+@@ -238,6 +239,7 @@ impl<'src> Justfile<'src> {
+             &scopes,
+             search,
+             &cache,
++            &jobs,
+           )?;
+         }
+ 
+@@ -460,6 +462,7 @@ impl<'src> Justfile<'src> {
+     scopes: &Scopes<'src, '_>,
+     search: &Search,
+     cache: &Cache,
++    jobs: &Semaphore,
+   ) -> RunResult<'src> {
+     let mutex = ran.mutex(recipe, arguments);
+ 
+@@ -511,9 +514,18 @@ impl<'src> Justfile<'src> {
+       scopes,
+       search,
+       cache,
++      jobs,
+     )?;
+ 
+-    recipe.run(&context, &env, is_dependency, &positional, &scope, cache)?;
++    recipe.run(
++      &context,
++      &env,
++      is_dependency,
++      &positional,
++      &scope,
++      cache,
++      jobs,
++    )?;
+ 
+     Self::run_dependencies(
+       config,
+@@ -526,6 +538,7 @@ impl<'src> Justfile<'src> {
+       scopes,
+       search,
+       cache,
++      jobs,
+     )?;
+ 
+     *guard = true;
+@@ -544,6 +557,7 @@ impl<'src> Justfile<'src> {
+     scopes: &Scopes<'src, 'run>,
+     search: &Search,
+     cache: &Cache,
++    jobs: &Semaphore,
+   ) -> RunResult<'src> {
+     if context.config.no_dependencies {
+       return Ok(());
+@@ -590,7 +604,7 @@ impl<'src> Justfile<'src> {
+         for (recipe, arguments) in evaluated {
+           handles.push(thread_scope.spawn(move || {
+             Self::run_recipe(
+-              &arguments, config, true, overrides, ran, recipe, scopes, search, cache,
++              &arguments, config, true, overrides, ran, recipe, scopes, search, cache, jobs,
+             )
+           }));
+         }
+@@ -604,7 +618,7 @@ impl<'src> Justfile<'src> {
+     } else {
+       for (recipe, arguments) in evaluated {
+         Self::run_recipe(
+-          &arguments, config, true, overrides, ran, recipe, scopes, search, cache,
++          &arguments, config, true, overrides, ran, recipe, scopes, search, cache, jobs,
+         )?;
+       }
+     }
+diff --git a/src/lib.rs b/src/lib.rs
+index cb9161fe..87c968e4 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -99,6 +99,7 @@ pub(crate) use {
+     search::Search,
+     search_config::SearchConfig,
+     search_error::SearchError,
++    semaphore::Semaphore,
+     set::Set,
+     setting::Setting,
+     settings::Settings,
+@@ -159,14 +160,14 @@ pub(crate) use {
+     io::{self, Sink, Write},
+     iter::{self, FromIterator},
+     mem,
+-    num::ParseIntError,
++    num::{NonZeroU64, ParseIntError},
+     ops::Deref,
+     ops::{Index, RangeInclusive},
+     path::{self, Component, Path, PathBuf},
+     process::{self, Command, ExitStatus, Stdio},
+     slice,
+     str::{self, Chars, FromStr},
+-    sync::{Arc, LazyLock, Mutex, MutexGuard},
++    sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard},
+     thread,
+     time::Instant,
+     vec,
+@@ -313,6 +314,7 @@ mod scope;
+ mod search;
+ mod search_config;
+ mod search_error;
++mod semaphore;
+ mod set;
+ mod setting;
+ mod settings;
+diff --git a/src/recipe.rs b/src/recipe.rs
+index 45b87898..3b654045 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -208,7 +208,10 @@ impl<'src> Recipe<'src> {
+     positional: &[String],
+     scope: &Scope<'src, 'run>,
+     cache: &Cache,
++    jobs: &Semaphore,
+   ) -> RunResult<'src> {
++    let _guard = jobs.acquire();
++
+     let color = context.config.color.stderr().banner();
+     let prefix = color.prefix();
+     let suffix = color.suffix();
+diff --git a/src/semaphore.rs b/src/semaphore.rs
+new file mode 100644
+index 00000000..1058888c
+--- /dev/null
++++ b/src/semaphore.rs
+@@ -0,0 +1,37 @@
++use super::*;
++
++pub(crate) struct Semaphore(Condvar, Mutex<u64>);
++
++pub(crate) struct Guard<'a>(&'a Semaphore);
++
++impl Drop for Guard<'_> {
++  fn drop(&mut self) {
++    *self.0.mutex().lock().unwrap() += 1;
++    self.0.condvar().notify_one();
++  }
++}
++
++impl Semaphore {
++  pub(crate) fn new(resource: NonZeroU64) -> Self {
++    Self(Condvar::new(), Mutex::new(resource.into()))
++  }
++
++  fn condvar(&self) -> &Condvar {
++    &self.0
++  }
++
++  fn mutex(&self) -> &Mutex<u64> {
++    &self.1
++  }
++
++  pub(crate) fn acquire(&self) -> Guard {
++    let mut count = self
++      .condvar()
++      .wait_while(self.mutex().lock().unwrap(), |count| *count == 0)
++      .unwrap();
++
++    *count -= 1;
++
++    Guard(self)
++  }
++}

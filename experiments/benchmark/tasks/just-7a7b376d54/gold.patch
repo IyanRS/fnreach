@@ -1,0 +1,19 @@
+diff --git a/src/justfile.rs b/src/justfile.rs
+index e5f90b0d..f79e9e16 100644
+--- a/src/justfile.rs
++++ b/src/justfile.rs
+@@ -501,7 +501,13 @@ impl<'src> Justfile<'src> {
+ 
+     let scope = outer.child();
+ 
+-    let mut evaluator = Evaluator::new(&context, BTreeMap::new(), true, Some(recipe.name), &scope);
++    let mut evaluator = Evaluator::new(
++      &context,
++      BTreeMap::new(),
++      is_dependency,
++      Some(recipe.name),
++      &scope,
++    );
+ 
+     if !config.yes && !recipe.confirm(&mut evaluator)? {
+       return Err(Error::NotConfirmed {

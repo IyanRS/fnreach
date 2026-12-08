@@ -1,0 +1,22 @@
+{
+  "id": "just-553d95cdab",
+  "repo": "casey/just",
+  "commit": "553d95cdab791e1b6b070c154b390e54b706f8a8",
+  "parent": "64a5f04b9dc68cdb2de29690a62269c7d2002b92",
+  "date": "2026-06-27",
+  "title": "Allow combining short options",
+  "pr": 3490,
+  "src_files": [
+    "src/error.rs",
+    "src/invocation_parser.rs",
+    "src/switch.rs"
+  ],
+  "test_files": [
+    "tests/options.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

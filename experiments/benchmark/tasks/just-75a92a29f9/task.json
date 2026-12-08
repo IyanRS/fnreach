@@ -1,0 +1,23 @@
+{
+  "id": "just-75a92a29f9",
+  "repo": "casey/just",
+  "commit": "75a92a29f965a20e05f16421e9f79590a148463b",
+  "parent": "4262e30920dbee4c26ee7bd2a7e80f43ae74f66f",
+  "date": "2026-06-26",
+  "title": "Default `[arg(short)]` to first character of parameter name",
+  "pr": 3486,
+  "src_files": [
+    "src/attribute.rs",
+    "src/parser.rs"
+  ],
+  "test_files": [
+    "tests/arg_attribute.rs",
+    "tests/format.rs",
+    "tests/options.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

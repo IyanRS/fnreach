@@ -1,0 +1,18 @@
+{
+  "id": "just-8159bb64a5",
+  "repo": "casey/just",
+  "commit": "8159bb64a5fae0317f4628ad876c2bfae2694978",
+  "parent": "f0462fc51d24c11bc1e1955da3abfa5887d37428",
+  "date": "2026-07-11",
+  "title": "Don't execute dotenv commands during dry run",
+  "pr": 3644,
+  "src_files": [
+    "src/load_dotenv.rs"
+  ],
+  "test_files": [
+    "tests/dotenv.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

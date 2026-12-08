@@ -1,0 +1,20 @@
+{
+  "id": "just-2a46415622",
+  "repo": "casey/just",
+  "commit": "2a464156222fbc6edd1e6497f1e303a00060cc3e",
+  "parent": "b37224e5fc793eff755ce319a6df805ead967dae",
+  "date": "2026-07-06",
+  "title": "Error on end-of-file after backslash",
+  "pr": 3538,
+  "src_files": [
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/lexer.rs"
+  ],
+  "test_files": [
+    "tests/parser.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

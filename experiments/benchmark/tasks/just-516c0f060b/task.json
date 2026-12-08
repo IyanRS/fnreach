@@ -1,0 +1,18 @@
+{
+  "id": "just-516c0f060b",
+  "repo": "casey/just",
+  "commit": "516c0f060b98fa317afcd4752bd1fcb9e0f104c1",
+  "parent": "1d92214f819422c67cdc91a882097d3722dfc0f3",
+  "date": "2026-06-22",
+  "title": "Clear signal handler when infallible line catches signal",
+  "pr": 3444,
+  "src_files": [
+    "src/recipe.rs"
+  ],
+  "test_files": [
+    "tests/signals.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

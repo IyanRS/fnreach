@@ -1,0 +1,179 @@
+diff --git a/README.md b/README.md
+index bd4ad511..53bf71c0 100644
+--- a/README.md
++++ b/README.md
+@@ -1302,8 +1302,13 @@ containing its literal representation. Brackets are used for empty and
+ multi-element lists, e.g., `"[]"` and `"["foo", "bar"]"`, but not
+ single-element lists, e.g., `"foo"`.
+ 
+-A `join_list(value)` function is available for joining the elements of `value`
+-into a space-separated string.
++A `join_list(value, separator)` function is available for joining the elements
++of `value` into a single string. Elements are joined with `separator`, or with
++a single space if `separator` is omitted.
++
++A `split(string, separator)` function is available for splitting `string` into
++a list on each occurrence of `separator`. If `separator` is omitted, `string`
++is split on whitespace, with leading and trailing whitespace trimmed.
+ 
+ The functions `is_dependency()`, `path_exists()`, and `semver_matches()` return
+ the canonical booleans.
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index e671fdcb..443cff78 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -401,6 +401,24 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+         };
+         f(context!(), &a, b.as_ref())
+       }
++      Function::BinaryOptToValue(f) => {
++        let a = self.evaluate_string(&arguments[0], StringContext::Function(name))?;
++        let b = if arguments.len() > 1 {
++          Some(self.evaluate_string(&arguments[1], StringContext::Function(name))?)
++        } else {
++          None
++        };
++        f(context!(), &a, b.as_deref())
++      }
++      Function::BinaryOptValueStrToValue(f) => {
++        let a = self.evaluate_value(&arguments[0])?;
++        let b = if arguments.len() > 1 {
++          Some(self.evaluate_string(&arguments[1], StringContext::Function(name))?)
++        } else {
++          None
++        };
++        f(context!(), &a, b.as_deref())
++      }
+     }
+     .map_err(|message| Error::FunctionCall {
+       function: name,
+diff --git a/src/function.rs b/src/function.rs
+index 1c7c8826..e3516cf4 100644
+--- a/src/function.rs
++++ b/src/function.rs
+@@ -16,8 +16,10 @@ pub(crate) enum Function {
+   UnaryPlus(fn(Context, &str, &[String]) -> StringResult),
+   UnaryToValue(fn(Context, &str) -> ValueResult),
+   Binary(fn(Context, &str, &str) -> StringResult),
+-  BinaryStrValue(fn(Context, &str, &Value) -> ValueResult),
++  BinaryOptToValue(fn(Context, &str, Option<&str>) -> ValueResult),
++  BinaryOptValueStrToValue(fn(Context, &Value, Option<&str>) -> ValueResult),
+   BinaryPlus(fn(Context, &str, &str, &[String]) -> StringResult),
++  BinaryStrValue(fn(Context, &str, &Value) -> ValueResult),
+   BinaryToValue(fn(Context, &str, &str) -> ValueResult),
+   Ternary(fn(Context, &str, &str, &str) -> StringResult),
+   ValueNullary(fn(Context) -> ValueResult),
+@@ -31,7 +33,7 @@ impl Function {
+     match *self {
+       Nullary(_) | ValueNullary(_) => 0..=0,
+       Unary(_) | ValueUnary(_) | UnaryMap(_) | UnaryToValue(_) => 1..=1,
+-      ValueBinaryOpt(_) => 1..=2,
++      ValueBinaryOpt(_) | BinaryOptToValue(_) | BinaryOptValueStrToValue(_) => 1..=2,
+       UnaryPlus(_) => 1..=usize::MAX,
+       Binary(_) | BinaryStrValue(_) | ValueBinary(_) | BinaryToValue(_) => 2..=2,
+       BinaryPlus(_) => 2..=usize::MAX,
+@@ -89,7 +91,7 @@ pub(crate) fn get(name: &str) -> Option<Function> {
+     "invocation_directory_native" => Nullary(invocation_directory_native),
+     "is_dependency" => ValueNullary(is_dependency),
+     "join" => BinaryPlus(join),
+-    "join_list" => ValueUnary(join_list),
++    "join_list" => BinaryOptValueStrToValue(join_list),
+     "just_executable" => Nullary(just_executable),
+     "just_pid" => Nullary(just_pid),
+     "justfile" => Nullary(justfile),
+@@ -123,6 +125,7 @@ pub(crate) fn get(name: &str) -> Option<Function> {
+     "snakecase" => Unary(snakecase),
+     "source_directory" => Nullary(source_directory),
+     "source_file" => Nullary(source_file),
++    "split" => BinaryOptToValue(split),
+     "style" => Unary(style),
+     "titlecase" => Unary(titlecase),
+     "trim" => Unary(trim),
+@@ -441,8 +444,8 @@ fn join(_context: Context, base: &str, with: &str, and: &[String]) -> StringResu
+   Ok(result.to_string())
+ }
+ 
+-fn join_list(_context: Context, value: &Value) -> ValueResult {
+-  Ok(value.join().into())
++fn join_list(_context: Context, value: &Value, separator: Option<&str>) -> ValueResult {
++  Ok(value.elements().join(separator.unwrap_or(" ")).into())
+ }
+ 
+ fn just_executable(_context: Context) -> StringResult {
+@@ -691,6 +694,14 @@ fn source_file(context: Context) -> StringResult {
+     })
+ }
+ 
++fn split(_context: Context, s: &str, separator: Option<&str>) -> ValueResult {
++  Ok(if let Some(separator) = separator {
++    s.split(separator).map(str::to_string).collect()
++  } else {
++    s.split_whitespace().map(str::to_string).collect()
++  })
++}
++
+ fn style(context: Context, s: &str) -> StringResult {
+   match s {
+     "command" => Ok(
+diff --git a/src/list_feature.rs b/src/list_feature.rs
+index e4db27d3..8a31d3dc 100644
+--- a/src/list_feature.rs
++++ b/src/list_feature.rs
+@@ -12,15 +12,18 @@ pub(crate) enum ListFeature {
+   NegationOperator,
+   NonComparisonCondition,
+   ShowFunction,
++  SplitFunction,
+   WhichFunction,
+ }
+ 
+ impl ListFeature {
+   pub(crate) fn function(self) -> bool {
+     match self {
+-      Self::BoolFunction | Self::JoinListFunction | Self::ShowFunction | Self::WhichFunction => {
+-        true
+-      }
++      Self::BoolFunction
++      | Self::JoinListFunction
++      | Self::ShowFunction
++      | Self::SplitFunction
++      | Self::WhichFunction => true,
+       Self::ComparisonOperator
+       | Self::Flag
+       | Self::IfWithoutElse
+@@ -48,6 +51,7 @@ impl Display for ListFeature {
+         "`if` and `assert` conditions other than comparisons require `set lists`"
+       ),
+       Self::ShowFunction => write!(f, "the `show()` function requires `set lists`"),
++      Self::SplitFunction => write!(f, "the `split()` function requires `set lists`"),
+       Self::WhichFunction => write!(f, "the `which()` function requires `set lists`"),
+     }
+   }
+diff --git a/src/parser.rs b/src/parser.rs
+index d4349e38..a83f0059 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -953,16 +953,19 @@ impl<'run, 'src> Parser<'run, 'src> {
+           let arguments = self.parse_sequence()?;
+           match name.lexeme() {
+             "bool" => {
+-              self.list_feature(ListFeature::BoolFunction, name.token);
++              self.list_feature(ListFeature::BoolFunction, *name);
+             }
+             "join_list" => {
+-              self.list_feature(ListFeature::JoinListFunction, name.token);
++              self.list_feature(ListFeature::JoinListFunction, *name);
+             }
+             "show" => {
+-              self.list_feature(ListFeature::ShowFunction, name.token);
++              self.list_feature(ListFeature::ShowFunction, *name);
++            }
++            "split" => {
++              self.list_feature(ListFeature::SplitFunction, *name);
+             }
+             "which" => {
+-              self.list_feature(ListFeature::WhichFunction, name.token);
++              self.list_feature(ListFeature::WhichFunction, *name);
+             }
+             _ => {}
+           }

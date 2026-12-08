@@ -1,0 +1,660 @@
+diff --git a/README.md b/README.md
+index a1ac0f0b..6a3e37cf 100644
+--- a/README.md
++++ b/README.md
+@@ -1682,12 +1682,16 @@ Available recipes:
+ This is useful for helper recipes which are only meant to be used as
+ dependencies of other recipes.
+ 
+-### Enabling and Disabling Recipes
++### Enabling and Disabling Items
+ 
+-The `[linux]`, `[macos]`, `[unix]`, and `[windows]` attributes<sup>1.8.0</sup>
+-are configuration attributes. By default, recipes are always enabled. A recipe
+-with one or more configuration attributes will only be enabled when one or more
+-of those configurations is active.
++The `[android]`, `[dragonfly]`, `[freebsd]`, `[linux]`, `[macos]`, `[netbsd]`,
++`[openbsd]`, `[unix]`, and `[windows]` attributes are conditional attributes.
++By default, items are always enabled. An item with one or more conditional
++attributes will only be enabled when one or more of those conditional
++attributes is active.
++
++The conditional attributes originally applied only to recipes, but may now be
++applied to all top-level items<sup>master</sup>.
+ 
+ This can be used to write `justfile`s that behave differently depending on
+ which operating system they run on. The `run` recipe in this `justfile` will
+@@ -1706,6 +1710,16 @@ run:
+   main.exe
+ ```
+ 
++Similarly, a setting can be made conditional on the current operating system:
++
++```just
++[unix]
++set shell := ['sh', '-cu']
++
++[windows]
++set shell := ['cmd', '/c']
++```
++
+ ### Allow Duplicate Recipes
+ 
+ If `allow-duplicate-recipes` is set to `true`, defining multiple recipes with
+@@ -4666,7 +4680,7 @@ change their behavior.
+ | Name | Type | Description |
+ |------|------|-------------|
+ | `[arg(ARG, help="HELP")]`<sup>1.46.0</sup> | recipe | Print help string `HELP` for `ARG` in usage messages. May be a const expression<sup>1.55.0</sup>. |
+-| `[arg(ARG, long="LONG")]`<sup>1.46.0</sup> | recipe | Require values of argument `ARG` to be passed as `--LONG` option. If the parameter is variadic, the option is repeatable<sup1.55.0master</sup>. |
++| `[arg(ARG, long="LONG")]`<sup>1.46.0</sup> | recipe | Require values of argument `ARG` to be passed as `--LONG` option. If the parameter is variadic, the option is repeatable<sup>1.55.0master</sup>. |
+ | `[arg(ARG, pattern="PATTERN")]`<sup>1.45.0</sup> | recipe | Require values of argument `ARG` to match regular expression `PATTERN`. May be a const expression<sup>1.55.0</sup>. |
+ | `[arg(ARG, short="S")]`<sup>1.46.0</sup> | recipe | Require values of argument `ARG` to be passed as short `-S` option. If the parameter is variadic, the option is repeatable<sup>1.55.0</sup>. |
+ | `[arg(ARG, value=VALUE)]`<sup>1.46.0</sup> | recipe | Makes option `ARG` a flag which does not take a value. |
+@@ -4676,29 +4690,29 @@ change their behavior.
+ | `[continue(SIGNALS)]`<sup>1.54.0</sup> | recipe | Continue execution normally if a command is interrupted by any of `SIGNALS` and exits successfully. Defaults to `SIGINT`. |
+ | `[default]`<sup>1.43.0</sup> | recipe | Use recipe as module's default recipe. |
+ | `[doc(DOC)]`<sup>1.27.0</sup> | module, recipe | Set recipe or module's [documentation comment](#documentation-comments) to `DOC`. |
+-| `[dragonfly]`<sup>1.47.0</sup> | recipe | Enable recipe on DragonFly BSD. |
++| `[dragonfly]`<sup>1.47.0</sup> | any<sup>master</sup> | Enable item on DragonFly BSD. |
+ | `[env(NAME, VALUE)]` <sup>1.47.0</sup> | recipe | Set environment variable `NAME` to `VALUE` for recipe. `NAME` and `VALUE` may be expressions<sup>1.51.0</sup>. |
+ | `[extension(EXT)]`<sup>1.32.0</sup> | recipe | Set shebang recipe script's file extension to `EXT`. `EXT` should include a period if one is desired. |
+ | `[exit-message]`<sup>1.39.0</sup> | recipe | Print error message if recipe fails regardless of `set no-exit-message`. |
+-| `[freebsd]`<sup>1.47.0</sup> | recipe | Enable recipe on FreeBSD. |
++| `[freebsd]`<sup>1.47.0</sup> | any<sup>master</sup> | Enable item on FreeBSD. |
+ | `[group(NAME)]`<sup>1.27.0</sup> | module, recipe | Put recipe or module in [group](#groups) `NAME`. |
+-| `[android]`<sup>1.50.0</sup> | recipe | Enable recipe on Android. |
+-| `[linux]`<sup>1.8.0</sup> | recipe | Enable recipe on Linux. |
+-| `[macos]`<sup>1.8.0</sup> | recipe | Enable recipe on macOS. |
++| `[android]`<sup>1.50.0</sup> | any<sup>master</sup> | Enable item on Android. |
++| `[linux]`<sup>1.8.0</sup> | any<sup>master</sup> | Enable item on Linux. |
++| `[macos]`<sup>1.8.0</sup> | any<sup>master</sup> | Enable item on macOS. |
+ | `[metadata(METADATA)]`<sup>1.42.0</sup> | recipe | Attach `METADATA` to recipe. |
+-| `[netbsd]`<sup>1.47.0</sup> | recipe | Enable recipe on NetBSD. |
++| `[netbsd]`<sup>1.47.0</sup> | any<sup>master</sup> | Enable item on NetBSD. |
+ | `[no-cd]`<sup>1.9.0</sup> | recipe | Don't change directory before executing recipe. |
+ | `[no-exit-message]`<sup>1.7.0</sup> | recipe | Don't print an error message if recipe fails. |
+ | `[no-quiet]`<sup>1.23.0</sup> | recipe | Override globally quiet recipes and always echo out the recipe. |
+-| `[openbsd]`<sup>1.38.0</sup> | recipe | Enable recipe on OpenBSD. |
++| `[openbsd]`<sup>1.38.0</sup> | any<sup>master</sup> | Enable item on OpenBSD. |
+ | `[parallel]`<sup>1.42.0</sup> | recipe | Run this recipe's dependencies in parallel. |
+ | `[positional-arguments]`<sup>1.29.0</sup> | recipe | Turn on [positional arguments](#positional-arguments) for this recipe. |
+ | `[private]`<sup>1.10.0</sup> | alias, recipe | Make recipe, alias, or variable private. See [Private Recipes](#private-recipes). |
+ | `[script(COMMAND)]`<sup>1.32.0</sup> | recipe | Execute recipe as a script interpreted by `COMMAND`. See [script recipes](#script-recipes) for more details. |
+ | `[script]`<sup>1.33.0</sup> | recipe | Execute recipe as script. See [script recipes](#script-recipes) for more details. |
+ | `[shell]`<sup>1.52.0</sup> | recipe | Execute recipe as a shell recipe, overriding `set default-script`. |
+-| `[unix]`<sup>1.8.0</sup> | recipe | Enable recipe on unixes. (Includes macOS). |
+-| `[windows]`<sup>1.8.0</sup> | recipe | Enable recipe on Windows. |
++| `[unix]`<sup>1.8.0</sup> | any<sup>master</sup> | Enable item on unixes. (Includes macOS). |
++| `[windows]`<sup>1.8.0</sup> | any<sup>master</sup> | Enable item on Windows. |
+ | `[working-directory(PATH)]`<sup>1.38.0</sup> | recipe | Set recipe working directory. `PATH` may be an expression<sup>1.51.0</sup> whose value is relative or absolute. If relative, it is interpreted relative to the default working directory. |
+ 
+ A recipe can have multiple attributes, either on multiple lines:
+diff --git a/src/analyzer.rs b/src/analyzer.rs
+index 8e394b3a..a7f26f8c 100644
+--- a/src/analyzer.rs
++++ b/src/analyzer.rs
+@@ -59,9 +59,13 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+       list_features.extend(&ast.list_features);
+ 
+       for item in &ast.items {
++        if !item.is_enabled() {
++          continue;
++        }
++
+         match item {
+           Item::Alias(alias) => {
+-            Self::define(&mut definitions, alias.name, "alias", false)?;
++            Self::define(&mut definitions, alias.name, ItemKind::Alias, false)?;
+             self.aliases.insert(alias.clone());
+           }
+           Item::Assignment(assignment) => {
+@@ -87,7 +91,7 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+             ..
+           } => {
+             if let Some(absolute) = absolute {
+-              Self::define(&mut definitions, *name, "module", false)?;
++              Self::define(&mut definitions, *name, ItemKind::Module, false)?;
+               self.modules.insert(Self::analyze(
+                 asts,
+                 config,
+@@ -106,12 +110,10 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+           }
+           Item::Newline => {}
+           Item::Recipe(recipe) => {
+-            if recipe.enabled() {
+-              Self::analyze_recipe(recipe)?;
+-              self.recipes.push(recipe);
+-            }
++            Self::analyze_recipe(recipe)?;
++            self.recipes.push(recipe);
+           }
+-          Item::Set(set) => {
++          Item::Setting(set) => {
+             self.analyze_set(set)?;
+             self.sets.insert(set.clone());
+           }
+@@ -161,8 +163,8 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+       let name = function.name.lexeme();
+       if let Some(first) = functions.get(name) {
+         return Err(function.name.error(Redefinition {
+-          first_type: "function",
+-          second_type: "function",
++          first_type: ItemKind::Function,
++          second_type: ItemKind::Function,
+           name,
+           first: first.name.line,
+         }));
+@@ -269,7 +271,7 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+       Self::define(
+         &mut definitions,
+         recipe.name,
+-        "recipe",
++        ItemKind::Recipe,
+         settings.allow_duplicate_recipes,
+       )?;
+ 
+@@ -430,9 +432,9 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+   }
+ 
+   fn define(
+-    definitions: &mut HashMap<&'src str, (&'static str, Name<'src>)>,
++    definitions: &mut HashMap<&'src str, (ItemKind, Name<'src>)>,
+     name: Name<'src>,
+-    second_type: &'static str,
++    second_type: ItemKind,
+     duplicates_allowed: bool,
+   ) -> CompileResult<'src> {
+     if let Some((first_type, original)) = definitions.get(name.lexeme())
+@@ -550,8 +552,8 @@ mod tests {
+     column: 6,
+     width: 3,
+     kind: Redefinition {
+-      first_type: "alias",
+-      second_type: "alias",
++      first_type: ItemKind::Alias,
++      second_type: ItemKind::Alias,
+       name: "foo",
+       first: 0,
+     },
+@@ -588,8 +590,8 @@ mod tests {
+     column: 0,
+     width: 3,
+     kind: Redefinition {
+-      first_type: "alias",
+-      second_type: "recipe",
++      first_type: ItemKind::Alias,
++      second_type: ItemKind::Recipe,
+       name: "foo",
+       first: 2,
+     },
+@@ -603,8 +605,8 @@ mod tests {
+     column: 6,
+     width: 3,
+     kind: Redefinition {
+-      first_type: "recipe",
+-      second_type: "alias",
++      first_type: ItemKind::Recipe,
++      second_type: ItemKind::Alias,
+       name: "foo",
+       first: 0,
+     },
+@@ -647,7 +649,12 @@ mod tests {
+     line:   2,
+     column: 0,
+     width:  1,
+-    kind:   Redefinition { first_type: "recipe", second_type: "recipe", name: "a", first: 0 },
++    kind:   Redefinition {
++      first: 0,
++      first_type: ItemKind::Recipe,
++      name: "a",
++      second_type: ItemKind::Recipe,
++    },
+   }
+ 
+   analysis_error! {
+diff --git a/src/attribute.rs b/src/attribute.rs
+index b7d4c22c..9200c131 100644
+--- a/src/attribute.rs
++++ b/src/attribute.rs
+@@ -73,6 +73,21 @@ impl AttributeKind {
+     matches!(self, Self::Arg | Self::Cache)
+   }
+ 
++  pub(crate) fn is_enabler(self) -> bool {
++    matches!(
++      self,
++      Self::Android
++        | Self::Dragonfly
++        | Self::Freebsd
++        | Self::Linux
++        | Self::Macos
++        | Self::Netbsd
++        | Self::Openbsd
++        | Self::Unix
++        | Self::Windows
++    )
++  }
++
+   fn argument_range(self) -> RangeInclusive<usize> {
+     match self {
+       Self::Android
+diff --git a/src/attribute_set.rs b/src/attribute_set.rs
+index 75b84d8c..d638f3e5 100644
+--- a/src/attribute_set.rs
++++ b/src/attribute_set.rs
+@@ -12,6 +12,37 @@ impl<'src> AttributeSet<'src> {
+     self.0.keys().any(|attribute| attribute.kind() == kind)
+   }
+ 
++  pub(crate) fn is_enabled(&self) -> bool {
++    let android = self.contains(AttributeKind::Android);
++    let dragonfly = self.contains(AttributeKind::Dragonfly);
++    let freebsd = self.contains(AttributeKind::Freebsd);
++    let linux = self.contains(AttributeKind::Linux);
++    let macos = self.contains(AttributeKind::Macos);
++    let netbsd = self.contains(AttributeKind::Netbsd);
++    let openbsd = self.contains(AttributeKind::Openbsd);
++    let unix = self.contains(AttributeKind::Unix);
++    let windows = self.contains(AttributeKind::Windows);
++
++    (!windows
++      && !linux
++      && !macos
++      && !openbsd
++      && !freebsd
++      && !dragonfly
++      && !netbsd
++      && !unix
++      && !android)
++      || (cfg!(target_os = "android") && android)
++      || (cfg!(target_os = "dragonfly") && dragonfly)
++      || (cfg!(target_os = "freebsd") && freebsd)
++      || (cfg!(target_os = "linux") && linux)
++      || (cfg!(target_os = "macos") && macos)
++      || (cfg!(target_os = "netbsd") && netbsd)
++      || (cfg!(target_os = "openbsd") && openbsd)
++      || (cfg!(unix) && unix)
++      || (cfg!(windows) && windows)
++  }
++
+   pub(crate) fn get(&self, kind: AttributeKind) -> Option<&Attribute<'src>> {
+     self.0.keys().find(|attribute| attribute.kind() == kind)
+   }
+@@ -52,12 +83,24 @@ impl<'src> AttributeSet<'src> {
+ 
+   pub(crate) fn ensure_valid_attributes(
+     &self,
+-    item_kind: &'static str,
++    item_kind: ItemKind,
+     item_token: Token<'src>,
+-    valid: &[AttributeKind],
+   ) -> Result<(), CompileError<'src>> {
++    let valid = match item_kind {
++      ItemKind::Alias | ItemKind::Assignment => [AttributeKind::Private].as_slice(),
++      ItemKind::Comment | ItemKind::Newline => unreachable!(),
++      ItemKind::Function | ItemKind::Import | ItemKind::Setting | ItemKind::Unexport => &[],
++      ItemKind::Module => &[
++        AttributeKind::Doc,
++        AttributeKind::Group,
++        AttributeKind::Private,
++      ],
++      ItemKind::Recipe => return Ok(()),
++    };
++
+     for attribute in self.0.keys() {
+-      if !valid.contains(&attribute.kind()) {
++      let kind = attribute.kind();
++      if !kind.is_enabler() && !valid.contains(&kind) {
+         return Err(item_token.error(CompileErrorKind::InvalidAttribute {
+           item_kind,
+           item_name: item_token.lexeme(),
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index 1dcc0700..1adda016 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -348,7 +348,7 @@ impl Display for CompileError<'_> {
+             f,
+             "{first_type} `{name}` defined on line {} is redefined as {} {second_type} on line {}",
+             first.ordinal(),
+-            if *second_type == "alias" { "an" } else { "a" },
++            second_type.article(),
+             self.token.line.ordinal(),
+           )
+         }
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index cb8694b1..1448cc42 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -116,7 +116,7 @@ pub(crate) enum CompileErrorKind<'src> {
+     message: String,
+   },
+   InvalidAttribute {
+-    item_kind: &'static str,
++    item_kind: ItemKind,
+     item_name: &'src str,
+     attribute: Box<Attribute<'src>>,
+   },
+@@ -166,9 +166,9 @@ pub(crate) enum CompileErrorKind<'src> {
+   ParsingRecursionDepthExceeded,
+   Redefinition {
+     first: usize,
+-    first_type: &'static str,
++    first_type: ItemKind,
+     name: &'src str,
+-    second_type: &'static str,
++    second_type: ItemKind,
+   },
+   RequiredParameterFollowsDefaultParameter {
+     parameter: &'src str,
+diff --git a/src/compiler.rs b/src/compiler.rs
+index e52c0dc8..0576d306 100644
+--- a/src/compiler.rs
++++ b/src/compiler.rs
+@@ -27,6 +27,10 @@ impl Compiler {
+       paths.insert(current.path.clone(), relative.into());
+ 
+       for item in &mut ast.items {
++        if !item.is_enabled() {
++          continue;
++        }
++
+         match item {
+           Item::Module {
+             absolute,
+diff --git a/src/item.rs b/src/item.rs
+index 44e9ddec..969074e2 100644
+--- a/src/item.rs
++++ b/src/item.rs
+@@ -1,7 +1,10 @@
+ use super::*;
+ 
+ /// A single top-level item
+-#[derive(Debug, Clone)]
++#[derive(Debug, Clone, EnumDiscriminants)]
++#[strum_discriminants(name(ItemKind))]
++#[strum_discriminants(derive(IntoStaticStr))]
++#[strum_discriminants(strum(serialize_all = "kebab-case"))]
+ pub(crate) enum Item<'src> {
+   Alias(Alias<'src, Namepath<'src>>),
+   Assignment(Assignment<'src>),
+@@ -23,7 +26,7 @@ pub(crate) enum Item<'src> {
+   },
+   Newline,
+   Recipe(UnresolvedRecipe<'src>),
+-  Set(Set<'src>),
++  Setting(Set<'src>),
+   Unexport {
+     attributes: AttributeSet<'src>,
+     name: Name<'src>,
+@@ -41,10 +44,14 @@ impl<'src> Item<'src> {
+       | Self::Module { attributes, .. }
+       | Self::Unexport { attributes, .. } => Some(attributes),
+       Self::Recipe(recipe) => Some(&recipe.attributes),
+-      Self::Set(set) => Some(&set.attributes),
++      Self::Setting(set) => Some(&set.attributes),
+     }
+   }
+ 
++  pub(crate) fn is_enabled(&self) -> bool {
++    self.attributes().is_none_or(AttributeSet::is_enabled)
++  }
++
+   fn doc_comment(&self) -> Option<&str> {
+     match self {
+       Self::Module {
+@@ -127,8 +134,32 @@ impl ColorDisplay for Item<'_> {
+       }
+       Self::Newline => Ok(()),
+       Self::Recipe(recipe) => write!(f, "{}", recipe.color_display(color)),
+-      Self::Set(set) => write!(f, "{set}"),
++      Self::Setting(set) => write!(f, "{set}"),
+       Self::Unexport { name, .. } => write!(f, "unexport {name}"),
+     }
+   }
+ }
++
++impl ItemKind {
++  pub(crate) fn article(self) -> &'static str {
++    match self {
++      Self::Alias | Self::Assignment | Self::Import | Self::Unexport => "an",
++      Self::Comment
++      | Self::Function
++      | Self::Module
++      | Self::Newline
++      | Self::Recipe
++      | Self::Setting => "a",
++    }
++  }
++
++  fn name(self) -> &'static str {
++    self.into()
++  }
++}
++
++impl Display for ItemKind {
++  fn fmt(&self, f: &mut Formatter) -> fmt::Result {
++    write!(f, "{}", self.name())
++  }
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index 8019659f..0bf01916 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -59,7 +59,7 @@ pub(crate) use {
+     interpreter::Interpreter,
+     invocation::Invocation,
+     invocation_parser::InvocationParser,
+-    item::Item,
++    item::{Item, ItemKind},
+     justfile::Justfile,
+     keyed::Keyed,
+     keyword::Keyword,
+diff --git a/src/node.rs b/src/node.rs
+index 1d6746dd..540854d7 100644
+--- a/src/node.rs
++++ b/src/node.rs
+@@ -69,7 +69,7 @@ impl<'src> Node<'src> for Item<'src> {
+         tree
+       }
+       Self::Recipe(recipe) => recipe.tree(),
+-      Self::Set(set) => set.tree(),
++      Self::Setting(set) => set.tree(),
+       Self::Unexport { name, .. } => {
+         let mut unexport = Tree::atom(Keyword::Unexport.lexeme());
+         unexport.push_mut(name.lexeme().replace('-', "_"));
+diff --git a/src/parser.rs b/src/parser.rs
+index c2f842d4..765c75f9 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -531,10 +531,9 @@ impl<'run, 'src> Parser<'run, 'src> {
+         Some(Keyword::Unexport) if self.line_is(&[Identifier, Identifier]) => {
+           self.presume_keyword(Keyword::Unexport)?;
+           let name = self.parse_name()?;
+-          Item::Unexport {
+-            attributes: AttributeSet::new(),
+-            name,
+-          }
++          let attributes = take_attributes();
++          attributes.ensure_valid_attributes(ItemKind::Unexport, *name)?;
++          Item::Unexport { attributes, name }
+         }
+         Some(Keyword::Import)
+           if self.next_are(&[Identifier, Identifier, StringToken])
+@@ -544,9 +543,11 @@ impl<'run, 'src> Parser<'run, 'src> {
+           self.presume_keyword(Keyword::Import)?;
+           let optional = self.accepted(QuestionMark)?;
+           let relative = self.parse_string_literal()?;
++          let attributes = take_attributes();
++          attributes.ensure_valid_attributes(ItemKind::Import, relative.token)?;
+           Item::Import {
+             absolute: None,
+-            attributes: AttributeSet::new(),
++            attributes,
+             optional,
+             relative,
+           }
+@@ -571,15 +572,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+ 
+           let attributes = take_attributes();
+ 
+-          attributes.ensure_valid_attributes(
+-            "module",
+-            *name,
+-            &[
+-              AttributeKind::Doc,
+-              AttributeKind::Group,
+-              AttributeKind::Private,
+-            ],
+-          )?;
++          attributes.ensure_valid_attributes(ItemKind::Module, *name)?;
+ 
+           let doc = self.take_doc_comment(&attributes);
+ 
+@@ -596,11 +589,11 @@ impl<'run, 'src> Parser<'run, 'src> {
+           if self.next_are(&[Identifier, Identifier, ColonEquals])
+             || self.line_is(&[Identifier, Identifier]) =>
+         {
+-          Item::Set(self.parse_set()?)
++          Item::Setting(self.parse_set(take_attributes())?)
+         }
+         _ => {
+           if self.next_are(&[Identifier, ParenL]) {
+-            Item::Function(self.parse_function_definition()?)
++            Item::Function(self.parse_function_definition(take_attributes())?)
+           } else if self.next_are(&[Identifier, ColonEquals]) {
+             Item::Assignment(self.parse_assignment(take_attributes(), false, false)?)
+           } else {
+@@ -624,7 +617,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+     self.presume_any(&[Equals, ColonEquals])?;
+     let target = self.parse_namepath()?;
+ 
+-    attributes.ensure_valid_attributes("alias", *name, &[AttributeKind::Private])?;
++    attributes.ensure_valid_attributes(ItemKind::Alias, *name)?;
+ 
+     Ok(Alias {
+       attributes,
+@@ -633,13 +626,18 @@ impl<'run, 'src> Parser<'run, 'src> {
+     })
+   }
+ 
+-  fn parse_function_definition(&mut self) -> CompileResult<'src, FunctionDefinition<'src>> {
++  fn parse_function_definition(
++    &mut self,
++    attributes: AttributeSet<'src>,
++  ) -> CompileResult<'src, FunctionDefinition<'src>> {
+     self
+       .unstable_features
+       .insert(UnstableFeature::UserDefinedFunctions);
+ 
+     let name = self.parse_name()?;
+ 
++    attributes.ensure_valid_attributes(ItemKind::Function, *name)?;
++
+     self.presume(ParenL)?;
+ 
+     let mut parameters = Vec::new();
+@@ -657,7 +655,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+     let body = self.parse_expression()?;
+ 
+     Ok(FunctionDefinition {
+-      attributes: AttributeSet::new(),
++      attributes,
+       body,
+       name,
+       parameters,
+@@ -675,7 +673,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+     self.presume(ColonEquals)?;
+     let value = self.parse_expression()?;
+ 
+-    attributes.ensure_valid_attributes("assignment", *name, &[AttributeKind::Private])?;
++    attributes.ensure_valid_attributes(ItemKind::Assignment, *name)?;
+ 
+     let private = attributes.private();
+ 
+@@ -1234,6 +1232,8 @@ impl<'run, 'src> Parser<'run, 'src> {
+   ) -> CompileResult<'src, UnresolvedRecipe<'src>> {
+     let name = self.parse_name()?;
+ 
++    attributes.ensure_valid_attributes(ItemKind::Recipe, *name)?;
++
+     let mut positional = Vec::new();
+ 
+     let mut longs = HashSet::new();
+@@ -1533,7 +1533,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+   }
+ 
+   /// Parse a setting
+-  fn parse_set(&mut self) -> CompileResult<'src, Set<'src>> {
++  fn parse_set(&mut self, attributes: AttributeSet<'src>) -> CompileResult<'src, Set<'src>> {
+     self.presume_keyword(Keyword::Set)?;
+     let name = Name::from_identifier(self.presume(Identifier)?);
+     let lexeme = name.lexeme();
+@@ -1543,6 +1543,8 @@ impl<'run, 'src> Parser<'run, 'src> {
+       }));
+     };
+ 
++    attributes.ensure_valid_attributes(ItemKind::Setting, *name)?;
++
+     let set_bool = match keyword {
+       Keyword::AllowDuplicateRecipes => {
+         Some(Setting::AllowDuplicateRecipes(self.parse_set_bool()?))
+@@ -1575,7 +1577,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+ 
+     if let Some(value) = set_bool {
+       return Ok(Set {
+-        attributes: AttributeSet::new(),
++        attributes,
+         name,
+         value,
+       });
+@@ -1628,7 +1630,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+ 
+     if let Some(value) = set_value {
+       return Ok(Set {
+-        attributes: AttributeSet::new(),
++        attributes,
+         name,
+         value,
+       });
+diff --git a/src/recipe.rs b/src/recipe.rs
+index d0817ce0..45b87898 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -26,37 +26,6 @@ pub(crate) struct Recipe<'src, D = Dependency<'src>> {
+ }
+ 
+ impl<'src, D> Recipe<'src, D> {
+-  pub(crate) fn enabled(&self) -> bool {
+-    let android = self.attributes.contains(AttributeKind::Android);
+-    let dragonfly = self.attributes.contains(AttributeKind::Dragonfly);
+-    let freebsd = self.attributes.contains(AttributeKind::Freebsd);
+-    let linux = self.attributes.contains(AttributeKind::Linux);
+-    let macos = self.attributes.contains(AttributeKind::Macos);
+-    let netbsd = self.attributes.contains(AttributeKind::Netbsd);
+-    let openbsd = self.attributes.contains(AttributeKind::Openbsd);
+-    let unix = self.attributes.contains(AttributeKind::Unix);
+-    let windows = self.attributes.contains(AttributeKind::Windows);
+-
+-    (!windows
+-      && !linux
+-      && !macos
+-      && !openbsd
+-      && !freebsd
+-      && !dragonfly
+-      && !netbsd
+-      && !unix
+-      && !android)
+-      || (cfg!(target_os = "android") && android)
+-      || (cfg!(target_os = "dragonfly") && dragonfly)
+-      || (cfg!(target_os = "freebsd") && freebsd)
+-      || (cfg!(target_os = "linux") && linux)
+-      || (cfg!(target_os = "macos") && macos)
+-      || (cfg!(target_os = "netbsd") && netbsd)
+-      || (cfg!(target_os = "openbsd") && openbsd)
+-      || (cfg!(unix) && unix)
+-      || (cfg!(windows) && windows)
+-  }
+-
+   pub(crate) fn is_script(&self, settings: &Settings) -> bool {
+     if self.attributes.contains(AttributeKind::Shell) {
+       false

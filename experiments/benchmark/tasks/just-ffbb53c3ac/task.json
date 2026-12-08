@@ -1,0 +1,18 @@
+{
+  "id": "just-ffbb53c3ac",
+  "repo": "casey/just",
+  "commit": "ffbb53c3ac2bfd4df0019168c5c104331e33823b",
+  "parent": "606ea9cb091f9f91a1e5e135ecf408f3ffb7314c",
+  "date": "2026-07-11",
+  "title": "Ignore absent optional modules under `--allow-missing`",
+  "pr": 3601,
+  "src_files": [
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/allow_missing.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

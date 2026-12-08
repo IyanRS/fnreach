@@ -1,0 +1,29 @@
+{
+  "id": "just-ab475b4d97",
+  "repo": "casey/just",
+  "commit": "ab475b4d975b81e77720a51b5537fb9a9b0d9d6e",
+  "parent": "c2f8e8a6863825fefc2e69fc4d5332f6d02c9f21",
+  "date": "2026-06-15",
+  "title": "Make `+` and `/` work with lists",
+  "pr": 3415,
+  "src_files": [
+    "src/error.rs",
+    "src/evaluator.rs",
+    "src/expression.rs",
+    "src/lib.rs",
+    "src/list_operator.rs",
+    "src/node.rs",
+    "src/parser.rs",
+    "src/references.rs",
+    "src/string_context.rs",
+    "src/value.rs"
+  ],
+  "test_files": [
+    "tests/lists.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

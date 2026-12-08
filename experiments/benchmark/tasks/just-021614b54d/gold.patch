@@ -1,0 +1,13 @@
+diff --git a/src/command_ext.rs b/src/command_ext.rs
+index 188e2c8a..0a97e4e7 100644
+--- a/src/command_ext.rs
++++ b/src/command_ext.rs
+@@ -49,7 +49,7 @@ impl CommandExt for Command {
+     }
+ 
+     for binding in scope.bindings() {
+-      if binding.export || (settings.export && !binding.prelude) {
++      if (binding.export || (settings.export && !binding.prelude)) && !binding.value.is_empty() {
+         self.env(binding.name.lexeme(), &*binding.value.join());
+       }
+     }

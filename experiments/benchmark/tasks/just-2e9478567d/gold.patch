@@ -1,0 +1,159 @@
+diff --git a/src/attribute.rs b/src/attribute.rs
+index c88b2a3d..c5675477 100644
+--- a/src/attribute.rs
++++ b/src/attribute.rs
+@@ -38,6 +38,7 @@ pub(crate) enum Attribute<'src> {
+     value: Option<Expression<'src>>,
+   },
+   Cache {
++    environment: Option<Expression<'src>>,
+     extra: Option<Expression<'src>>,
+     inputs: Option<Expression<'src>>,
+     outputs: Option<Expression<'src>>,
+@@ -228,6 +229,8 @@ impl<'src> Attribute<'src> {
+       AttributeKind::Arg => Self::new_arg(name, arguments, &mut keyword_arguments)?,
+       AttributeKind::Android => Self::Android,
+       AttributeKind::Cache => Self::Cache {
++        environment: Self::remove_required(&mut keyword_arguments, "environment")?
++          .map(|(_key, expression)| expression),
+         extra: Self::remove_required(&mut keyword_arguments, "extra")?
+           .map(|(_key, expression)| expression),
+         inputs: Self::remove_required(&mut keyword_arguments, "inputs")?
+@@ -602,11 +605,15 @@ impl Display for Attribute<'_> {
+       | Self::Unix
+       | Self::Windows => {}
+       Self::Cache {
++        environment,
+         extra,
+         inputs,
+         outputs,
+       } => {
+         let mut arguments = Vec::new();
++        if let Some(environment) = environment {
++          arguments.push(format!("environment={environment}"));
++        }
+         if let Some(extra) = extra {
+           arguments.push(format!("extra={extra}"));
+         }
+diff --git a/src/cache_key.rs b/src/cache_key.rs
+index 9639eb78..c5e4f193 100644
+--- a/src/cache_key.rs
++++ b/src/cache_key.rs
+@@ -3,7 +3,7 @@ use super::*;
+ #[derive(Serialize)]
+ pub(crate) struct CacheKey<'a> {
+   pub(crate) body: &'a [String],
+-  pub(crate) environment: &'a Environment,
++  pub(crate) environment: BTreeMap<String, Option<String>>,
+   pub(crate) executor: &'a Executor<'a>,
+   pub(crate) extension: Option<&'a str>,
+   pub(crate) extra: Option<Value>,
+diff --git a/src/error.rs b/src/error.rs
+index 91176964..f2ba895d 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -145,6 +145,10 @@ pub(crate) enum Error<'src> {
+     parameter: &'src str,
+     recipe: &'src str,
+   },
++  EnvVarUnicode {
++    name: String,
++    value: OsString,
++  },
+   EvalUnknownSubmodule {
+     component: String,
+     suggestion: Option<Suggestion<'src>>,
+@@ -772,6 +776,13 @@ impl ColorDisplay for Error<'_> {
+         let editor = editor.to_string_lossy();
+         write!(f, "editor `{editor}` failed: {status}")?;
+       }
++      EnvVarUnicode { name, value } => {
++        write!(
++          f,
++          "environment variable `{name}` not unicode: `{}`",
++          value.to_string_lossy(),
++        )?;
++      }
+       EmptyListArgument { parameter, recipe } => {
+         write!(
+           f,
+diff --git a/src/recipe.rs b/src/recipe.rs
+index b0238821..345b4aca 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -568,6 +568,7 @@ impl<'src> Recipe<'src> {
+ 
+     let (cache_lock, outputs) = if !config.no_cache
+       && let Some(Attribute::Cache {
++        environment: environment_attribute,
+         extra,
+         inputs,
+         outputs,
+@@ -578,6 +579,35 @@ impl<'src> Recipe<'src> {
+         None => env::current_dir().map_err(|source| Error::CurrentDirectory { source })?,
+       };
+ 
++      let environment_attribute = environment_attribute
++        .as_ref()
++        .map(|environment| evaluator.evaluate_value(environment))
++        .transpose()?;
++
++      let environment = if let Some(names) = environment_attribute {
++        let mut variables = BTreeMap::new();
++
++        for name in names {
++          let value = if let Some(value) = environment.variables.get(&name) {
++            value.clone()
++          } else {
++            match env::var(&name) {
++              Err(env::VarError::NotPresent) => None,
++              Err(env::VarError::NotUnicode(value)) => {
++                return Err(Error::EnvVarUnicode { name, value });
++              }
++              Ok(value) => Some(value),
++            }
++          };
++
++          variables.insert(name, value);
++        }
++
++        variables
++      } else {
++        environment.variables.clone()
++      };
++
+       let extra = extra
+         .as_ref()
+         .map(|extra| evaluator.evaluate_value(extra))
+@@ -608,7 +638,7 @@ impl<'src> Recipe<'src> {
+ 
+       let key = CacheKey {
+         body: &evaluated_lines,
+-        environment: &environment,
++        environment,
+         executor: &executor,
+         extension,
+         extra,
+diff --git a/src/unresolved_recipe.rs b/src/unresolved_recipe.rs
+index 38afd26e..a59fe5e6 100644
+--- a/src/unresolved_recipe.rs
++++ b/src/unresolved_recipe.rs
+@@ -75,10 +75,18 @@ impl<'src> UnresolvedRecipe<'src> {
+             }
+           }
+           Attribute::Cache {
++            environment,
+             extra,
+             inputs,
+             outputs,
+           } => {
++            if let Some(environment) = environment {
++              variable_resolver.resolve_expression(
++                environment,
++                &parameters,
++                &mut variable_references,
++              )?;
++            }
+             if let Some(extra) = extra {
+               variable_resolver.resolve_expression(extra, &parameters, &mut variable_references)?;
+             }

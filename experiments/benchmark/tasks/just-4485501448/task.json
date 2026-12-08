@@ -1,0 +1,23 @@
+{
+  "id": "just-4485501448",
+  "repo": "casey/just",
+  "commit": "4485501448e5716fc0d5724281e2f5503ca88d55",
+  "parent": "caa961eb24e990cb6404f96e68291cfe91e96b19",
+  "date": "2026-06-22",
+  "title": "Add extra user-supplied cache key",
+  "pr": 3456,
+  "src_files": [
+    "src/attribute.rs",
+    "src/cache_key.rs",
+    "src/recipe.rs"
+  ],
+  "test_files": [
+    "tests/attributes.rs",
+    "tests/cache.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

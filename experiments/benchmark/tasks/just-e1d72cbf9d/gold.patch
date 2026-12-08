@@ -1,0 +1,394 @@
+diff --git a/README.md b/README.md
+index 64e5c72f..7dcb8d88 100644
+--- a/README.md
++++ b/README.md
+@@ -932,6 +932,19 @@ test +FLAGS='-q':
+   cargo test {{FLAGS}}
+ ```
+ 
++The number of arguments a variadic parameter accepts may be limited with the
++`[arg(ARG, max=MAX)]` attribute<sup>master</sup>, which requires lists to be
++enabled:
++
++```just
++set unstable
++set lists
++
++[arg('FILES', max='2')]
++backup +FILES:
++  scp {{FILES}} me@server.com:
++```
++
+ `{{…}}` substitutions may need to be quoted if they contain spaces. For
+ example, if you have the following recipe:
+ 
+@@ -2197,6 +2210,9 @@ once, assigning the list of passed values to the parameter. When combined with
+ `flag` or `value=VALUE`, `"true"` or `VALUE`, respectively, are repeated for
+ each occurance of the flag.
+ 
++The `[arg(max=MAX)]` attribute<sup>master</sup> can be used to limit the number
++of times an option or flag may be passed.
++
+ The value of `[arg(help)]` may be a list, in which case the help string is the
+ elements of the list joined with spaces. If the list is empty, the argument has
+ no help string.
+@@ -4683,6 +4699,7 @@ change their behavior.
+ |------|------|-------------|
+ | `[arg(ARG, help="HELP")]`<sup>1.46.0</sup> | recipe | Print help string `HELP` for `ARG` in usage messages. May be a const expression<sup>1.55.0</sup>. |
+ | `[arg(ARG, long="LONG")]`<sup>1.46.0</sup> | recipe | Require values of argument `ARG` to be passed as `--LONG` option. If the parameter is variadic, the option is repeatable<sup>1.55.0master</sup>. |
++| `[arg(ARG, max="MAX")]`<sup>master</sup> | recipe | Allow at most `MAX` values to be passed to argument `ARG`. Requires `multiple` or a variadic parameter. |
+ | `[arg(ARG, pattern="PATTERN")]`<sup>1.45.0</sup> | recipe | Require values of argument `ARG` to match regular expression `PATTERN`. May be a const expression<sup>1.55.0</sup>. |
+ | `[arg(ARG, short="S")]`<sup>1.46.0</sup> | recipe | Require values of argument `ARG` to be passed as short `-S` option. If the parameter is variadic, the option is repeatable<sup>1.55.0</sup>. |
+ | `[arg(ARG, value=VALUE)]`<sup>1.46.0</sup> | recipe | Makes option `ARG` a flag which does not take a value. |
+diff --git a/src/arg_attribute.rs b/src/arg_attribute.rs
+index fa0a3088..4a966c7d 100644
+--- a/src/arg_attribute.rs
++++ b/src/arg_attribute.rs
+@@ -3,6 +3,7 @@ use super::*;
+ pub(crate) struct ArgAttribute<'src> {
+   pub(crate) flag: bool,
+   pub(crate) long: Option<String>,
++  pub(crate) max: Option<(Name<'src>, u64)>,
+   pub(crate) multiple: bool,
+   pub(crate) name: Token<'src>,
+   pub(crate) short: Option<char>,
+diff --git a/src/attribute.rs b/src/attribute.rs
+index a7c48f0f..76842d99 100644
+--- a/src/attribute.rs
++++ b/src/attribute.rs
+@@ -20,6 +20,9 @@ pub(crate) enum Attribute<'src> {
+     long: Option<StringLiteral<'src>>,
+     #[serde(skip)]
+     long_key: Option<Name<'src>>,
++    max: Option<u64>,
++    #[serde(skip)]
++    max_key: Option<Name<'src>>,
+     #[serde(skip)]
+     multiple: Option<Token<'src>>,
+     name: StringLiteral<'src>,
+@@ -298,6 +301,31 @@ impl<'src> Attribute<'src> {
+           })
+           .transpose()?;
+ 
++        let (max, max_key) = Self::remove_required(&mut keyword_arguments, "max")?
++          .map(|(key, expression)| {
++            static NUMBER: LazyLock<Regex> =
++              LazyLock::new(|| Regex::new("^(0|[1-9][0-9]*)$").unwrap());
++
++            let literal = Self::require_string_literal(name, key, expression)?;
++
++            if !NUMBER.is_match(&literal.cooked) {
++              return Err(literal.token.error(CompileErrorKind::ArgumentMaxValue {
++                value: literal.cooked.clone(),
++              }));
++            }
++
++            let max = literal.cooked.parse::<u64>().map_err(|source| {
++              literal.token.error(CompileErrorKind::ArgumentMaxParse {
++                value: literal.cooked.clone(),
++                source,
++              })
++            })?;
++
++            Ok((Some(max), Some(key)))
++          })
++          .transpose()?
++          .unwrap_or_default();
++
+         let help_property = Self::remove_required(&mut keyword_arguments, "help")?;
+ 
+         Self::Arg {
+@@ -306,6 +334,8 @@ impl<'src> Attribute<'src> {
+           help_property,
+           long,
+           long_key,
++          max,
++          max_key,
+           multiple,
+           name: arg,
+           pattern: None,
+@@ -436,6 +466,8 @@ impl Display for Attribute<'_> {
+         help_property,
+         long,
+         long_key,
++        max,
++        max_key: _,
+         multiple,
+         name,
+         pattern: _,
+@@ -474,6 +506,10 @@ impl Display for Attribute<'_> {
+           write!(f, ", multiple")?;
+         }
+ 
++        if let Some(max) = max {
++          write!(f, ", max='{max}'")?;
++        }
++
+         if let Some((_key, help)) = help_property {
+           write!(f, ", help={help}")?;
+         }
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index 1adda016..dd37564f 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -31,12 +31,24 @@ impl Display for CompileError<'_> {
+     use CompileErrorKind::*;
+ 
+     match &*self.kind {
++      ArgAttributeMaxRequiresMultipleOrVariadic => {
++        write!(
++          f,
++          "argument attribute `max` only valid with `multiple` or a variadic parameter"
++        )
++      }
+       ArgAttributeRequiresOption { key } => {
+         write!(
+           f,
+           "argument attribute `{key}` only valid with `long` or `short`"
+         )
+       }
++      ArgumentMaxParse { value, source } => {
++        write!(f, "invalid `max` value `{value}`: {source}")
++      }
++      ArgumentMaxValue { value } => {
++        write!(f, "invalid `max` value `{value}`")
++      }
+       ArgumentPatternRegex { .. } => {
+         write!(f, "failed to parse argument pattern")
+       }
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index 1448cc42..c2d0bae5 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -2,9 +2,17 @@ use super::*;
+ 
+ #[derive(Debug, PartialEq)]
+ pub(crate) enum CompileErrorKind<'src> {
++  ArgAttributeMaxRequiresMultipleOrVariadic,
+   ArgAttributeRequiresOption {
+     key: &'src str,
+   },
++  ArgumentMaxParse {
++    value: String,
++    source: ParseIntError,
++  },
++  ArgumentMaxValue {
++    value: String,
++  },
+   ArgumentPatternRegex {
+     source: regex::Error,
+   },
+diff --git a/src/error.rs b/src/error.rs
+index 15ccc9ef..72681e8a 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -16,6 +16,12 @@ pub(crate) enum Error<'src> {
+     pattern: Box<Pattern>,
+     recipe: &'src str,
+   },
++  ArgumentTooManyValues {
++    recipe: &'src str,
++    parameter: &'src str,
++    found: usize,
++    max: u64,
++  },
+   Assert {
+     message: String,
+     name: Name<'src>,
+@@ -506,6 +512,18 @@ impl ColorDisplay for Error<'_> {
+           List::or_ticked(pattern.originals()),
+         )?;
+       }
++      ArgumentTooManyValues {
++        recipe,
++        parameter,
++        found,
++        max,
++      } => {
++        write!(
++          f,
++          "recipe `{recipe}` parameter `{parameter}` got {} but takes at most {max}",
++          Count::numbered("value", found),
++        )?;
++      }
+       Assert { message, .. } => {
+         write!(f, "assert failed: {message}")?;
+       }
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index e1ca0575..48e44ad3 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -769,6 +769,8 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+     }
+ 
+     for (parameter, argument) in parameters.iter().zip(arguments) {
++      parameter.check_value_count(recipe, argument)?;
++
+       let value = if argument.elements().is_empty() {
+         if let Some(default) = &parameter.default {
+           evaluator.evaluate_value(default)?
+diff --git a/src/invocation_parser.rs b/src/invocation_parser.rs
+index 9d2ab6fc..e636754d 100644
+--- a/src/invocation_parser.rs
++++ b/src/invocation_parser.rs
+@@ -206,6 +206,8 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+     }
+ 
+     for (group, parameter) in arguments.iter().zip(&recipe.parameters) {
++      parameter.check_value_count(recipe, group)?;
++
+       if parameter.value.is_some() {
+         continue;
+       }
+diff --git a/src/lib.rs b/src/lib.rs
+index 0bf01916..cb9161fe 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -159,6 +159,7 @@ pub(crate) use {
+     io::{self, Sink, Write},
+     iter::{self, FromIterator},
+     mem,
++    num::ParseIntError,
+     ops::Deref,
+     ops::{Index, RangeInclusive},
+     path::{self, Component, Path, PathBuf},
+diff --git a/src/list_feature.rs b/src/list_feature.rs
+index 2c050698..7cac7ff7 100644
+--- a/src/list_feature.rs
++++ b/src/list_feature.rs
+@@ -2,6 +2,7 @@ use super::*;
+ 
+ #[derive(Copy, Clone, Debug, PartialEq)]
+ pub(crate) enum ListFeature {
++  ArgMax,
+   BoolFunction,
+   ComparisonOperator,
+   Flag,
+@@ -26,7 +27,8 @@ impl ListFeature {
+       | Self::ShowFunction
+       | Self::SplitFunction
+       | Self::WhichFunction => true,
+-      Self::ComparisonOperator
++      Self::ArgMax
++      | Self::ComparisonOperator
+       | Self::Flag
+       | Self::IfWithoutElse
+       | Self::ListConcatenationOperator
+@@ -42,6 +44,7 @@ impl ListFeature {
+ impl Display for ListFeature {
+   fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+     match self {
++      Self::ArgMax => write!(f, "`[arg(max)]` requires `set lists`"),
+       Self::BoolFunction => write!(f, "the `bool()` function requires `set lists`"),
+       Self::ComparisonOperator => write!(f, "comparison operators require `set lists`"),
+       Self::Flag => write!(f, "`flag` arguments require `set lists`"),
+diff --git a/src/parameter.rs b/src/parameter.rs
+index 7de8f506..a233926f 100644
+--- a/src/parameter.rs
++++ b/src/parameter.rs
+@@ -8,6 +8,7 @@ pub(crate) struct Parameter<'src> {
+   pub(crate) help: Option<String>,
+   pub(crate) kind: ParameterKind,
+   pub(crate) long: Option<String>,
++  pub(crate) max: Option<u64>,
+   #[serde(skip)]
+   pub(crate) multiple: bool,
+   pub(crate) name: Name<'src>,
+@@ -27,6 +28,27 @@ impl<'src> Parameter<'src> {
+     self.default.is_none() && self.kind != ParameterKind::Star && !self.flag
+   }
+ 
++  pub(crate) fn check_value_count(
++    &self,
++    recipe: &Recipe<'src>,
++    value: &Value,
++  ) -> Result<(), Error<'src>> {
++    let Some(max) = self.max else {
++      return Ok(());
++    };
++
++    if u64::try_from(value.elements().len()).unwrap() <= max {
++      return Ok(());
++    }
++
++    Err(Error::ArgumentTooManyValues {
++      recipe: recipe.name(),
++      parameter: self.name.lexeme(),
++      found: value.elements().len(),
++      max,
++    })
++  }
++
+   pub(crate) fn check_pattern_match(
+     &self,
+     recipe: &Recipe<'src>,
+diff --git a/src/parser.rs b/src/parser.rs
+index b154a877..245734f1 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -1246,6 +1246,8 @@ impl<'run, 'src> Parser<'run, 'src> {
+         help_property: _,
+         long,
+         long_key,
++        max,
++        max_key,
+         multiple,
+         name: arg,
+         pattern: _,
+@@ -1266,6 +1268,10 @@ impl<'run, 'src> Parser<'run, 'src> {
+         self.list_feature(ListFeature::Multiple, *token);
+       }
+ 
++      if let Some(token) = max_key {
++        self.list_feature(ListFeature::ArgMax, **token);
++      }
++
+       if let Some(option) = long
+         && !longs.insert(&option.cooked)
+       {
+@@ -1295,6 +1301,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+           flag: flag.is_some(),
+           name: arg.token,
+           long: long.as_ref().map(|long| long.cooked.clone()),
++          max: max_key.map(|key| (key, max.unwrap())),
+           multiple: multiple.is_some(),
+           short: short.as_ref().and_then(|short| short.cooked.chars().next()),
+           value: value.clone(),
+@@ -1434,6 +1441,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+     let mut flag = false;
+     let help = None;
+     let mut long = None;
++    let mut max = None;
+     let mut multiple = false;
+     let pattern = None;
+     let mut short = None;
+@@ -1442,6 +1450,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+     if let Some(arg) = arg_attributes.remove(name.lexeme()) {
+       flag = arg.flag;
+       long = arg.long;
++      max = arg.max;
+       multiple = arg.multiple;
+       short = arg.short;
+       value = arg.value;
+@@ -1453,6 +1462,13 @@ impl<'run, 'src> Parser<'run, 'src> {
+       }));
+     }
+ 
++    if let Some((key, _max)) = max
++      && !multiple
++      && !kind.is_variadic()
++    {
++      return Err(key.error(CompileErrorKind::ArgAttributeMaxRequiresMultipleOrVariadic));
++    }
++
+     Ok(Parameter {
+       default,
+       export,
+@@ -1460,6 +1476,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+       help,
+       kind,
+       long,
++      max: max.map(|(_key, max)| max),
+       multiple,
+       name,
+       number: self.numerator.next(),

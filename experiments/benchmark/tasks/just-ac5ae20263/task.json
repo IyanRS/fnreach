@@ -1,0 +1,19 @@
+{
+  "id": "just-ac5ae20263",
+  "repo": "casey/just",
+  "commit": "ac5ae20263c8ec870ac8a1fce7afb80c04bdfd6b",
+  "parent": "9156625a0ee21d31e395d5fdbe5c1c89fd6098e2",
+  "date": "2026-07-11",
+  "title": "Use interpreter file name to determine script shell kind",
+  "pr": 3614,
+  "src_files": [
+    "src/executor.rs",
+    "src/shebang.rs"
+  ],
+  "test_files": [
+    "tests/script.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

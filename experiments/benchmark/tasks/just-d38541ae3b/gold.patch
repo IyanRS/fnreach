@@ -1,0 +1,262 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index eea0c7cb..851c94df 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -125,6 +125,7 @@ dependencies = [
+  "cpufeatures 0.3.0",
+  "memmap2",
+  "rayon-core",
++ "serde",
+ ]
+ 
+ [[package]]
+diff --git a/Cargo.toml b/Cargo.toml
+index 2587a91d..67b4e52e 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -18,7 +18,7 @@ rust-version = "1.89.0"
+ members = [".", "crates/*"]
+ 
+ [dependencies]
+-blake3 = { version = "1.5.0", features = ["rayon", "mmap"] }
++blake3 = { version = "1.5.0", features = ["mmap", "rayon", "serde"] }
+ camino = "1.0.4"
+ chrono = "0.4.38"
+ clap = { version = "4.0.0", features = ["derive", "env", "wrap_help"] }
+diff --git a/README.md b/README.md
+index a04d80ee..5dfceebd 100644
+--- a/README.md
++++ b/README.md
+@@ -4104,6 +4104,7 @@ The keys of the cache key object are:
+ - `body`: evaluated recipe body
+ - `environment`: map of environment variable names to values
+ - `executor`: script interpreter or shebang
++- `inputs`: map of file paths to content hashs
+ - `positional`: positional arguments
+ - `recipe`: `::`-separated module path to invoked recipe
+ - `working_directory`: current working directory
+@@ -4123,6 +4124,33 @@ recipe, write to the cache entry, and relinquish the lock. The second will
+ block until the first relinquishes the lock, see that the entry is non-empty,
+ and skip the invocation.
+ 
++#### Input Files
++
++Input files can be provided with `[cache(inputs = FILES)]`, where `FILES` is an
++expression that is evaluated with recipe arguments in scope and whose evaluated
++elements are paths. Pahts may be absolute or relative to the recipe's working
++directory.
++
++Each input file is hashed with BLAKE3 and added to the `inputs` cache key,
++which contains a map of paths to hashes.
++
++Any changes to the contents of an input file changes the cache key, which
++causes the next invocation to miss the cache and re-run.
++
++Missing inputs and paths to directories are errors.
++
++In this example, the `build` recipe will re-run if `lib.c` or `main.c` change:
++
++```just
++set unstable
++set lists
++
++[script]
++[cache(inputs = ["lib.c", "main.c"])]
++build:
++  cc lib.c main.c -o main
++```
++
+ #### Friendly Admonitions
+ 
+ `just` will happily skip cached recipes, but it is your responsibility to make
+diff --git a/justfile b/justfile
+index 10680b75..63e79745 100755
+--- a/justfile
++++ b/justfile
+@@ -34,8 +34,7 @@ run:
+ 
+ # only run tests matching `PATTERN`
+ [group: 'test']
+-filter PATTERN:
+-  cargo ltest {{PATTERN}}
++filter PATTERN: (watch f'ltest --tests --all --all-targets {{PATTERN}}')
+ 
+ [group: 'misc']
+ build:
+diff --git a/src/attribute.rs b/src/attribute.rs
+index cc5713d4..95f5d719 100644
+--- a/src/attribute.rs
++++ b/src/attribute.rs
+@@ -23,7 +23,9 @@ pub(crate) enum Attribute<'src> {
+     short: Option<StringLiteral<'src>>,
+     value: Option<Expression<'src>>,
+   },
+-  Cache,
++  Cache {
++    inputs: Option<Expression<'src>>,
++  },
+   Confirm(Option<Expression<'src>>),
+   Continue(BTreeSet<Signal>),
+   Default,
+@@ -58,7 +60,7 @@ impl AttributeDiscriminant {
+   }
+ 
+   pub(crate) fn accepts_keyword_arguments(self) -> bool {
+-    matches!(self, Self::Arg)
++    matches!(self, Self::Arg | Self::Cache)
+   }
+ 
+   fn argument_range(self) -> RangeInclusive<usize> {
+@@ -262,7 +264,10 @@ impl<'src> Attribute<'src> {
+         }
+       }
+       AttributeDiscriminant::Android => Self::Android,
+-      AttributeDiscriminant::Cache => Self::Cache,
++      AttributeDiscriminant::Cache => Self::Cache {
++        inputs: Self::remove_required(&mut keyword_arguments, "inputs")?
++          .map(|(_key, expression)| expression),
++      },
+       AttributeDiscriminant::Continue => Self::Continue(
+         arguments
+           .into_iter()
+@@ -410,7 +415,7 @@ impl Display for Attribute<'_> {
+         write!(f, ")")?;
+       }
+       Self::Android
+-      | Self::Cache
++      | Self::Cache { inputs: None }
+       | Self::Confirm(None)
+       | Self::Default
+       | Self::Doc(None)
+@@ -431,6 +436,9 @@ impl Display for Attribute<'_> {
+       | Self::Shell
+       | Self::Unix
+       | Self::Windows => {}
++      Self::Cache {
++        inputs: Some(inputs),
++      } => write!(f, "(inputs={inputs})")?,
+       Self::Confirm(Some(argument)) | Self::WorkingDirectory(argument) => {
+         write!(f, "({argument})")?;
+       }
+diff --git a/src/cache.rs b/src/cache.rs
+index 248f0a4c..c7f89b72 100644
+--- a/src/cache.rs
++++ b/src/cache.rs
+@@ -62,4 +62,46 @@ impl Cache {
+ 
+     Ok(self.path.join(format!("{key}.json")))
+   }
++
++  pub(crate) fn inputs<'src>(
++    context: &ExecutionContext,
++    value: Value,
++    working_directory: Option<&Path>,
++  ) -> RunResult<'src, BTreeMap<String, blake3::Hash>> {
++    let base = match working_directory {
++      Some(working_directory) => working_directory.to_owned(),
++      None => context.working_directory(),
++    };
++
++    let mut inputs = BTreeMap::new();
++
++    for input in value.elements() {
++      let path = base.join(input);
++
++      let metadata = match fs::metadata(&path) {
++        Ok(metadata) => metadata,
++        Err(source) if source.kind() == io::ErrorKind::NotFound => {
++          return Err(Error::CacheInputMissing { path });
++        }
++        Err(source) => return Err(Error::FilesystemIo { source, path }),
++      };
++
++      if metadata.is_dir() {
++        return Err(Error::CacheInputDirectory { path });
++      }
++
++      let mut hasher = blake3::Hasher::new();
++
++      hasher
++        .update_mmap_rayon(&path)
++        .map_err(|source| Error::FilesystemIo {
++          source,
++          path: path.clone(),
++        })?;
++
++      inputs.insert(input.into(), hasher.finalize());
++    }
++
++    Ok(inputs)
++  }
+ }
+diff --git a/src/cache_key.rs b/src/cache_key.rs
+index eb6580f4..79cd278c 100644
+--- a/src/cache_key.rs
++++ b/src/cache_key.rs
+@@ -5,6 +5,7 @@ pub(crate) struct CacheKey<'a> {
+   pub(crate) body: &'a [String],
+   pub(crate) environment: &'a Environment,
+   pub(crate) executor: &'a Executor<'a>,
++  pub(crate) inputs: Option<BTreeMap<String, blake3::Hash>>,
+   pub(crate) positional: Option<&'a [String]>,
+   pub(crate) recipe: &'a Modulepath,
+   pub(crate) working_directory: Option<&'a Path>,
+diff --git a/src/error.rs b/src/error.rs
+index 928fd176..79058a17 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -24,6 +24,12 @@ pub(crate) enum Error<'src> {
+     token: Token<'src>,
+     output_error: OutputError,
+   },
++  CacheInputDirectory {
++    path: PathBuf,
++  },
++  CacheInputMissing {
++    path: PathBuf,
++  },
+   CacheKeySerialize {
+     source: serde_json::Error,
+   },
+@@ -488,6 +494,12 @@ impl ColorDisplay for Error<'_> {
+           "backtick succeeded but stdout was not utf8: {utf8_error}",
+         )?,
+       },
++      CacheInputDirectory { path } => {
++        write!(f, "cache input is directory: `{}`", path.display())?;
++      }
++      CacheInputMissing { path } => {
++        write!(f, "cache input does not exist: `{}`", path.display())?;
++      }
+       CacheKeySerialize { source } => write!(f, "failed to serialize cache key: {source}")?,
+       ChooserInvoke {
+         shell_binary,
+diff --git a/src/recipe.rs b/src/recipe.rs
+index b9cb6646..7dc09e11 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -565,10 +565,24 @@ impl<'src> Recipe<'src> {
+     }
+ 
+     let entry = if self.attributes.contains(AttributeDiscriminant::Cache) {
++      let Some(Attribute::Cache { inputs }) = self.attributes.get(AttributeDiscriminant::Cache)
++      else {
++        unreachable!()
++      };
++
++      let inputs = inputs
++        .as_ref()
++        .map(|inputs| {
++          let inputs = evaluator.evaluate_value(inputs)?;
++          Cache::inputs(context, inputs, working_directory.as_deref())
++        })
++        .transpose()?;
++
+       let key = CacheKey {
+         body: &evaluated_lines,
+         environment: &environment,
+         executor: &executor,
++        inputs,
+         positional: self
+           .takes_positional_arguments(&context.module.settings)
+           .then_some(positional),

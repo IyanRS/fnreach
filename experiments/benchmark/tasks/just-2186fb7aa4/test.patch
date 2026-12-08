@@ -1,0 +1,33 @@
+diff --git a/tests/misc.rs b/tests/misc.rs
+index d868a76a..b63af390 100644
+--- a/tests/misc.rs
++++ b/tests/misc.rs
+@@ -1565,6 +1565,28 @@ fn long_circular_recipe_dependency() {
+     .failure();
+ }
+ 
++#[test]
++fn circular_recipe_dependency_entered_from_outside() {
++  Test::new()
++    .justfile(
++      "
++        a: b
++        b: c
++        c: b
++      ",
++    )
++    .stderr(
++      "
++        error: recipe `c` has circular dependency `b -> c -> b`
++         ——▶ justfile:3:4
++          │
++        3 │ c: b
++          │    ^
++      ",
++    )
++    .failure();
++}
++
+ #[test]
+ fn variable_self_dependency() {
+   Test::new()

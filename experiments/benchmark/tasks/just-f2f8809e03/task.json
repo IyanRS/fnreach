@@ -1,0 +1,18 @@
+{
+  "id": "just-f2f8809e03",
+  "repo": "casey/just",
+  "commit": "f2f8809e0351272f7af92219d80d367fd22f543e",
+  "parent": "49d64e6e4879a5a5d96d9f3aacec16e58d6643b2",
+  "date": "2026-07-11",
+  "title": "Don't reevaluate lazy assignments in user-defined functions",
+  "pr": 3654,
+  "src_files": [
+    "src/variable_resolver.rs"
+  ],
+  "test_files": [
+    "tests/lazy.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

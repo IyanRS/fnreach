@@ -1,0 +1,24 @@
+{
+  "id": "just-2cdc0c4e4c",
+  "repo": "casey/just",
+  "commit": "2cdc0c4e4cc686e6457c0826582be5c6461c0db5",
+  "parent": "ca8251bc980d1d955c6eca9e1ce17e48f081fa8b",
+  "date": "2026-06-26",
+  "title": "Allow variadic parameters to be options",
+  "pr": 3488,
+  "src_files": [
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/invocation_parser.rs",
+    "src/parser.rs"
+  ],
+  "test_files": [
+    "tests/arg_attribute.rs",
+    "tests/options.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

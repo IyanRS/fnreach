@@ -1,0 +1,20 @@
+{
+  "id": "just-c3dc9534c3",
+  "repo": "casey/just",
+  "commit": "c3dc9534c33908f20ab7369106f696f949f22bc1",
+  "parent": "c91d803e4dc81ec62286aae34cfcea3e97a4cf46",
+  "date": "2026-06-08",
+  "title": "Print formatted justfile to stdout when source is stdin",
+  "pr": 3356,
+  "src_files": [
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/format.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "1",
+  "status": "candidate"
+}

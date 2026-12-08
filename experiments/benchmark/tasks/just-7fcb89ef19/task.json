@@ -1,0 +1,19 @@
+{
+  "id": "just-7fcb89ef19",
+  "repo": "casey/just",
+  "commit": "7fcb89ef1919f4cf8e80d7b639cce0a28b2d69a4",
+  "parent": "6f0a4704ce4e5c96b639218132ea19266a8e6994",
+  "date": "2026-07-07",
+  "title": "Skip private variables when calculating `--evaluate` padding",
+  "pr": 3561,
+  "src_files": [
+    "src/justfile.rs",
+    "src/scope.rs"
+  ],
+  "test_files": [
+    "tests/evaluate.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

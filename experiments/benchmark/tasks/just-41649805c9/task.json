@@ -1,0 +1,22 @@
+{
+  "id": "just-41649805c9",
+  "repo": "casey/just",
+  "commit": "41649805c9d6acaa2f35590feff98b284084baf2",
+  "parent": "1057d8b3c36472aeae35b48a7dda2c883e2d10ae",
+  "date": "2026-06-23",
+  "title": "Add `--no-cache` flag",
+  "pr": 3463,
+  "src_files": [
+    "src/arguments.rs",
+    "src/config.rs",
+    "src/recipe.rs"
+  ],
+  "test_files": [
+    "tests/cache.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

@@ -1,0 +1,34 @@
+diff --git a/src/delimiter.rs b/src/delimiter.rs
+index 2c688806..37b3af22 100644
+--- a/src/delimiter.rs
++++ b/src/delimiter.rs
+@@ -9,19 +9,21 @@ pub(crate) enum Delimiter {
+ }
+ 
+ impl Delimiter {
+-  pub(crate) fn open(self) -> char {
++  pub(crate) fn open(self) -> &'static str {
+     match self {
+-      Self::Brace | Self::FormatString(_) => '{',
+-      Self::Bracket => '[',
+-      Self::Paren => '(',
++      Self::Brace => "{",
++      Self::Bracket => "[",
++      Self::FormatString(_) => "{{",
++      Self::Paren => "(",
+     }
+   }
+ 
+-  pub(crate) fn close(self) -> char {
++  pub(crate) fn close(self) -> &'static str {
+     match self {
+-      Self::Brace | Self::FormatString(_) => '}',
+-      Self::Bracket => ']',
+-      Self::Paren => ')',
++      Self::Brace => "}",
++      Self::Bracket => "]",
++      Self::FormatString(_) => "}}",
++      Self::Paren => ")",
+     }
+   }
+ }

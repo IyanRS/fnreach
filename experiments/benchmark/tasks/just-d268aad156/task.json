@@ -1,0 +1,20 @@
+{
+  "id": "just-d268aad156",
+  "repo": "casey/just",
+  "commit": "d268aad156866b0cd83de8f18b1bb8ce6e9adad1",
+  "parent": "ffbb53c3ac2bfd4df0019168c5c104331e33823b",
+  "date": "2026-07-11",
+  "title": "Forbid `[arg(flag)]` with `[arg(pattern)]`",
+  "pr": 3602,
+  "src_files": [
+    "src/attribute.rs",
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs"
+  ],
+  "test_files": [
+    "tests/options.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

@@ -1,0 +1,39 @@
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index 4ada1c67..e9031137 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -229,10 +229,6 @@ impl Display for CompileError<'_> {
+         f,
+         "the guard `?` and infallible `-` sigils may not be used together"
+       ),
+-      Include => write!(
+-        f,
+-        "the `!include` directive has been stabilized as `import`"
+-      ),
+       IncompatibleSettings {
+         first,
+         first_line,
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index b118312e..f812e326 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -119,7 +119,6 @@ pub(crate) enum CompileErrorKind<'src> {
+     function: &'src str,
+   },
+   GuardAndInfallibleSigil,
+-  Include,
+   IncompatibleSettings {
+     first: Keyword,
+     first_line: usize,
+diff --git a/src/lexer.rs b/src/lexer.rs
+index 7208f141..bfaf55c4 100644
+--- a/src/lexer.rs
++++ b/src/lexer.rs
+@@ -474,7 +474,6 @@ impl<'src> Lexer<'src> {
+   fn lex_normal(&mut self, start: char) -> CompileResult<'src> {
+     match start {
+       ' ' | '\t' => self.lex_whitespace(),
+-      '!' if self.rest().starts_with("!include") => Err(self.error(Include)),
+       '!' => self.lex_choices('!', &[('=', BangEquals), ('~', BangTilde)], Bang),
+       '#' => self.lex_comment(),
+       '$' => self.lex_single(Dollar),

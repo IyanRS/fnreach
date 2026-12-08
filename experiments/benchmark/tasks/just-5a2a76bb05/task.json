@@ -1,0 +1,31 @@
+{
+  "id": "just-5a2a76bb05",
+  "repo": "casey/just",
+  "commit": "5a2a76bb053c84fa95ed4b9538da18d06ff23950",
+  "parent": "3f834badab7474d832e0a182017ad83d12d92bbc",
+  "date": "2026-06-24",
+  "title": "Improve `style()` function",
+  "pr": 3478,
+  "src_files": [
+    "src/cache.rs",
+    "src/color.rs",
+    "src/evaluator.rs",
+    "src/function.rs",
+    "src/invocation_parser.rs",
+    "src/justfile.rs",
+    "src/lib.rs",
+    "src/load_dotenv.rs",
+    "src/style.rs",
+    "src/value.rs"
+  ],
+  "test_files": [
+    "tests/functions.rs",
+    "tests/lib.rs",
+    "tests/style.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

@@ -1,0 +1,234 @@
+diff --git a/src/arguments.rs b/src/arguments.rs
+index 324c521d..326f3059 100644
+--- a/src/arguments.rs
++++ b/src/arguments.rs
+@@ -361,6 +361,7 @@ pub struct Arguments {
+ #[group(multiple = false)]
+ pub(crate) struct Subcommand {
+   #[arg(
++    conflicts_with = "arguments",
+     help = "Print changelog",
+     help_heading = Self::HEADING,
+     long,
+@@ -394,6 +395,7 @@ pub(crate) struct Subcommand {
+   )]
+   pub(crate) command: Option<Vec<String>>,
+   #[arg(
++    conflicts_with = "arguments",
+     help = "Print shell completion script for <SHELL>",
+     help_heading = Self::HEADING,
+     ignore_case = true,
+@@ -475,12 +477,14 @@ pub(crate) struct Subcommand {
+   )]
+   pub(crate) list: Option<Vec<String>>,
+   #[arg(
++    conflicts_with = "arguments",
+     help = "Print man page",
+     help_heading = Self::HEADING,
+     long,
+   )]
+   pub(crate) man: bool,
+   #[arg(
++    conflicts_with = "arguments",
+     help = "Execute <REQUEST>. For internal testing purposes only. May be changed or removed at \
+             any time.",
+     help_heading = Self::HEADING,
+diff --git a/src/config.rs b/src/config.rs
+index de5be6c3..4a2d854c 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -286,28 +286,30 @@ impl Config {
+ 
+     let subcommand = Self::subcommand(&arguments, &positional)?;
+ 
+-    if !subcommand.takes_arguments() {
+-      match (!overrides.is_empty(), !positional.arguments.is_empty()) {
+-        (false, false) => {}
+-        (true, false) => {
+-          return Err(ConfigError::SubcommandOverrides {
+-            subcommand: subcommand.name(),
+-            overrides: format_overrides(),
+-          });
+-        }
+-        (false, true) => {
+-          return Err(ConfigError::SubcommandArguments {
+-            arguments: positional.arguments,
+-            subcommand: subcommand.name(),
+-          });
+-        }
+-        (true, true) => {
+-          return Err(ConfigError::SubcommandOverridesAndArguments {
+-            arguments: positional.arguments,
+-            subcommand: subcommand.name(),
+-            overrides: format_overrides(),
+-          });
+-        }
++    let unexpected_overrides = !subcommand.takes_overrides() && !overrides.is_empty();
++
++    let unexpected_arguments = !subcommand.takes_arguments() && !positional.arguments.is_empty();
++
++    match (unexpected_overrides, unexpected_arguments) {
++      (false, false) => {}
++      (true, false) => {
++        return Err(ConfigError::SubcommandOverrides {
++          subcommand: subcommand.name(),
++          overrides: format_overrides(),
++        });
++      }
++      (false, true) => {
++        return Err(ConfigError::SubcommandArguments {
++          arguments: positional.arguments,
++          subcommand: subcommand.name(),
++        });
++      }
++      (true, true) => {
++        return Err(ConfigError::SubcommandOverridesAndArguments {
++          arguments: positional.arguments,
++          subcommand: subcommand.name(),
++          overrides: format_overrides(),
++        });
+       }
+     }
+ 
+@@ -1238,11 +1240,6 @@ mod tests {
+   error! {
+     name: changelog_arguments,
+     args: ["--changelog", "bar"],
+-    error: ConfigError::SubcommandArguments { subcommand, arguments },
+-    check: {
+-      assert_eq!(subcommand, "changelog");
+-      assert_eq!(arguments, &["bar"]);
+-    },
+   }
+ 
+   error! {
+@@ -1377,6 +1374,71 @@ mod tests {
+     },
+   }
+ 
++  error! {
++    name: choose_arguments,
++    args: ["--choose", "bar"],
++    error: ConfigError::SubcommandArguments { subcommand, arguments },
++    check: {
++      assert_eq!(subcommand, "choose");
++      assert_eq!(arguments, &["bar"]);
++    },
++  }
++
++  error! {
++    name: clean_overrides,
++    args: ["--clean", "bar=baz"],
++    error: ConfigError::SubcommandOverrides { subcommand, overrides },
++    check: {
++      assert_eq!(subcommand, "clean");
++      assert_eq!(overrides, vec!["bar=baz"]);
++    },
++  }
++
++  error! {
++    name: list_overrides,
++    args: ["--list", "bar=baz"],
++    error: ConfigError::SubcommandOverrides { subcommand, overrides },
++    check: {
++      assert_eq!(subcommand, "list");
++      assert_eq!(overrides, vec!["bar=baz"]);
++    },
++  }
++
++  error! {
++    name: request_arguments,
++    args: ["--request", r#"{"environment-variable":"foo"}"#, "bar"],
++  }
++
++  error! {
++    name: request_overrides,
++    args: ["--set", "bar", "baz", "--request", r#"{"environment-variable":"foo"}"#],
++    error: ConfigError::SubcommandOverrides { subcommand, overrides },
++    check: {
++      assert_eq!(subcommand, "request");
++      assert_eq!(overrides, vec!["bar=baz"]);
++    },
++  }
++
++  error! {
++    name: show_overrides,
++    args: ["--show", "bar=baz", "foo"],
++    error: ConfigError::SubcommandOverrides { subcommand, overrides },
++    check: {
++      assert_eq!(subcommand, "show");
++      assert_eq!(overrides, vec!["bar=baz"]);
++    },
++  }
++
++  error! {
++    name: usage_overrides,
++    args: ["--usage", "bar=baz"],
++    error: ConfigError::SubcommandOverrides { subcommand, overrides },
++    check: {
++      assert_eq!(subcommand, "usage");
++      assert_eq!(overrides, vec!["bar=baz"]);
++    },
++  }
++
+   #[test]
+   fn default_config_matches_parsed_config() {
+     assert_eq!(
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index 22121f82..08e6224f 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -1023,6 +1023,8 @@ impl Subcommand {
+   pub(crate) fn takes_arguments(&self) -> bool {
+     match self {
+       Self::Changelog
++      | Self::Choose { .. }
++      | Self::Command { .. }
+       | Self::Completions { .. }
+       | Self::Dump { .. }
+       | Self::Edit
+@@ -1031,20 +1033,40 @@ impl Subcommand {
+       | Self::Groups
+       | Self::Init
+       | Self::Man
++      | Self::Request { .. }
+       | Self::Summary
+       | Self::Variables => false,
+-      Self::Choose { .. }
+-      | Self::Clean { .. }
+-      | Self::Command { .. }
++      Self::Clean { .. }
+       | Self::Evaluate { .. }
+       | Self::List { .. }
+-      | Self::Request { .. }
+       | Self::Run { .. }
+       | Self::Show { .. }
+       | Self::Usage { .. } => true,
+     }
+   }
+ 
++  pub(crate) fn takes_overrides(&self) -> bool {
++    match self {
++      Self::Changelog
++      | Self::Clean { .. }
++      | Self::Completions { .. }
++      | Self::Dump { .. }
++      | Self::Edit
++      | Self::Format
++      | Self::FormatFiles { .. }
++      | Self::Groups
++      | Self::Init
++      | Self::List { .. }
++      | Self::Man
++      | Self::Request { .. }
++      | Self::Show { .. }
++      | Self::Summary
++      | Self::Usage { .. }
++      | Self::Variables => false,
++      Self::Choose { .. } | Self::Command { .. } | Self::Evaluate { .. } | Self::Run { .. } => true,
++    }
++  }
++
+   fn usage<'src>(config: &Config, root: &Justfile<'src>, path: &Modulepath) -> RunResult<'src> {
+     if let Some(module) = root.submodule(path) {
+       let recipes = module.public_recipes(config);

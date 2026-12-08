@@ -1,0 +1,18 @@
+{
+  "id": "just-63e8a01a6b",
+  "repo": "casey/just",
+  "commit": "63e8a01a6bc944e44c0ed65b72f27f9bc05d48ec",
+  "parent": "407c32af990b6875180e531d4bd8a6a4cca2103a",
+  "date": "2026-07-07",
+  "title": "List aliases for recipes in other modules",
+  "pr": 3581,
+  "src_files": [
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/misc.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

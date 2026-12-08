@@ -1,0 +1,388 @@
+diff --git a/GRAMMAR.md b/GRAMMAR.md
+index aaafef42..bca75323 100644
+--- a/GRAMMAR.md
++++ b/GRAMMAR.md
+@@ -126,9 +126,12 @@ value         : NAME '(' sequence? ')'
+               | BACKTICK
+               | INDENTED_BACKTICK
+               | NAME
++              | list
+               | string
+               | '(' expression ')'
+ 
++list          : '[' (expression (',' expression)* ','?)? ']'
++
+ string        : 'x'? STRING
+               | 'x'? INDENTED_STRING
+               | 'x'? RAW_STRING
+diff --git a/README.md b/README.md
+index d37ecc40..e49b1ec2 100644
+--- a/README.md
++++ b/README.md
+@@ -1243,6 +1243,10 @@ section documents changes in behavior when `set lists` is enabled.
+ Variadic recipe parameters are lists of strings instead of single
+ space-separated strings.
+ 
++Lists literals are written `[a, b, c]` and are flattened, since lists may only
++contain strings and not other lists. For example, `[["a", "b"], [], "c"]`
++evaluates to `["a", "b", "c"]`.
++
+ The following functions apply to each list element individually:
+ 
+ - `absolute_path()`
+diff --git a/src/analyzer.rs b/src/analyzer.rs
+index 6ca46247..ac9aca4d 100644
+--- a/src/analyzer.rs
++++ b/src/analyzer.rs
+@@ -46,6 +46,7 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+     let mut absent_modules = BTreeSet::new();
+     let mut definitions = HashMap::new();
+     let mut imports = HashSet::new();
++    let mut list_literal = None;
+     let mut unstable_features = BTreeSet::new();
+ 
+     let mut stack = Vec::new();
+@@ -55,6 +56,10 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+     while let Some(ast) = stack.pop() {
+       unstable_features.extend(&ast.unstable_features);
+ 
++      if list_literal.is_none() {
++        list_literal = ast.list_literal;
++      }
++
+       for item in &ast.items {
+         match item {
+           Item::Alias(alias) => {
+@@ -224,6 +229,16 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+     let settings =
+       Evaluator::evaluate_settings(&assignments, overrides, &Scope::root(), self.sets)?;
+ 
++    if let Some(token) = list_literal {
++      if !settings.lists {
++        return Err(
++          token
++            .error(CompileErrorKind::ListLiteralWithoutListsSetting)
++            .into(),
++        );
++      }
++    }
++
+     let mut deduplicated_recipes = Table::<'src, UnresolvedRecipe<'src>>::default();
+     for recipe in self.recipes {
+       Self::define(
+diff --git a/src/ast.rs b/src/ast.rs
+index 47f654f9..c17a929d 100644
+--- a/src/ast.rs
++++ b/src/ast.rs
+@@ -6,6 +6,7 @@ use super::*;
+ #[derive(Debug, Clone)]
+ pub(crate) struct Ast<'src> {
+   pub(crate) items: Vec<Item<'src>>,
++  pub(crate) list_literal: Option<Token<'src>>,
+   pub(crate) module_path: Modulepath,
+   pub(crate) unstable_features: BTreeSet<UnstableFeature>,
+   pub(crate) warnings: Vec<Warning>,
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index 71684e48..bf44d253 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -225,13 +225,16 @@ impl Display for CompileError<'_> {
+           _ => character.escape_default().collect(),
+         }
+       ),
++      ListLiteralWithoutListsSetting => {
++        write!(f, "list literals require `set lists`")
++      }
+       MappedDependencyMultipleStarredArguments => {
+         write!(
+           f,
+           "mapped dependencies may not have multiple starred arguments"
+         )
+       }
+-      MappedDependencyWithoutListSetting => {
++      MappedDependencyWithoutListsSetting => {
+         write!(f, "mapped dependencies require `set lists`")
+       }
+       MappedDependencyWithoutStarredArgument => {
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index 65ca95eb..0b8ae1c0 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -99,8 +99,9 @@ pub(crate) enum CompileErrorKind<'src> {
+   InvalidEscapeSequence {
+     character: char,
+   },
++  ListLiteralWithoutListsSetting,
+   MappedDependencyMultipleStarredArguments,
+-  MappedDependencyWithoutListSetting,
++  MappedDependencyWithoutListsSetting,
+   MappedDependencyWithoutStarredArgument,
+   MismatchedClosingDelimiter {
+     close: Delimiter,
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index 6db602e0..c6d3cb52 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -460,6 +460,13 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+         let rhs = self.evaluate_string(rhs)?;
+         Ok((lhs + "/" + &rhs).into())
+       }
++      Expression::List { elements } => {
++        let mut values = Vec::new();
++        for element in elements {
++          values.extend(self.evaluate_value(element)?.into_elements());
++        }
++        Ok(values.into())
++      }
+       Expression::Or { lhs, rhs } => {
+         let lhs = self.evaluate_value(lhs)?;
+         if !lhs.is_empty() {
+diff --git a/src/expression.rs b/src/expression.rs
+index b0cc3104..2e988465 100644
+--- a/src/expression.rs
++++ b/src/expression.rs
+@@ -46,6 +46,8 @@ pub(crate) enum Expression<'src> {
+     lhs: Option<Box<Self>>,
+     rhs: Box<Self>,
+   },
++  /// `[a, b, c]`
++  List { elements: Vec<Expression<'src>> },
+   /// `lhs || rhs`
+   Or { lhs: Box<Self>, rhs: Box<Self> },
+   /// `"string_literal"` or `'string_literal'`
+@@ -105,6 +107,16 @@ impl Display for Expression<'_> {
+         lhs: Some(lhs),
+         rhs,
+       } => write!(f, "{lhs} / {rhs}"),
++      Self::List { elements } => {
++        write!(f, "[")?;
++        for (i, element) in elements.iter().enumerate() {
++          if i > 0 {
++            write!(f, ", ")?;
++          }
++          write!(f, "{element}")?;
++        }
++        write!(f, "]")
++      }
+       Self::Or { lhs, rhs } => write!(f, "{lhs} || {rhs}"),
+       Self::StringLiteral { string_literal } => write!(f, "{string_literal}"),
+       Self::Variable { name } => write!(f, "{name}"),
+@@ -186,6 +198,14 @@ impl Serialize for Expression<'_> {
+         seq.serialize_element(rhs)?;
+         seq.end()
+       }
++      Self::List { elements } => {
++        let mut seq = serializer.serialize_seq(None)?;
++        seq.serialize_element("list")?;
++        for element in elements {
++          seq.serialize_element(element)?;
++        }
++        seq.end()
++      }
+       Self::Or { lhs, rhs } => {
+         let mut seq = serializer.serialize_seq(None)?;
+         seq.serialize_element("or")?;
+diff --git a/src/node.rs b/src/node.rs
+index 31ae5a10..b1f187d3 100644
+--- a/src/node.rs
++++ b/src/node.rs
+@@ -167,6 +167,13 @@ impl<'src> Node<'src> for Expression<'src> {
+         lhs: Some(lhs),
+         rhs,
+       } => Tree::atom("/").push(lhs.tree()).push(rhs.tree()),
++      Self::List { elements } => {
++        let mut tree = Tree::atom("list");
++        for element in elements {
++          tree.push_mut(element.tree());
++        }
++        tree
++      }
+       Self::Or { lhs, rhs } => Tree::atom("||").push(lhs.tree()).push(rhs.tree()),
+       Self::StringLiteral {
+         string_literal: StringLiteral { cooked, .. },
+diff --git a/src/parser.rs b/src/parser.rs
+index 84e466ac..61b9f9f1 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -28,6 +28,7 @@ pub(crate) struct Parser<'run, 'src> {
+   file_depth: u32,
+   import_offsets: Vec<usize>,
+   items: Vec<Item<'src>>,
++  list_literal: Option<Token<'src>>,
+   module_namepath: Option<&'run Namepath<'src>>,
+   next_token: usize,
+   numerator: &'run mut Numerator,
+@@ -52,6 +53,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+       file_depth,
+       import_offsets: import_offsets.to_vec(),
+       items: Vec::new(),
++      list_literal: None,
+       module_namepath,
+       next_token: 0,
+       numerator,
+@@ -477,6 +479,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+ 
+     Ok(Ast {
+       items: self.items,
++      list_literal: self.list_literal,
+       module_path: self.module_namepath.map(Into::into).unwrap_or_default(),
+       unstable_features: self.unstable_features,
+       warnings: Vec::new(),
+@@ -920,11 +923,36 @@ impl<'run, 'src> Parser<'run, 'src> {
+       let contents = self.parse_expression()?.into();
+       self.expect(ParenR)?;
+       Ok(Expression::Group { contents })
++    } else if self.next_is(BracketL) {
++      self.parse_list()
+     } else {
+       Err(self.unexpected_token()?)
+     }
+   }
+ 
++  /// Parse a list literal, e.g. `[a, b, c]`
++  fn parse_list(&mut self) -> CompileResult<'src, Expression<'src>> {
++    let bracket = self.presume(BracketL)?;
++
++    if self.list_literal.is_none() {
++      self.list_literal = Some(bracket);
++    }
++
++    let mut elements = Vec::new();
++
++    while !self.next_is(BracketR) {
++      elements.push(self.parse_expression()?);
++
++      if !self.accepted(Comma)? {
++        break;
++      }
++    }
++
++    self.expect(BracketR)?;
++
++    Ok(Expression::List { elements })
++  }
++
+   /// Parse a string literal, e.g. `"FOO"`
+   fn parse_string_literal(&mut self) -> CompileResult<'src, StringLiteral<'src>> {
+     self.parse_string_literal_in_state(StringState::Normal)
+@@ -2932,6 +2960,7 @@ mod tests {
+     kind:   UnexpectedToken {
+       expected: vec![
+         Backtick,
++        BracketL,
+         Identifier,
+         ParenL,
+         StringToken,
+@@ -2950,6 +2979,7 @@ mod tests {
+     kind:   UnexpectedToken {
+       expected: vec![
+         Backtick,
++        BracketL,
+         Identifier,
+         ParenL,
+         StringToken,
+@@ -3004,6 +3034,7 @@ mod tests {
+     kind: UnexpectedToken{
+       expected: vec![
+         Backtick,
++        BracketL,
+         Identifier,
+         ParenL,
+         ParenR,
+@@ -3087,6 +3118,7 @@ mod tests {
+     kind:   UnexpectedToken {
+       expected: vec![
+         Backtick,
++        BracketL,
+         Identifier,
+         ParenL,
+         Slash,
+@@ -3106,6 +3138,7 @@ mod tests {
+     kind:   UnexpectedToken {
+       expected: vec![
+         Backtick,
++        BracketL,
+         BracketR,
+         Identifier,
+         ParenL,
+diff --git a/src/references.rs b/src/references.rs
+index 442c2ddf..93a511f1 100644
+--- a/src/references.rs
++++ b/src/references.rs
+@@ -77,6 +77,11 @@ impl<'src> Iterator for References<'_, 'src> {
+             self.stack.push(lhs);
+           }
+         }
++        Expression::List { elements } => {
++          for element in elements.iter().rev() {
++            self.stack.push(element);
++          }
++        }
+         Expression::Variable { name, .. } => return Some(Reference::Variable(*name)),
+       }
+     }
+diff --git a/src/summary.rs b/src/summary.rs
+index c53a281a..14a4ec62 100644
+--- a/src/summary.rs
++++ b/src/summary.rs
+@@ -217,6 +217,9 @@ pub enum Expression {
+     lhs: Option<Box<Self>>,
+     rhs: Box<Self>,
+   },
++  List {
++    elements: Vec<Self>,
++  },
+   Or {
+     lhs: Box<Self>,
+     rhs: Box<Self>,
+@@ -283,6 +286,9 @@ impl Expression {
+         lhs: lhs.as_ref().map(|lhs| Self::new(lhs).into()),
+         rhs: Self::new(rhs).into(),
+       },
++      List { elements } => Self::List {
++        elements: elements.iter().map(Self::new).collect(),
++      },
+       Or { lhs, rhs } => Self::Or {
+         lhs: Self::new(lhs).into(),
+         rhs: Self::new(rhs).into(),
+diff --git a/src/unresolved_recipe.rs b/src/unresolved_recipe.rs
+index 89ac846b..5818ddc8 100644
+--- a/src/unresolved_recipe.rs
++++ b/src/unresolved_recipe.rs
+@@ -39,7 +39,7 @@ impl<'src> UnresolvedRecipe<'src> {
+           dependency
+             .recipe
+             .last()
+-            .error(CompileErrorKind::MappedDependencyWithoutListSetting),
++            .error(CompileErrorKind::MappedDependencyWithoutListsSetting),
+         );
+       }
+ 
+diff --git a/src/value.rs b/src/value.rs
+index 7538843c..18b9340f 100644
+--- a/src/value.rs
++++ b/src/value.rs
+@@ -25,6 +25,10 @@ impl Value {
+     }
+   }
+ 
++  pub(crate) fn into_elements(self) -> Vec<String> {
++    self.elements
++  }
++
+   pub(crate) fn into_string(self) -> String {
+     if self.elements.len() == 1 {
+       self.elements.into_iter().next().unwrap()
+@@ -85,6 +89,12 @@ impl From<String> for Value {
+   }
+ }
+ 
++impl From<Vec<String>> for Value {
++  fn from(elements: Vec<String>) -> Self {
++    Self { elements }
++  }
++}
++
+ impl FromIterator<String> for Value {
+   fn from_iter<I: IntoIterator<Item = String>>(elements: I) -> Self {
+     Self {

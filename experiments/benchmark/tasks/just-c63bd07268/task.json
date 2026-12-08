@@ -1,0 +1,18 @@
+{
+  "id": "just-c63bd07268",
+  "repo": "casey/just",
+  "commit": "c63bd072689161a7e4eb0a95ac000770c9a1b534",
+  "parent": "10a93f4e9a3daa0bb48eb35e2c84c7f175fff9c9",
+  "date": "2026-07-07",
+  "title": "Include doc comments and attributes in `--show`",
+  "pr": 3578,
+  "src_files": [
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/show.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

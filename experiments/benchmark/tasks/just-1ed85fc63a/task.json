@@ -1,0 +1,35 @@
+{
+  "id": "just-1ed85fc63a",
+  "repo": "casey/just",
+  "commit": "1ed85fc63a3b696403fa8eb2421fbfdbc8dd8d04",
+  "parent": "b2c2ab34a76aa1f7be46969d599f3cb7514df615",
+  "date": "2026-06-16",
+  "title": "Add list concatenation operator",
+  "pr": 3427,
+  "src_files": [
+    "src/evaluator.rs",
+    "src/expression.rs",
+    "src/lexer.rs",
+    "src/list_feature.rs",
+    "src/node.rs",
+    "src/parser.rs",
+    "src/references.rs",
+    "src/token_kind.rs",
+    "src/tree.rs"
+  ],
+  "test_files": [
+    "tests/comparison.rs",
+    "tests/conditional.rs",
+    "tests/format.rs",
+    "tests/ignore_comments.rs",
+    "tests/json.rs",
+    "tests/lists.rs",
+    "tests/shell_expansion.rs"
+  ],
+  "other_files": [
+    "GRAMMAR.md",
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

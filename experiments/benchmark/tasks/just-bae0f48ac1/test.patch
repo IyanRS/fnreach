@@ -1,0 +1,33 @@
+diff --git a/tests/misc.rs b/tests/misc.rs
+index b63af390..e939225d 100644
+--- a/tests/misc.rs
++++ b/tests/misc.rs
+@@ -1950,6 +1950,28 @@ fn no_highlight() {
+     .success();
+ }
+ 
++#[test]
++fn no_highlight_is_respected_for_script_echoing() {
++  Test::new()
++    .justfile(
++      "
++        [script]
++        @foo:
++          echo foo
++      ",
++    )
++    .args([
++      "--color",
++      "always",
++      "--no-highlight",
++      "--command-color",
++      "red",
++    ])
++    .stdout("foo\n")
++    .stderr("echo foo\n")
++    .success();
++}
++
+ #[test]
+ fn trailing_flags() {
+   Test::new()

@@ -1,0 +1,63 @@
+diff --git a/src/analyzer.rs b/src/analyzer.rs
+index 666fc670..05ee83ce 100644
+--- a/src/analyzer.rs
++++ b/src/analyzer.rs
+@@ -415,6 +415,20 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+       }
+     }
+ 
++    let mut assignment_references = HashMap::new();
++    for assignment in assignments.values() {
++      let mut references = HashSet::from([assignment.number]);
++      if !overrides.contains_key(&assignment.number) {
++        variable_resolver.collect_references(
++          &assignment.value,
++          &ExpressionContext::new(),
++          &mut references,
++          &mut HashSet::new(),
++        );
++      }
++      assignment_references.insert(assignment.number, references);
++    }
++
+     let source = root.to_owned();
+     let root = paths.get(root).unwrap();
+ 
+@@ -452,6 +466,7 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+ 
+     Ok(Justfile {
+       absent_modules,
++      assignment_references,
+       assignments,
+       default,
+       disabled_aliases,
+diff --git a/src/justfile.rs b/src/justfile.rs
+index 83a721a4..c6540197 100644
+--- a/src/justfile.rs
++++ b/src/justfile.rs
+@@ -13,6 +13,8 @@ type Scopes<'src, 'run> = BTreeMap<
+ pub(crate) struct Justfile<'src> {
+   #[serde(skip)]
+   pub(crate) absent_modules: BTreeSet<String>,
++  #[serde(skip)]
++  pub(crate) assignment_references: HashMap<Number, HashSet<Number>>,
+   pub(crate) assignments: Table<'src, Assignment<'src>>,
+   #[serde(rename = "first", serialize_with = "keyed::serialize_option")]
+   pub(crate) default: Option<Arc<Recipe<'src>>>,
+@@ -419,13 +421,14 @@ impl<'src> Justfile<'src> {
+     }
+ 
+     let variable_references = if let Some(assignment) = variable {
+-      HashSet::from([assignment.number])
++      current.assignment_references[&assignment.number].clone()
+     } else {
+       current
+         .assignments
+         .values()
+         .filter(|assignment| !assignment.private)
+-        .map(|assignment| assignment.number)
++        .flat_map(|assignment| &current.assignment_references[&assignment.number])
++        .copied()
+         .collect()
+     };
+ 

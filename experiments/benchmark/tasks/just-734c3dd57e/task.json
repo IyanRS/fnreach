@@ -1,0 +1,18 @@
+{
+  "id": "just-734c3dd57e",
+  "repo": "casey/just",
+  "commit": "734c3dd57e85554edbd672854fc8ab731d93ea9a",
+  "parent": "2186fb7aa440a5f651c571eb61a6b10294c1f7db",
+  "date": "2026-07-11",
+  "title": "Report undefined variables in order",
+  "pr": 3629,
+  "src_files": [
+    "src/references.rs"
+  ],
+  "test_files": [
+    "tests/undefined_variables.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

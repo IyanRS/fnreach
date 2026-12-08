@@ -1,0 +1,18 @@
+{
+  "id": "just-e1528d167f",
+  "repo": "casey/just",
+  "commit": "e1528d167f4b9a178216aee47f24fc64aba9563a",
+  "parent": "9d77745b91107c21081518b3c0a27843c649024e",
+  "date": "2026-06-15",
+  "title": "Remove extra detail from most list in string context errors",
+  "pr": 3417,
+  "src_files": [
+    "src/error.rs"
+  ],
+  "test_files": [
+    "tests/lists.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

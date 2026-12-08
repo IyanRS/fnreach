@@ -1,0 +1,18 @@
+{
+  "id": "just-8d9a6f4732",
+  "repo": "casey/just",
+  "commit": "8d9a6f47326163285cd394eee56e89f73495db8f",
+  "parent": "3e866cb09a2fc87cbe6c05a90c5b58e08f8bb663",
+  "date": "2026-07-10",
+  "title": "Format justfile with no items as empty string",
+  "pr": 3619,
+  "src_files": [
+    "src/ast.rs"
+  ],
+  "test_files": [
+    "tests/format.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

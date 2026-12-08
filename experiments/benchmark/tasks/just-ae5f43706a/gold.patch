@@ -1,0 +1,91 @@
+diff --git a/README.md b/README.md
+index ece18710..10b9f9db 100644
+--- a/README.md
++++ b/README.md
+@@ -1247,8 +1247,8 @@ space-separated string.
+ In most places, there is no difference in behavior between a list and
+ space-separated string.
+ 
+-The only exception is the `quote()` function, where each list element is quoted
+-individually:
++The only exceptions are the `quote()` and `absolute_path()` functions, which
++apply to each list element individually:
+ 
+ ```just
+ set unstable
+@@ -1264,8 +1264,8 @@ bar
+ baz bob
+ ```
+ 
+-The return value of `quote(args)` is `'foo' 'bar' 'baz bob'`, instead of
+-`'foo bar baz boo'`, as would be the case wihout `set list`.
++The return value of `quote(args)` is `'bar' 'baz bob'`, instead of
++`'bar baz bob'`, as would be the case without `set lists`.
+ 
+ #### Positional Arguments
+ 
+@@ -2101,8 +2101,7 @@ The process ID is: 420
+   [JavaScript `encodeURIComponent` function](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/encodeURIComponent).
+ - `quote(s)` - Replace all single quotes with `'\''` and prepend and append
+   single quotes to `s`. This is sufficient to escape special characters for
+-  many shells, including most Bourne shell descendants. With `set
+-  lists`<sup>master</sup>, each element of `s` is quoted individually.
++  many shells, including most Bourne shell descendants.
+ - `replace(s, from, to)` - Replace all occurrences of `from` in `s` with `to`.
+ - `replace_regex(s, regex, replacement)` - Replace all occurrences of `regex`
+   in `s` with `replacement`. Regular expressions are provided by the
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index 39b0c8fe..ef80d452 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -310,7 +310,10 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+       }
+       Function::UnaryList(f) => {
+         let a = self.evaluate_value(&arguments[0])?;
+-        f(self.function_context(name).unwrap(), &a)
++        a.elements()
++          .iter()
++          .map(|element| f(self.function_context(name).unwrap(), element))
++          .collect()
+       }
+       Function::UnaryOpt(f) => {
+         let a = self.evaluate_string(&arguments[0])?;
+diff --git a/src/function.rs b/src/function.rs
+index 74b859b4..49138667 100644
+--- a/src/function.rs
++++ b/src/function.rs
+@@ -13,7 +13,7 @@ use {
+ pub(crate) enum Function {
+   Nullary(fn(Context) -> FunctionResult),
+   Unary(fn(Context, &str) -> FunctionResult),
+-  UnaryList(fn(Context, &Value) -> Result<Value, String>),
++  UnaryList(fn(Context, &str) -> FunctionResult),
+   UnaryOpt(fn(Context, &str, Option<&str>) -> FunctionResult),
+   UnaryPlus(fn(Context, &str, &[String]) -> FunctionResult),
+   Binary(fn(Context, &str, &str) -> FunctionResult),
+@@ -39,7 +39,7 @@ pub(crate) fn get(name: &str) -> Option<Function> {
+   };
+ 
+   let function = match name.as_str() {
+-    "absolute_path" => Unary(absolute_path),
++    "absolute_path" => UnaryList(absolute_path),
+     "append" => Binary(append),
+     "arch" => Nullary(arch),
+     "blake3" => Unary(blake3),
+@@ -522,14 +522,8 @@ fn path_exists(context: Context, path: &str) -> FunctionResult {
+   )
+ }
+ 
+-fn quote(_context: Context, value: &Value) -> Result<Value, String> {
+-  Ok(
+-    value
+-      .elements()
+-      .iter()
+-      .map(|element| format!("'{}'", element.replace('\'', "'\\''")))
+-      .collect(),
+-  )
++fn quote(_context: Context, s: &str) -> FunctionResult {
++  Ok(format!("'{}'", s.replace('\'', "'\\''")))
+ }
+ 
+ fn read(context: Context, filename: &str) -> FunctionResult {

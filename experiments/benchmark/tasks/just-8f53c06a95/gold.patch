@@ -1,0 +1,33 @@
+diff --git a/README.md b/README.md
+index 4c512fce..4e062e7d 100644
+--- a/README.md
++++ b/README.md
+@@ -1293,6 +1293,8 @@ element.
+ The condition of an `if` or `assert()` may be any expression, which is
+ evaluated for truthiness.
+ 
++`assert(condition)` evalutes to `condition`.
++
+ The `else` of an `if` may be omitted, in which case the `if` evaluates to `[]`
+ when its condition is false.
+ 
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index c99bd8e7..aadcd399 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -413,12 +413,9 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+         error,
+         name,
+       } => {
+-        if self.evaluate_boolean(condition)? {
+-          if self.lists {
+-            Ok(Value::from(true))
+-          } else {
+-            Ok(Value::from(""))
+-          }
++        let value = self.evaluate_value(condition)?;
++        if value.is_truthy() {
++          Ok(if self.lists { value } else { Value::from("") })
+         } else {
+           Err(Error::Assert {
+             message: self.evaluate_string(error)?,

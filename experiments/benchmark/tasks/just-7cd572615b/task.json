@@ -1,0 +1,18 @@
+{
+  "id": "just-7cd572615b",
+  "repo": "casey/just",
+  "commit": "7cd572615b04a11e475de26708610bb76642e5eb",
+  "parent": "462a5ce1787a37b6a9eed76859b02ed3c773fc91",
+  "date": "2026-07-07",
+  "title": "Export `[env]` variables to recipe bodies",
+  "pr": 3566,
+  "src_files": [
+    "src/recipe.rs"
+  ],
+  "test_files": [
+    "tests/attributes.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

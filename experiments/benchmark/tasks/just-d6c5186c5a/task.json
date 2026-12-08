@@ -1,0 +1,18 @@
+{
+  "id": "just-d6c5186c5a",
+  "repo": "casey/just",
+  "commit": "d6c5186c5a2bca98eba6e7401cbd2cb58b77a814",
+  "parent": "7cd572615b04a11e475de26708610bb76642e5eb",
+  "date": "2026-07-07",
+  "title": "Preserve `eager` keyword in `--dump` and `--fmt`",
+  "pr": 3565,
+  "src_files": [
+    "src/assignment.rs"
+  ],
+  "test_files": [
+    "tests/lazy.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

@@ -1,0 +1,66 @@
+diff --git a/README.md b/README.md
+index 69349a04..7d47e66f 100644
+--- a/README.md
++++ b/README.md
+@@ -4574,6 +4574,7 @@ The keys of the cache key object are:
+ - `body`: evaluated recipe body
+ - `environment`: map of environment variable names to values
+ - `executor`: script interpreter or shebang
++- `extension`: script file extension
+ - `extra`: user-supplied value
+ - `inputs`: map of file paths to content hashs
+ - `positional`: positional arguments
+diff --git a/src/cache_key.rs b/src/cache_key.rs
+index 5fc50fb2..9639eb78 100644
+--- a/src/cache_key.rs
++++ b/src/cache_key.rs
+@@ -5,6 +5,7 @@ pub(crate) struct CacheKey<'a> {
+   pub(crate) body: &'a [String],
+   pub(crate) environment: &'a Environment,
+   pub(crate) executor: &'a Executor<'a>,
++  pub(crate) extension: Option<&'a str>,
+   pub(crate) extra: Option<Value>,
+   pub(crate) inputs: Option<BTreeMap<String, blake3::Hash>>,
+   pub(crate) positional: Option<&'a [String]>,
+diff --git a/src/recipe.rs b/src/recipe.rs
+index bfa8b4b5..8cc51283 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -520,6 +520,14 @@ impl<'src> Recipe<'src> {
+         .insert(name.clone(), Some(value.clone()));
+     }
+ 
++    let extension = self.attributes.iter().find_map(|attribute| {
++      if let Attribute::Extension(extension) = attribute {
++        Some(extension.cooked.as_str())
++      } else {
++        None
++      }
++    });
++
+     let (cache_lock, outputs) = if !config.no_cache
+       && let Some(Attribute::Cache {
+         extra,
+@@ -564,6 +572,7 @@ impl<'src> Recipe<'src> {
+         body: &evaluated_lines,
+         environment: &environment,
+         executor: &executor,
++        extension,
+         extra,
+         inputs,
+         positional: self
+@@ -600,14 +609,6 @@ impl<'src> Recipe<'src> {
+ 
+     let mut path = tempdir.path().to_path_buf();
+ 
+-    let extension = self.attributes.iter().find_map(|attribute| {
+-      if let Attribute::Extension(extension) = attribute {
+-        Some(extension.cooked.as_str())
+-      } else {
+-        None
+-      }
+-    });
+-
+     path.push(executor.script_filename(self.name(), extension));
+ 
+     let mut script = executor.script(self, &evaluated_lines);

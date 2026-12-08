@@ -1,0 +1,415 @@
+//! Loads a crate's module tree with `syn` and extracts per-function raw facts:
+//! signature, doc, body hash, referenced paths, method calls and the effects
+//! that are visible syntactically (macros, `unsafe`).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use quote::ToTokens;
+use syn::punctuated::Punctuated;
+use syn::spanned::Spanned;
+use syn::visit::{self, Visit};
+
+use crate::hash::hash_str;
+use crate::model::*;
+
+pub fn load_crate(root: &Path) -> Result<Crate, String> {
+    let src = root.join("src");
+    let entry = ["lib.rs", "main.rs"]
+        .iter()
+        .map(|f| src.join(f))
+        .find(|p| p.exists())
+        .ok_or_else(|| format!("no src/lib.rs or src/main.rs in {}", root.display()))?;
+    let file = parse_file(&entry)?;
+    let mut k = Crate { root: root.to_path_buf(), modules: BTreeMap::new(), fns: BTreeMap::new(), warnings: vec![], test_lines: BTreeMap::new() };
+    let cx = ModCtx { path: "crate".into(), parent: None, file: entry, child_dir: src, inline: false, is_pub: true };
+    walk_module(&mut k, cx, &file.attrs, &file.items)?;
+    Ok(k)
+}
+
+pub fn parse_file(p: &Path) -> Result<syn::File, String> {
+    let text = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    syn::parse_file(&text).map_err(|e| format!("{}:{}: parse error: {e}", p.display(), e.span().start().line))
+}
+
+struct ModCtx {
+    path: String,
+    parent: Option<String>,
+    file: PathBuf,
+    child_dir: PathBuf,
+    inline: bool,
+    is_pub: bool,
+}
+
+fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn::Item]) -> Result<(), String> {
+    let path = cx.path.clone();
+    let mut m = Module {
+        path: path.clone(),
+        parent: cx.parent.clone(),
+        file: cx.file.clone(),
+        inline: cx.inline,
+        is_pub: cx.is_pub,
+        doc: doc_of(attrs),
+        children: vec![],
+        fns: vec![],
+        types: vec![],
+        uses: BTreeMap::new(),
+        globs: vec![],
+        effects: BTreeMap::new(),
+        errors: BTreeSet::new(),
+        todo: 0,
+    };
+    let mut subs: Vec<&syn::ItemMod> = vec![];
+    let add_fn = |k: &mut Crate, m: &mut Module, mut f: Func| {
+        if k.fns.contains_key(&f.id) {
+            // e.g. two `From` impls for one type: keep both, distinctly named.
+            let mut n = 2;
+            while k.fns.contains_key(&format!("{}#{n}", f.id)) {
+                n += 1;
+            }
+            f.id = format!("{}#{n}", f.id);
+        }
+        m.fns.push(f.id.clone());
+        k.fns.insert(f.id.clone(), f);
+    };
+    for item in items {
+        match item {
+            syn::Item::Mod(im) => {
+                if is_cfg_test(&im.attrs) {
+                    count_test_lines(k, &cx.file, item);
+                    continue;
+                }
+                let child = format!("{path}::{}", im.ident);
+                if m.children.contains(&child) {
+                    // `#[cfg(unix)] mod imp; #[cfg(windows)] mod imp;`: keep the first.
+                    k.warnings.push(format!("{child}: declared more than once (cfg variants); using the first"));
+                    continue;
+                }
+                m.children.push(child);
+                subs.push(im);
+            }
+            syn::Item::Use(u) => flatten_use(&u.tree, vec![], &mut m.uses, &mut m.globs),
+            syn::Item::Fn(f) => {
+                if is_test(&f.attrs) || is_cfg_test(&f.attrs) {
+                    count_test_lines(k, &cx.file, item);
+                    continue;
+                }
+                let func = make_fn(&path, None, None, &f.attrs, &f.vis, &f.sig, &f.block, &cx.file);
+                add_fn(k, &mut m, func);
+            }
+            syn::Item::Impl(imp) => {
+                if is_cfg_test(&imp.attrs) {
+                    count_test_lines(k, &cx.file, item);
+                    continue;
+                }
+                let ty = type_name(&imp.self_ty);
+                let tr = imp.trait_.as_ref().map(|(_, p, _)| compact(&p.to_token_stream().to_string()));
+                for ii in &imp.items {
+                    if let syn::ImplItem::Fn(f) = ii {
+                        if is_test(&f.attrs) {
+                            continue;
+                        }
+                        let func = make_fn(&path, Some(&ty), tr.as_deref(), &f.attrs, &f.vis, &f.sig, &f.block, &cx.file);
+                        add_fn(k, &mut m, func);
+                    }
+                }
+            }
+            syn::Item::Struct(s) => m.types.push(ty_item("struct", &s.ident, &s.vis)),
+            syn::Item::Enum(s) => m.types.push(ty_item("enum", &s.ident, &s.vis)),
+            syn::Item::Trait(s) => m.types.push(ty_item("trait", &s.ident, &s.vis)),
+            syn::Item::Type(s) => m.types.push(ty_item("type", &s.ident, &s.vis)),
+            _ => {}
+        }
+    }
+    k.modules.insert(path.clone(), m);
+
+    for im in subs {
+        let name = im.ident.to_string();
+        let child_path = format!("{path}::{name}");
+        let is_pub = is_pub_vis(&im.vis);
+        let child_dir = cx.child_dir.join(&name);
+        if let Some((_, items)) = &im.content {
+            let ccx = ModCtx { path: child_path, parent: Some(path.clone()), file: cx.file.clone(), child_dir, inline: true, is_pub };
+            walk_module(k, ccx, &im.attrs, items)?;
+        } else {
+            let a = match path_attr(&im.attrs) {
+                Some(p) => cx.file.parent().unwrap_or(Path::new(".")).join(p),
+                None => cx.child_dir.join(format!("{name}.rs")),
+            };
+            let b = child_dir.join("mod.rs");
+            let file_path = if a.exists() {
+                a
+            } else if b.exists() {
+                b
+            } else {
+                // Generated or platform-specific files: skip, don't abort.
+                k.warnings.push(format!("{}: `mod {name};` but neither {} nor {} exists", k.rel(&cx.file), k.rel(&a), k.rel(&b)));
+                k.modules.get_mut(&path).unwrap().children.retain(|c| c != &child_path);
+                continue;
+            };
+            let f = match parse_file(&file_path) {
+                Ok(f) => f,
+                Err(e) => {
+                    k.warnings.push(e);
+                    k.modules.get_mut(&path).unwrap().children.retain(|c| c != &child_path);
+                    continue;
+                }
+            };
+            let mut all_attrs = im.attrs.clone();
+            all_attrs.extend(f.attrs.iter().cloned());
+            let ccx = ModCtx { path: child_path, parent: Some(path.clone()), file: file_path, child_dir, inline: false, is_pub };
+            walk_module(k, ccx, &all_attrs, &f.items)?;
+        }
+    }
+    Ok(())
+}
+
+fn count_test_lines(k: &mut Crate, file: &Path, item: &syn::Item) {
+    let sp = item.span();
+    *k.test_lines.entry(file.to_path_buf()).or_insert(0) += sp.end().line.saturating_sub(sp.start().line) + 1;
+}
+
+fn ty_item(kind: &str, ident: &syn::Ident, vis: &syn::Visibility) -> TypeItem {
+    TypeItem { kind: kind.into(), name: ident.to_string(), is_pub: is_pub_vis(vis) }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn make_fn(
+    module: &str,
+    self_ty: Option<&str>,
+    trait_impl: Option<&str>,
+    attrs: &[syn::Attribute],
+    vis: &syn::Visibility,
+    sig: &syn::Signature,
+    block: &syn::Block,
+    file: &Path,
+) -> Func {
+    let name = match self_ty {
+        Some(t) => format!("{t}::{}", sig.ident),
+        None => sig.ident.to_string(),
+    };
+    let mut v = BodyVisitor::default();
+    v.visit_block(block);
+    let is_pub = trait_impl.is_some() || is_pub_vis(vis);
+    let mut display = pretty_sig(sig);
+    if let Some(t) = self_ty {
+        display = display.replacen(&format!("fn {}", sig.ident), &format!("fn {t}::{}", sig.ident), 1);
+    }
+    if let Some(tr) = trait_impl {
+        display = format!("{display}  (impl {tr})");
+    } else if is_pub {
+        display = format!("pub {display}");
+    }
+    Func {
+        id: format!("{module}::{name}"),
+        module: module.to_string(),
+        name,
+        self_ty: self_ty.map(String::from),
+        trait_impl: trait_impl.map(String::from),
+        is_pub,
+        is_method: sig.receiver().is_some(),
+        sig_norm: sig.to_token_stream().to_string(),
+        display,
+        doc: doc_of(attrs),
+        body_hash: hash_str(&block.to_token_stream().to_string()),
+        todo: v.todo,
+        file: file.to_path_buf(),
+        line: sig.ident.span().start().line,
+        refs: v.refs,
+        method_calls: v.methods,
+        direct: v.direct,
+        errors: error_types(sig),
+        callees: BTreeMap::new(),
+        effects: BTreeMap::new(),
+    }
+}
+
+#[derive(Default)]
+struct BodyVisitor {
+    refs: Vec<(Segs, usize)>,
+    methods: Vec<(String, usize, bool)>,
+    direct: Vec<(String, String, usize)>,
+    todo: bool,
+}
+
+impl<'ast> Visit<'ast> for BodyVisitor {
+    fn visit_expr_path(&mut self, e: &'ast syn::ExprPath) {
+        // Covers both calls `f(x)` and function references `map(f)`.
+        if e.qself.is_none() {
+            let segs = e.path.segments.iter().map(|s| s.ident.to_string()).collect();
+            self.refs.push((segs, e.span().start().line));
+        }
+        visit::visit_expr_path(self, e);
+    }
+
+    fn visit_expr_method_call(&mut self, e: &'ast syn::ExprMethodCall) {
+        let on_self = matches!(&*e.receiver, syn::Expr::Path(p) if p.path.is_ident("self"));
+        self.methods.push((e.method.to_string(), e.method.span().start().line, on_self));
+        visit::visit_expr_method_call(self, e);
+    }
+
+    fn visit_expr_unsafe(&mut self, e: &'ast syn::ExprUnsafe) {
+        self.direct.push(("unsafe".into(), "unsafe block".into(), e.span().start().line));
+        visit::visit_expr_unsafe(self, e);
+    }
+
+    fn visit_macro(&mut self, m: &'ast syn::Macro) {
+        let name = m.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
+        let line = m.path.span().start().line;
+        let effect = match name.as_str() {
+            "println" | "print" => Some("stdout"),
+            "eprintln" | "eprint" | "dbg" => Some("stderr"),
+            "panic" | "unreachable" | "assert" | "assert_eq" | "assert_ne" => Some("panic"),
+            // A stub is "not built yet", not "may panic": its effects are
+            // unknown until it is implemented, and that is tracked as todo.
+            "todo" | "unimplemented" => {
+                self.todo = true;
+                None
+            }
+            _ => None,
+        };
+        if let Some(e) = effect {
+            self.direct.push((e.into(), format!("{name}!"), line));
+        }
+        // Macro arguments are opaque tokens to syn; most macros take
+        // comma-separated expressions, so try that and look inside.
+        if let Ok(args) = m.parse_body_with(Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated) {
+            for a in &args {
+                self.visit_expr(a);
+            }
+        }
+        visit::visit_macro(self, m);
+    }
+}
+
+fn flatten_use(tree: &syn::UseTree, prefix: Segs, out: &mut BTreeMap<String, Segs>, globs: &mut Vec<Segs>) {
+    match tree {
+        syn::UseTree::Path(p) => {
+            let mut pre = prefix;
+            pre.push(p.ident.to_string());
+            flatten_use(&p.tree, pre, out, globs);
+        }
+        syn::UseTree::Name(n) => {
+            let name = n.ident.to_string();
+            if name == "self" {
+                if let Some(last) = prefix.last() {
+                    out.insert(last.clone(), prefix.clone());
+                }
+            } else {
+                let mut full = prefix;
+                full.push(name.clone());
+                out.insert(name, full);
+            }
+        }
+        syn::UseTree::Rename(r) => {
+            let mut full = prefix;
+            let n = r.ident.to_string();
+            if n != "self" {
+                full.push(n);
+            }
+            out.insert(r.rename.to_string(), full);
+        }
+        syn::UseTree::Glob(_) => globs.push(prefix),
+        syn::UseTree::Group(g) => {
+            for t in &g.items {
+                flatten_use(t, prefix.clone(), out, globs);
+            }
+        }
+    }
+}
+
+pub fn pretty_sig(sig: &syn::Signature) -> String {
+    let f = syn::ItemFn {
+        attrs: vec![],
+        vis: syn::Visibility::Inherited,
+        sig: sig.clone(),
+        block: Box::new(syn::parse_quote!({})),
+    };
+    let file = syn::File { shebang: None, attrs: vec![], items: vec![syn::Item::Fn(f)] };
+    let s = prettyplease::unparse(&file);
+    let joined = s.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
+    joined.trim_end().trim_end_matches("{}").trim_end().replace("( ", "(").replace(", )", ")")
+}
+
+fn error_types(sig: &syn::Signature) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let syn::ReturnType::Type(_, ty) = &sig.output else { return out };
+    let syn::Type::Path(tp) = &**ty else { return out };
+    let segs: Vec<_> = tp.path.segments.iter().collect();
+    let Some(last) = segs.last() else { return out };
+    if last.ident != "Result" {
+        return out;
+    }
+    if let syn::PathArguments::AngleBracketed(ab) = &last.arguments {
+        let tys: Vec<_> = ab
+            .args
+            .iter()
+            .filter_map(|a| if let syn::GenericArgument::Type(t) = a { Some(t) } else { None })
+            .collect();
+        if tys.len() == 2 {
+            out.insert(compact(&tys[1].to_token_stream().to_string()));
+        } else if segs.len() >= 2 {
+            // `io::Result<T>` and friends.
+            out.insert(format!("{}::Error", segs[segs.len() - 2].ident));
+        }
+    }
+    out
+}
+
+/// Tidy a token string: `io :: Error` -> `io::Error`, `Box < dyn E >` -> `Box<dyn E>`.
+pub fn compact(s: &str) -> String {
+    s.replace(" :: ", "::")
+        .replace(":: ", "::")
+        .replace(" < ", "<")
+        .replace("< ", "<")
+        .replace(" >", ">")
+        .replace(" ,", ",")
+        .replace("& ", "&")
+}
+
+fn type_name(t: &syn::Type) -> String {
+    match t {
+        syn::Type::Path(tp) => tp.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default(),
+        other => compact(&other.to_token_stream().to_string()),
+    }
+}
+
+fn doc_of(attrs: &[syn::Attribute]) -> String {
+    let mut lines = vec![];
+    for a in attrs {
+        if !a.path().is_ident("doc") {
+            continue;
+        }
+        if let syn::Meta::NameValue(nv) = &a.meta {
+            if let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) = &nv.value {
+                let l = s.value().trim().to_string();
+                if !l.is_empty() {
+                    lines.push(l);
+                }
+            }
+        }
+    }
+    lines.join(" ")
+}
+
+fn path_attr(attrs: &[syn::Attribute]) -> Option<String> {
+    attrs.iter().find(|a| a.path().is_ident("path")).and_then(|a| match &a.meta {
+        syn::Meta::NameValue(nv) => match &nv.value {
+            syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) => Some(s.value()),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+fn is_pub_vis(v: &syn::Visibility) -> bool {
+    !matches!(v, syn::Visibility::Inherited)
+}
+
+fn is_cfg_test(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|a| a.path().is_ident("cfg") && a.meta.to_token_stream().to_string().contains("test"))
+}
+
+fn is_test(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|a| a.path().is_ident("test"))
+}

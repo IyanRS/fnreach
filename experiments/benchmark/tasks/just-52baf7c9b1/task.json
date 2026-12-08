@@ -1,0 +1,41 @@
+{
+  "id": "just-52baf7c9b1",
+  "repo": "casey/just",
+  "commit": "52baf7c9b15aa2283f9ca6dda634dfa0e78bb0b6",
+  "parent": "9930daa0ae0bed32d4632046cd3276e1f8b27a08",
+  "date": "2026-06-22",
+  "title": "Add `--dotenv-command` and `set dotenv-command`",
+  "pr": 3441,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/arguments.rs",
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/config.rs",
+    "src/error.rs",
+    "src/evaluator.rs",
+    "src/function.rs",
+    "src/keyword.rs",
+    "src/load_dotenv.rs",
+    "src/node.rs",
+    "src/output_error.rs",
+    "src/parameter.rs",
+    "src/parser.rs",
+    "src/setting.rs",
+    "src/settings.rs",
+    "src/token_kind.rs",
+    "src/value.rs"
+  ],
+  "test_files": [
+    "tests/dotenv.rs",
+    "tests/json.rs",
+    "tests/settings.rs",
+    "tests/test.rs"
+  ],
+  "other_files": [
+    "GRAMMAR.md",
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

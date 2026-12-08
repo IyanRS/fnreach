@@ -1,0 +1,219 @@
+diff --git a/README.md b/README.md
+index 66562457..377ef7a0 100644
+--- a/README.md
++++ b/README.md
+@@ -1357,10 +1357,16 @@ commands earlier in the list.
+ 
+ ##### Attributes
+ 
+-The `[arg]` `flag` attribute makes the parameter a flag which does not take a
++The `[arg(flag)]` attribute makes the parameter a flag which does not take a
+ value on the command line. For example, with `[arg('foo', long, flag)]`, `foo`
+-will be `"true"` when `--foo` is passed, and `[]` otherwise. Flag parameters may
+-not have a default.
++will be `"true"` when `--foo` is passed, and `[]` otherwise. Flag parameters
++may not have a default.
++
++The value of `[arg(pattern)]` may be a list, in which case the argument is
++accepted if it matches any pattern in the list. If the value is the empty list,
++any argument is accepted. For example, with
++`[arg('foo', pattern=['--help', '--version'])]`, `foo` may be `--help` or
++`--version`.
+ 
+ In `[env(variable, value)]` if `value` is `[]`, `variable` is not set.
+ Otherwise it is set to `value` joined with spaces.
+diff --git a/src/error.rs b/src/error.rs
+index edbfe62f..d8c90a82 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -498,8 +498,8 @@ impl ColorDisplay for Error<'_> {
+       } => {
+         write!(
+           f,
+-          "argument `{argument}` passed to recipe `{recipe}` parameter `{parameter}` does not match pattern '{}'",
+-          pattern.original(),
++          "argument `{argument}` passed to recipe `{recipe}` parameter `{parameter}` does not match pattern {}",
++          List::or_ticked(pattern.originals()),
+         )?;
+       }
+       Assert { message, .. } => {
+diff --git a/src/pattern.rs b/src/pattern.rs
+index 7d8e7d81..5e86e220 100644
+--- a/src/pattern.rs
++++ b/src/pattern.rs
+@@ -2,34 +2,41 @@ use super::*;
+ 
+ #[derive(Debug, Clone)]
+ pub(crate) struct Pattern {
+-  pub(crate) regex: Regex,
++  pub(crate) regexes: Vec<Regex>,
+ }
+ 
+ impl Pattern {
+   pub(crate) fn is_match(&self, haystack: &str) -> bool {
+-    self.regex.is_match(haystack)
++    self.regexes.iter().any(|regex| regex.is_match(haystack))
+   }
+ 
+-  pub(crate) fn new<'src>(value: &str, key: Name<'src>) -> Result<Self, CompileError<'src>> {
+-    value
+-      .parse::<Regex>()
+-      .map_err(|source| key.error(CompileErrorKind::ArgumentPatternRegex { source }))?;
+-
++  pub(crate) fn new<'src>(value: &Value, key: Name<'src>) -> Result<Self, CompileError<'src>> {
+     Ok(Self {
+-      regex: format!("^(?:{value})$")
+-        .parse()
+-        .map_err(|source| key.error(CompileErrorKind::ArgumentPatternRegex { source }))?,
++      regexes: value
++        .elements()
++        .iter()
++        .map(|element| {
++          element
++            .parse::<Regex>()
++            .map_err(|source| key.error(CompileErrorKind::ArgumentPatternRegex { source }))?;
++
++          format!("^(?:{element})$")
++            .parse()
++            .map_err(|source| key.error(CompileErrorKind::ArgumentPatternRegex { source }))
++        })
++        .collect::<Result<Vec<Regex>, CompileError>>()?,
+     })
+   }
+ 
+-  pub(crate) fn original(&self) -> &str {
+-    self
+-      .regex
+-      .as_str()
+-      .strip_prefix("^(?:")
+-      .unwrap()
+-      .strip_suffix(")$")
+-      .unwrap()
++  pub(crate) fn originals(&self) -> impl Iterator<Item = &str> + Clone {
++    self.regexes.iter().map(|regex| {
++      regex
++        .as_str()
++        .strip_prefix("^(?:")
++        .unwrap()
++        .strip_suffix(")$")
++        .unwrap()
++    })
+   }
+ }
+ 
+@@ -37,13 +44,21 @@ impl Eq for Pattern {}
+ 
+ impl Ord for Pattern {
+   fn cmp(&self, other: &pattern::Pattern) -> Ordering {
+-    self.regex.as_str().cmp(other.regex.as_str())
++    self
++      .regexes
++      .iter()
++      .map(Regex::as_str)
++      .cmp(other.regexes.iter().map(Regex::as_str))
+   }
+ }
+ 
+ impl PartialEq for Pattern {
+   fn eq(&self, other: &pattern::Pattern) -> bool {
+-    self.regex.as_str() == other.regex.as_str()
++    self
++      .regexes
++      .iter()
++      .map(Regex::as_str)
++      .eq(other.regexes.iter().map(Regex::as_str))
+   }
+ }
+ 
+@@ -58,6 +73,6 @@ impl Serialize for Pattern {
+   where
+     S: Serializer,
+   {
+-    serializer.serialize_str(self.original())
++    serializer.collect_seq(self.originals())
+   }
+ }
+diff --git a/src/string_context.rs b/src/string_context.rs
+index 71744649..f144894d 100644
+--- a/src/string_context.rs
++++ b/src/string_context.rs
+@@ -2,7 +2,6 @@ use super::*;
+ 
+ #[derive(Clone, Copy, Debug, PartialEq)]
+ pub(crate) enum StringContext<'src> {
+-  ArgPattern(Name<'src>),
+   EnvKey(Name<'src>),
+   Function(Name<'src>),
+   Setting(Name<'src>),
+@@ -12,8 +11,7 @@ pub(crate) enum StringContext<'src> {
+ impl<'src> StringContext<'src> {
+   pub(crate) fn token(&self) -> Token<'src> {
+     match self {
+-      Self::ArgPattern(name)
+-      | Self::EnvKey(name)
++      Self::EnvKey(name)
+       | Self::Function(name)
+       | Self::Setting(name)
+       | Self::WorkingDirectoryAttribute(name) => name.token,
+@@ -24,7 +22,6 @@ impl<'src> StringContext<'src> {
+ impl Display for StringContext<'_> {
+   fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+     match self {
+-      Self::ArgPattern(_) => write!(f, "used as `arg` attribute pattern"),
+       Self::EnvKey(_) => write!(f, "used as `env` attribute name"),
+       Self::Function(name) => write!(f, "passed to `{name}()`"),
+       Self::Setting(name) => write!(f, "assigned to `{name}` setting"),
+diff --git a/src/unresolved_recipe.rs b/src/unresolved_recipe.rs
+index 3412c8e1..047f47e6 100644
+--- a/src/unresolved_recipe.rs
++++ b/src/unresolved_recipe.rs
+@@ -130,16 +130,17 @@ impl<'src> UnresolvedRecipe<'src> {
+           ..
+         } = &mut attribute
+         {
+-          let value =
+-            evaluator.evaluate_string_const(expression, StringContext::ArgPattern(*key))?;
+-          let compiled = Pattern::new(&value, *key)?;
+-          self
+-            .parameters
+-            .iter_mut()
+-            .find(|parameter| parameter.name.lexeme() == arg.cooked)
+-            .unwrap()
+-            .pattern = Some(compiled.clone());
+-          *pattern = Some(compiled);
++          let value = evaluator.evaluate_value_const(expression)?;
++          if !value.is_empty() {
++            let compiled = Pattern::new(&value, *key)?;
++            self
++              .parameters
++              .iter_mut()
++              .find(|parameter| parameter.name.lexeme() == arg.cooked)
++              .unwrap()
++              .pattern = Some(compiled.clone());
++            *pattern = Some(compiled);
++          }
+         }
+         Ok((attribute, name))
+       })
+diff --git a/src/usage.rs b/src/usage.rs
+index 0c44838d..997180a3 100644
+--- a/src/usage.rs
++++ b/src/usage.rs
+@@ -181,7 +181,16 @@ impl ColorDisplay for UsageParameter<'_> {
+     }
+ 
+     if let Some(pattern) = &self.parameter.pattern {
+-      write!(f, " [pattern: '{}']", pattern.original())?;
++      write!(f, " [pattern: ")?;
++
++      for (i, original) in pattern.originals().enumerate() {
++        if i > 0 {
++          write!(f, " | ")?;
++        }
++        write!(f, "'{original}'")?;
++      }
++
++      write!(f, "]")?;
+     }
+ 
+     Ok(())

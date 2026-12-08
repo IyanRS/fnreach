@@ -1,0 +1,18 @@
+{
+  "id": "just-176db7feec",
+  "repo": "casey/just",
+  "commit": "176db7feec5c3fce1afc01ad3b9fe1fdfb71f92b",
+  "parent": "b05deedbe72dc346d664bada472166e84c02cae4",
+  "date": "2026-07-06",
+  "title": "Resolve references in module `[doc]` attributes",
+  "pr": 3547,
+  "src_files": [
+    "src/analyzer.rs"
+  ],
+  "test_files": [
+    "tests/modules.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

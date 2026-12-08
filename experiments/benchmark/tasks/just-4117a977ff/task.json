@@ -1,0 +1,29 @@
+{
+  "id": "just-4117a977ff",
+  "repo": "casey/just",
+  "commit": "4117a977ff92d142f0f71ad5a4d862d5c6c1a3de",
+  "parent": "e540090ff6ad3443debdf198a4897363f7e381c3",
+  "date": "2026-10-17",
+  "title": "Add global fallback justfile",
+  "pr": 3752,
+  "src_files": [
+    "src/arguments.rs",
+    "src/config.rs",
+    "src/search.rs",
+    "src/subcommand.rs",
+    "src/testing.rs"
+  ],
+  "test_files": [
+    "tests/global_fallback_justfile.rs",
+    "tests/lib.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "valid",
+  "n_f2p": 6,
+  "n_p2p": 1830,
+  "reason": "",
+  "validate_seconds": 143
+}

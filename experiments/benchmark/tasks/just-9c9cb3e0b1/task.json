@@ -1,0 +1,25 @@
+{
+  "id": "just-9c9cb3e0b1",
+  "repo": "casey/just",
+  "commit": "9c9cb3e0b1cf1e5d5fae214fc9aed5dbd959189c",
+  "parent": "416c1769d0ac8ed49cd83d8bd486d414e3bce32e",
+  "date": "2026-12-05",
+  "title": "Use kebab-case for subcommand names",
+  "pr": 3787,
+  "src_files": [
+    "src/arguments.rs",
+    "src/config.rs",
+    "src/config_error.rs",
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/format.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "valid",
+  "n_f2p": 1,
+  "n_p2p": 1867,
+  "reason": "",
+  "validate_seconds": 211
+}

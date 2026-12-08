@@ -1,0 +1,26 @@
+{
+  "id": "just-e76cb9479e",
+  "repo": "casey/just",
+  "commit": "e76cb9479e476505bdd3135abe409fae07a11931",
+  "parent": "194ae118d3f9fd96e1b3d4a0fa02ccfbfcb2d137",
+  "date": "2026-06-22",
+  "title": "Add additional cache keys",
+  "pr": 3446,
+  "src_files": [
+    "src/cache.rs",
+    "src/cache_key.rs",
+    "src/command_ext.rs",
+    "src/executor.rs",
+    "src/lib.rs",
+    "src/recipe.rs",
+    "src/shebang.rs"
+  ],
+  "test_files": [
+    "tests/cache.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

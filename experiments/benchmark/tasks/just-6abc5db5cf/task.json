@@ -1,0 +1,18 @@
+{
+  "id": "just-6abc5db5cf",
+  "repo": "casey/just",
+  "commit": "6abc5db5cf0215d30825cd38a4809a7d193d44e2",
+  "parent": "3249bc7edfcba720207f694f20dba1a8f9c9bfb9",
+  "date": "2026-07-06",
+  "title": "Ignore sigils on continuation lines",
+  "pr": 3549,
+  "src_files": [
+    "src/analyzer.rs"
+  ],
+  "test_files": [
+    "tests/guards.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

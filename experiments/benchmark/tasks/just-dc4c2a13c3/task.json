@@ -1,0 +1,33 @@
+{
+  "id": "just-dc4c2a13c3",
+  "repo": "casey/just",
+  "commit": "dc4c2a13c3cf92a86717f8ba82275b3abdfe1745",
+  "parent": "de21057058a430d0f0ac5c334df5ce28c036a351",
+  "date": "2026-06-08",
+  "title": "Add `[shell]` attribute to override `default-script` setting",
+  "pr": 3359,
+  "src_files": [
+    "src/attribute.rs",
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/parser.rs",
+    "src/recipe.rs"
+  ],
+  "test_files": [
+    "tests/attributes.rs",
+    "tests/modules.rs",
+    "tests/no_cd.rs",
+    "tests/positional_arguments.rs",
+    "tests/script.rs",
+    "tests/timestamps.rs",
+    "tests/unexport.rs",
+    "tests/working_directory.rs"
+  ],
+  "other_files": [
+    "README.md",
+    "examples/kitchen-sink.just",
+    "examples/powershell.just"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

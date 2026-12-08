@@ -1,0 +1,33 @@
+diff --git a/src/analyzer.rs b/src/analyzer.rs
+index 37d02f09..69ca6f89 100644
+--- a/src/analyzer.rs
++++ b/src/analyzer.rs
+@@ -536,7 +536,9 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+ 
+     if let Some(second) = Keyword::from_lexeme(set.name.lexeme()) {
+       for &first in set.value.conflicts() {
+-        if let Some(conflict) = self.sets.get(first.lexeme()) {
++        if let Some(conflict) = self.sets.get(first.lexeme())
++          && conflict.value.conflicts().contains(&second)
++        {
+           return Err(set.name.error(IncompatibleSettings {
+             first,
+             first_line: conflict.name.line,
+diff --git a/src/setting.rs b/src/setting.rs
+index dbd2f1d8..f0967f55 100644
+--- a/src/setting.rs
++++ b/src/setting.rs
+@@ -91,10 +91,10 @@ impl<'src> Setting<'src> {
+         Keyword::DotenvRequired,
+       ],
+       Self::DotenvFilename(_)
+-      | Self::DotenvLoad(_)
++      | Self::DotenvLoad(true)
+       | Self::DotenvPath(_)
+-      | Self::DotenvRequired(_) => &[Keyword::DotenvCommand],
+-      Self::NoCd(_) => &[Keyword::WorkingDirectory],
++      | Self::DotenvRequired(true) => &[Keyword::DotenvCommand],
++      Self::NoCd(true) => &[Keyword::WorkingDirectory],
+       Self::WorkingDirectory(_) => &[Keyword::NoCd],
+       _ => &[],
+     }

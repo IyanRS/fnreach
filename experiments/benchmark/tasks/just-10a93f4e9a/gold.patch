@@ -1,0 +1,32 @@
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index 06a8b591..8e0c6210 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -626,6 +626,12 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+           Err(ConstError::Variable(*name).into())
+         } else if let Some(binding) = self.scope.binding(variable)
+           && !binding.prelude
++          && self
++            .assignments
++            .and_then(|assignments| assignments.get(variable))
++            .is_none_or(|assignment| {
++              assignment.number == binding.number || self.scope.local_binding(variable).is_some()
++            })
+         {
+           Ok(binding.value.clone())
+         } else if let Some(assignment) = self
+diff --git a/src/scope.rs b/src/scope.rs
+index c7db3950..180e3fbb 100644
+--- a/src/scope.rs
++++ b/src/scope.rs
+@@ -59,6 +59,10 @@ impl<'src, 'run> Scope<'src, 'run> {
+     }
+   }
+ 
++  pub(crate) fn local_binding(&self, name: &str) -> Option<&Binding<'src>> {
++    self.bindings.get(name)
++  }
++
+   pub(crate) fn value(&self, name: &str) -> Option<&Value> {
+     Some(&self.binding(name)?.value)
+   }

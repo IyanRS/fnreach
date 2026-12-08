@@ -1,0 +1,42 @@
+diff --git a/tests/timestamps.rs b/tests/timestamps.rs
+index f202c19b..b2fb5df1 100644
+--- a/tests/timestamps.rs
++++ b/tests/timestamps.rs
+@@ -47,6 +47,37 @@ fn script() {
+     .success();
+ }
+ 
++#[test]
++fn attribute() {
++  Test::new()
++    .justfile(
++      "
++        [timestamp]
++        recipe:
++          echo foo
++      ",
++    )
++    .stderr_regex(concat!(r"\[\d\d:\d\d:\d\d\] echo foo", "\n"))
++    .stdout("foo\n")
++    .success();
++}
++
++#[test]
++fn attribute_script() {
++  Test::new()
++    .justfile(
++      "
++        [timestamp]
++        recipe:
++          #!/bin/sh
++          echo foo
++      ",
++    )
++    .stderr_regex(concat!(r"\[\d\d:\d\d:\d\d\] recipe", "\n"))
++    .stdout("foo\n")
++    .success();
++}
++
+ #[test]
+ fn format_string() {
+   Test::new()

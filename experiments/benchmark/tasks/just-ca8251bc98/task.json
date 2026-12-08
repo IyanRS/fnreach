@@ -1,0 +1,18 @@
+{
+  "id": "just-ca8251bc98",
+  "repo": "casey/just",
+  "commit": "ca8251bc980d1d955c6eca9e1ce17e48f081fa8b",
+  "parent": "75a92a29f965a20e05f16421e9f79590a148463b",
+  "date": "2026-06-26",
+  "title": "Fix forwarded dependency flag value",
+  "pr": 3489,
+  "src_files": [
+    "src/evaluator.rs"
+  ],
+  "test_files": [
+    "tests/options.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

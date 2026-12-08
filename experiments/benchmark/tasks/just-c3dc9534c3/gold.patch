@@ -1,0 +1,28 @@
+diff --git a/README.md b/README.md
+index 4cfb155e..3442f6dd 100644
+--- a/README.md
++++ b/README.md
+@@ -4319,6 +4319,9 @@ some-recipe:
+     echo "foo"
+ ```
+ 
++When the `justfile` is read from standard input with `--justfile -`, `--fmt`
++prints the formatted `justfile` to stdout.
++
+ Note that formatting is not covered by any backwards compatibility guarantee
+ and is subject to change from time to time.
+ 
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index 10490db1..6983aced 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -427,6 +427,9 @@ impl Subcommand {
+       }
+ 
+       Err(Error::FormatCheckFoundDiff)
++    } else if matches!(config.search_config, SearchConfig::FromStandardInput { .. }) {
++      print!("{formatted}");
++      Ok(())
+     } else {
+       fs::write(&search.justfile, formatted).map_err(|io_error| Error::WriteJustfile {
+         justfile: search.justfile.clone(),

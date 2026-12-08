@@ -1,0 +1,19 @@
+{
+  "id": "just-2547ae3c63",
+  "repo": "casey/just",
+  "commit": "2547ae3c63436eeaee040dfe8dca2f5227a89c93",
+  "parent": "193a2c26aa9dcb3b6c78cb56a7b1b60af9032e08",
+  "date": "2026-07-07",
+  "title": "Show dependency paths",
+  "pr": 3576,
+  "src_files": [
+    "src/dependency.rs",
+    "src/unresolved_recipe.rs"
+  ],
+  "test_files": [
+    "tests/show.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

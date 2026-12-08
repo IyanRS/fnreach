@@ -1,0 +1,21 @@
+{
+  "id": "just-c066d60965",
+  "repo": "casey/just",
+  "commit": "c066d60965f38e0f0f50a3cbd6efce34f8963e1b",
+  "parent": "362667f5361f225bd55f182a8462b216559bfa34",
+  "date": "2026-06-15",
+  "title": "Join lists in interpolations",
+  "pr": 3407,
+  "src_files": [
+    "src/evaluator.rs",
+    "src/string_context.rs"
+  ],
+  "test_files": [
+    "tests/lists.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

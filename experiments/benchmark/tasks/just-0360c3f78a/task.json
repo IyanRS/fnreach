@@ -1,0 +1,18 @@
+{
+  "id": "just-0360c3f78a",
+  "repo": "casey/just",
+  "commit": "0360c3f78aaedef0ef6015b5eda8ce9896d9a695",
+  "parent": "3612162933dd0efeea1195de936908d3815b1820",
+  "date": "2026-07-11",
+  "title": "Avoid panic in ambiguous module file error",
+  "pr": 3638,
+  "src_files": [
+    "src/compiler.rs"
+  ],
+  "test_files": [
+    "tests/modules.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

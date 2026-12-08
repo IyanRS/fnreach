@@ -1,0 +1,28 @@
+diff --git a/tests/functions.rs b/tests/functions.rs
+index ac42bf30..77a932c6 100644
+--- a/tests/functions.rs
++++ b/tests/functions.rs
+@@ -957,6 +957,23 @@ fn choose_bad_alphabet_empty() {
+     .failure();
+ }
+ 
++#[test]
++fn reject_empty_alphabet_when_count_is_zero() {
++  Test::new()
++    .justfile("x := choose('0', '')")
++    .args(["--evaluate"])
++    .stderr(
++      "
++        error: call to function `choose` failed: empty alphabet
++         ——▶ justfile:1:6
++          │
++        1 │ x := choose('0', '')
++          │      ^^^^^^
++      ",
++    )
++    .failure();
++}
++
+ #[test]
+ fn choose_bad_alphabet_repeated() {
+   Test::new()

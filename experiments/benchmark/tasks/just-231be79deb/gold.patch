@@ -1,0 +1,13 @@
+diff --git a/src/parser.rs b/src/parser.rs
+index 6ad642f4..7757e710 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -1066,7 +1066,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+ 
+     let raw = &token.lexeme()[open..token.lexeme().len() - close];
+ 
+-    let unindented = if kind.indented() && matches!(token.kind, StringToken) {
++    let unindented = if kind.indented() && matches!(state, StringState::Normal) {
+       unindent(raw)
+     } else {
+       raw.to_owned()

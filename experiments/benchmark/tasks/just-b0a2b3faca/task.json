@@ -1,0 +1,26 @@
+{
+  "id": "just-b0a2b3faca",
+  "repo": "casey/just",
+  "commit": "b0a2b3faca706752b905805f7ece4e5b9e87c913",
+  "parent": "1b54b18d42b9d6afa833e91f10b348c867ed6aaf",
+  "date": "2026-06-06",
+  "title": "Disable recipes that depend on absent modules",
+  "pr": 3352,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/disabled.rs",
+    "src/error.rs",
+    "src/invocation_parser.rs",
+    "src/justfile.rs",
+    "src/lib.rs",
+    "src/recipe_resolver.rs"
+  ],
+  "test_files": [
+    "tests/modules.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

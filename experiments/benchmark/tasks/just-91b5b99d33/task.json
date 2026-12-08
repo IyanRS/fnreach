@@ -1,0 +1,21 @@
+{
+  "id": "just-91b5b99d33",
+  "repo": "casey/just",
+  "commit": "91b5b99d3358fdebb3682aa12dba5675c656aa4d",
+  "parent": "ee61e97b8f5e14f5ca3017b7c521ca7ca972e556",
+  "date": "2026-07-06",
+  "title": "Don't re-evaluate assignments in user-defined functions",
+  "pr": 3555,
+  "src_files": [
+    "src/evaluator.rs",
+    "src/execution_context.rs",
+    "src/justfile.rs",
+    "src/scope.rs"
+  ],
+  "test_files": [
+    "tests/function_definitions.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

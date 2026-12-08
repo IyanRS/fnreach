@@ -1,0 +1,29 @@
+{
+  "id": "just-c91d803e4d",
+  "repo": "casey/just",
+  "commit": "c91d803e4dc81ec62286aae34cfcea3e97a4cf46",
+  "parent": "6e5717f274f14f93c5410df9d322ba332ab684b4",
+  "date": "2026-06-08",
+  "title": "Add `default-script` setting",
+  "pr": 3354,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/evaluator.rs",
+    "src/keyword.rs",
+    "src/node.rs",
+    "src/parser.rs",
+    "src/recipe.rs",
+    "src/setting.rs",
+    "src/settings.rs"
+  ],
+  "test_files": [
+    "tests/json.rs",
+    "tests/script.rs"
+  ],
+  "other_files": [
+    "GRAMMAR.md",
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

@@ -1,0 +1,19 @@
+{
+  "id": "just-10a93f4e9a",
+  "repo": "casey/just",
+  "commit": "10a93f4e9a3daa0bb48eb35e2c84c7f175fff9c9",
+  "parent": "2547ae3c63436eeaee040dfe8dca2f5227a89c93",
+  "date": "2026-07-06",
+  "title": "Don't resolve submodule variables to parent module variables",
+  "pr": 3577,
+  "src_files": [
+    "src/evaluator.rs",
+    "src/scope.rs"
+  ],
+  "test_files": [
+    "tests/modules.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

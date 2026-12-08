@@ -1,0 +1,19 @@
+{
+  "id": "just-d753bf3a27",
+  "repo": "casey/just",
+  "commit": "d753bf3a27cd6ea35cdf1b59d444ca3cfab89ee1",
+  "parent": "b8a1449c2d5a4dd438ead6eef89e99fcd6c202e8",
+  "date": "2026-07-12",
+  "title": "Compute assignment references for `--evaluate`",
+  "pr": 3657,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/justfile.rs"
+  ],
+  "test_files": [
+    "tests/evaluate.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

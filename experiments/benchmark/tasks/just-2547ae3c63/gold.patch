@@ -1,0 +1,40 @@
+diff --git a/src/dependency.rs b/src/dependency.rs
+index b43d569e..fd756fec 100644
+--- a/src/dependency.rs
++++ b/src/dependency.rs
+@@ -3,6 +3,7 @@ use super::*;
+ #[derive(Clone, PartialEq, Debug)]
+ pub(crate) struct Dependency<'src> {
+   pub(crate) arguments: Vec<Vec<DependencyArgument<'src>>>,
++  pub(crate) path: Namepath<'src>,
+   pub(crate) recipe: Arc<Recipe<'src>>,
+ }
+ 
+@@ -44,13 +45,13 @@ impl Serialize for Dependency<'_> {
+ impl Display for Dependency<'_> {
+   fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+     if self.arguments.is_empty() {
+-      write!(f, "{}", self.recipe.name())
++      write!(f, "{}", self.path)
+     } else {
+       if self.star().is_some() {
+         write!(f, "*")?;
+       }
+ 
+-      write!(f, "({}", self.recipe.name())?;
++      write!(f, "({}", self.path)?;
+ 
+       for argument in self.arguments.iter().flatten() {
+         write!(f, " {argument}")?;
+diff --git a/src/unresolved_recipe.rs b/src/unresolved_recipe.rs
+index 29cffa8d..a9b5af6a 100644
+--- a/src/unresolved_recipe.rs
++++ b/src/unresolved_recipe.rs
+@@ -244,6 +244,7 @@ impl<'src> UnresolvedRecipe<'src> {
+       .zip(resolved)
+       .map(|(unresolved, resolved)| Dependency {
+         arguments: resolved.group_arguments(&unresolved.arguments, settings),
++        path: unresolved.recipe,
+         recipe: resolved,
+       })
+       .collect();

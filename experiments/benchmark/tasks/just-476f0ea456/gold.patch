@@ -1,0 +1,190 @@
+diff --git a/src/cache.rs b/src/cache.rs
+index 9c6218f0..fafa2cba 100644
+--- a/src/cache.rs
++++ b/src/cache.rs
+@@ -38,12 +38,20 @@ impl Cache {
+     file.lock().map_err(context)?;
+ 
+     if file.metadata().map_err(context)?.len() == 0 {
+-      return Ok(CacheStatus::Miss(CacheEntry { file, path }));
++      return Ok(CacheStatus::Miss(CacheLock {
++        file,
++        path,
++        recipe: key.recipe.clone(),
++      }));
+     }
+ 
+     for output in outputs.values() {
+       if !filesystem::exists(output)? {
+-        return Ok(CacheStatus::Miss(CacheEntry { file, path }));
++        return Ok(CacheStatus::Miss(CacheLock {
++          file,
++          path,
++          recipe: key.recipe.clone(),
++        }));
+       }
+     }
+ 
+diff --git a/src/cache_entry.rs b/src/cache_entry.rs
+deleted file mode 100644
+index d836f112..00000000
+--- a/src/cache_entry.rs
++++ /dev/null
+@@ -1,18 +0,0 @@
+-use super::*;
+-
+-pub(crate) struct CacheEntry {
+-  pub(crate) file: File,
+-  pub(crate) path: PathBuf,
+-}
+-
+-impl CacheEntry {
+-  pub(crate) fn save(mut self) -> RunResult<'static> {
+-    self
+-      .file
+-      .write_all(b"{}")
+-      .map_err(|source| Error::FilesystemIo {
+-        source,
+-        path: self.path,
+-      })
+-  }
+-}
+diff --git a/src/cache_lock.rs b/src/cache_lock.rs
+new file mode 100644
+index 00000000..a9ded7b4
+--- /dev/null
++++ b/src/cache_lock.rs
+@@ -0,0 +1,25 @@
++use super::*;
++
++pub(crate) struct CacheLock {
++  pub(crate) file: File,
++  pub(crate) path: PathBuf,
++  pub(crate) recipe: Modulepath,
++}
++
++impl CacheLock {
++  pub(crate) fn save(mut self) -> RunResult<'static> {
++    #[derive(Serialize)]
++    struct Entry {
++      recipe: Modulepath,
++    }
++
++    let entry = Entry {
++      recipe: self.recipe,
++    };
++
++    serde_json::to_writer(&mut self.file, &entry).map_err(|source| Error::CacheEntryWrite {
++      source,
++      path: self.path,
++    })
++  }
++}
+diff --git a/src/cache_status.rs b/src/cache_status.rs
+index f8188daf..5633870b 100644
+--- a/src/cache_status.rs
++++ b/src/cache_status.rs
+@@ -2,5 +2,5 @@ use super::*;
+ 
+ pub(crate) enum CacheStatus {
+   Hit,
+-  Miss(CacheEntry),
++  Miss(CacheLock),
+ }
+diff --git a/src/error.rs b/src/error.rs
+index 2e37278b..40160c2e 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -24,6 +24,10 @@ pub(crate) enum Error<'src> {
+     token: Token<'src>,
+     output_error: OutputError,
+   },
++  CacheEntryWrite {
++    path: PathBuf,
++    source: serde_json::Error,
++  },
+   CacheInputDirectory {
+     path: PathBuf,
+   },
+@@ -501,6 +505,11 @@ impl ColorDisplay for Error<'_> {
+           "backtick succeeded but stdout was not utf8: {utf8_error}",
+         )?,
+       },
++      CacheEntryWrite { path, source } => write!(
++        f,
++        "failed to write cache entry at `{}`: {source}",
++        path.display(),
++      )?,
+       CacheInputDirectory { path } => {
+         write!(f, "cache input is directory: `{}`", path.display())?;
+       }
+diff --git a/src/lib.rs b/src/lib.rs
+index fe9ad8d3..7f237bcd 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -17,8 +17,8 @@ pub(crate) use {
+     attribute_set::AttributeSet,
+     binding::Binding,
+     cache::Cache,
+-    cache_entry::CacheEntry,
+     cache_key::CacheKey,
++    cache_lock::CacheLock,
+     cache_status::CacheStatus,
+     color::Color,
+     color_display::ColorDisplay,
+@@ -218,8 +218,8 @@ mod attribute;
+ mod attribute_set;
+ mod binding;
+ mod cache;
+-mod cache_entry;
+ mod cache_key;
++mod cache_lock;
+ mod cache_status;
+ mod color;
+ mod color_display;
+diff --git a/src/recipe.rs b/src/recipe.rs
+index 46ab047c..80b72f43 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -564,7 +564,7 @@ impl<'src> Recipe<'src> {
+         .insert(name.clone(), Some(value.clone()));
+     }
+ 
+-    let (entry, outputs) = if self.attributes.contains(AttributeDiscriminant::Cache) {
++    let (cache_lock, outputs) = if self.attributes.contains(AttributeDiscriminant::Cache) {
+       let Some(Attribute::Cache {
+         extra,
+         inputs,
+@@ -620,7 +620,7 @@ impl<'src> Recipe<'src> {
+         working_directory: Some(&working_directory),
+       };
+ 
+-      let entry = match cache.status(key, &outputs)? {
++      let lock = match cache.status(key, &outputs)? {
+         CacheStatus::Hit => {
+           if config.verbosity.loquacious() {
+             eprintln!(
+@@ -635,10 +635,10 @@ impl<'src> Recipe<'src> {
+           }
+           return Ok(());
+         }
+-        CacheStatus::Miss(entry) => entry,
++        CacheStatus::Miss(lock) => lock,
+       };
+ 
+-      (Some(entry), outputs)
++      (Some(lock), outputs)
+     } else {
+       (None, BTreeMap::new())
+     };
+@@ -726,9 +726,7 @@ impl<'src> Recipe<'src> {
+       }
+     }
+ 
+-    if let Some(entry) = entry {
+-      entry.save()?;
+-    }
++    cache_lock.map(CacheLock::save).transpose()?;
+ 
+     Ok(())
+   }

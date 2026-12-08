@@ -1,0 +1,48 @@
+diff --git a/src/analyzer.rs b/src/analyzer.rs
+index 1b1e647d..37d02f09 100644
+--- a/src/analyzer.rs
++++ b/src/analyzer.rs
+@@ -8,7 +8,7 @@ pub(crate) struct Analyzer<'run, 'src> {
+   modules: Table<'src, Justfile<'src>>,
+   recipes: Vec<&'run Recipe<'src, UnresolvedDependency<'src>>>,
+   sets: Table<'src, Set<'src>>,
+-  unexports: HashSet<String>,
++  unexports: BTreeSet<String>,
+   warnings: Vec<Warning>,
+ }
+ 
+diff --git a/src/environment.rs b/src/environment.rs
+index 942eee79..34bed200 100644
+--- a/src/environment.rs
++++ b/src/environment.rs
+@@ -11,7 +11,7 @@ impl Environment {
+     dotenv: &BTreeMap<String, String>,
+     scope: &Scope,
+     settings: &Settings,
+-    unexports: &HashSet<String>,
++    unexports: &BTreeSet<String>,
+   ) -> Environment {
+     let mut environment = Self {
+       variables: BTreeMap::new(),
+@@ -30,7 +30,7 @@ impl Environment {
+     environment
+   }
+ 
+-  fn scope(&mut self, scope: &Scope, settings: &Settings, unexports: &HashSet<String>) {
++  fn scope(&mut self, scope: &Scope, settings: &Settings, unexports: &BTreeSet<String>) {
+     if let Some(parent) = scope.parent() {
+       self.scope(parent, settings, unexports);
+     }
+diff --git a/src/justfile.rs b/src/justfile.rs
+index f2135d7e..cb8735d9 100644
+--- a/src/justfile.rs
++++ b/src/justfile.rs
+@@ -41,7 +41,7 @@ pub(crate) struct Justfile<'src> {
+   pub(crate) recipes: Table<'src, Arc<Recipe<'src>>>,
+   pub(crate) settings: Settings,
+   pub(crate) source: PathBuf,
+-  pub(crate) unexports: HashSet<String>,
++  pub(crate) unexports: BTreeSet<String>,
+   #[serde(skip)]
+   pub(crate) unstable_features: BTreeSet<UnstableFeature>,
+   pub(crate) warnings: Vec<Warning>,

@@ -1,0 +1,22 @@
+{
+  "id": "just-d7f5d6198e",
+  "repo": "casey/just",
+  "commit": "d7f5d6198e643c6cbca482bfab7e38f77bdd74c4",
+  "parent": "967c05ae8b8d7a42a2cd8be23d736394c8fe4dbd",
+  "date": "2026-06-15",
+  "title": "Add tokens to `[env]` and `[working-directory]` string context errors",
+  "pr": 3411,
+  "src_files": [
+    "src/attribute_set.rs",
+    "src/evaluator.rs",
+    "src/parser.rs",
+    "src/recipe.rs",
+    "src/string_context.rs"
+  ],
+  "test_files": [
+    "tests/lists.rs"
+  ],
+  "other_files": [],
+  "stratum": "5+",
+  "status": "candidate"
+}

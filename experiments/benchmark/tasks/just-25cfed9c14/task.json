@@ -1,0 +1,31 @@
+{
+  "id": "just-25cfed9c14",
+  "repo": "casey/just",
+  "commit": "25cfed9c145653f7cda2e177ce6717d7298c50b7",
+  "parent": "a7f66ae51877287addb383690a5c58e90d82ddf9",
+  "date": "2026-11-01",
+  "title": "Invalidate cache when outputs are modified",
+  "pr": 3763,
+  "src_files": [
+    "src/cache.rs",
+    "src/cache_entry.rs",
+    "src/cache_lock.rs",
+    "src/cache_output.rs",
+    "src/filesystem.rs",
+    "src/lib.rs",
+    "src/recipe.rs",
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/cache.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "valid",
+  "n_f2p": 7,
+  "n_p2p": 1852,
+  "reason": "",
+  "validate_seconds": 268
+}

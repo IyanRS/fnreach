@@ -1,0 +1,27 @@
+{
+  "id": "just-bda64471d6",
+  "repo": "casey/just",
+  "commit": "bda64471d67ab148cb8bee5fd7335bcaceaf6c0d",
+  "parent": "cc164fecc9aba2a0ab1bddc40591c125d2269b9a",
+  "date": "2026-06-26",
+  "title": "Allow `[arg(pattern)]` to be a list",
+  "pr": 3484,
+  "src_files": [
+    "src/error.rs",
+    "src/pattern.rs",
+    "src/string_context.rs",
+    "src/unresolved_recipe.rs",
+    "src/usage.rs"
+  ],
+  "test_files": [
+    "tests/arg_attribute.rs",
+    "tests/json.rs",
+    "tests/options.rs",
+    "tests/usage.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

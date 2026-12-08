@@ -1,0 +1,32 @@
+{
+  "id": "just-362667f536",
+  "repo": "casey/just",
+  "commit": "362667f5361f225bd55f182a8462b216559bfa34",
+  "parent": "8f53c06a950aef7906295589fe87357e88f040f6",
+  "date": "2026-06-15",
+  "title": "Using lists in string contexts is an error",
+  "pr": 3406,
+  "src_files": [
+    "src/error.rs",
+    "src/evaluator.rs",
+    "src/expression.rs",
+    "src/function.rs",
+    "src/justfile.rs",
+    "src/lib.rs",
+    "src/list_feature.rs",
+    "src/node.rs",
+    "src/parser.rs",
+    "src/recipe.rs",
+    "src/references.rs",
+    "src/string_context.rs"
+  ],
+  "test_files": [
+    "tests/lists.rs"
+  ],
+  "other_files": [
+    "README.md",
+    "justfile"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

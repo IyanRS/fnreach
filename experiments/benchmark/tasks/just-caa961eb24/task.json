@@ -1,0 +1,19 @@
+{
+  "id": "just-caa961eb24",
+  "repo": "casey/just",
+  "commit": "caa961eb24e990cb6404f96e68291cfe91e96b19",
+  "parent": "fff8c8c564295ad677f7832ca9f79e05def59df3",
+  "date": "2026-06-22",
+  "title": "Fix working directory cache key",
+  "pr": 3455,
+  "src_files": [
+    "src/error.rs",
+    "src/recipe.rs"
+  ],
+  "test_files": [
+    "tests/cache.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

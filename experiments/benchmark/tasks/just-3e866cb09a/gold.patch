@@ -1,0 +1,12 @@
+diff --git a/src/ast.rs b/src/ast.rs
+index e2a8180c..b22a70bf 100644
+--- a/src/ast.rs
++++ b/src/ast.rs
+@@ -18,6 +18,7 @@ impl Ast<'_> {
+     self.items.iter().find_map(|item| {
+       if let Item::Setting(set) = item
+         && let Setting::Indentation(_, indentation) = set.value
++        && item.is_enabled()
+       {
+         Some(indentation)
+       } else {

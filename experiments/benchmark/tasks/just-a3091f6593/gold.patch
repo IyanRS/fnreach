@@ -1,0 +1,183 @@
+diff --git a/README.md b/README.md
+index 406497db..8a1aafb0 100644
+--- a/README.md
++++ b/README.md
+@@ -1264,6 +1264,14 @@ Otherwise it is set to `value` joined with spaces.
+ The `script-interpreter`, `shell`, and `windows-shell` settings flatten their
+ elements like list literals.
+ 
++The `dotenv-filename` and `dotenv-path` settings accept lists, in which case
++multiple environment files may be loaded. The values of `dotenv-path` are tried
++first. If none are found the current directory is searched for the names in
++`dotenv-filename`, followed by its ancestors, stopping in the first directory
++that contains any of them and loading all maching files in that directory. If
++multiple environment files are loaded, variables in files later in list take
++precedence over earlier ones.
++
+ The following functions apply to each list element individually:
+ 
+ - `absolute_path()`
+diff --git a/src/arguments.rs b/src/arguments.rs
+index ef874a68..c81e7bc8 100644
+--- a/src/arguments.rs
++++ b/src/arguments.rs
+@@ -118,7 +118,7 @@ pub struct Arguments {
+     long,
+     short = 'E',
+   )]
+-  pub(crate) dotenv_path: Option<PathBuf>,
++  pub(crate) dotenv_path: Option<String>,
+   #[arg(
+     conflicts_with = "quiet",
+     env = "JUST_DRY_RUN",
+diff --git a/src/config.rs b/src/config.rs
+index 1084061a..3bc77bf3 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -12,7 +12,7 @@ pub(crate) struct Config {
+   pub(crate) cygpath: PathBuf,
+   pub(crate) default_list: bool,
+   pub(crate) dotenv_filename: Option<String>,
+-  pub(crate) dotenv_path: Option<PathBuf>,
++  pub(crate) dotenv_path: Option<String>,
+   pub(crate) dry_run: bool,
+   pub(crate) explain: bool,
+   pub(crate) groups: Vec<String>,
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index 9e1146f3..f2f90125 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -88,18 +88,13 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+           settings.default_script = value;
+         }
+         Setting::DotenvFilename(value) => {
+-          settings.dotenv_filename =
+-            Some(self.evaluate_string(&value, StringContext::Setting(set.name))?);
++          settings.dotenv_filename = self.evaluate_value(&value)?;
+         }
+         Setting::DotenvLoad(value) => {
+           settings.dotenv_load = value;
+         }
+         Setting::DotenvPath(value) => {
+-          settings.dotenv_path = Some(
+-            self
+-              .evaluate_string(&value, StringContext::Setting(set.name))?
+-              .into(),
+-          );
++          settings.dotenv_path = self.evaluate_value(&value)?;
+         }
+         Setting::DotenvOverride(value) => {
+           settings.dotenv_override = value;
+diff --git a/src/load_dotenv.rs b/src/load_dotenv.rs
+index d5157c50..3df9f061 100644
+--- a/src/load_dotenv.rs
++++ b/src/load_dotenv.rs
+@@ -5,38 +5,56 @@ pub(crate) fn load_dotenv(
+   settings: &Settings,
+   working_directory: &Path,
+ ) -> RunResult<'static, BTreeMap<String, String>> {
+-  let dotenv_filename = config
+-    .dotenv_filename
+-    .as_ref()
+-    .or(settings.dotenv_filename.as_ref());
++  let filenames = match &config.dotenv_filename {
++    Some(filename) => filename.into(),
++    None => settings.dotenv_filename.clone(),
++  };
+ 
+-  let dotenv_path = config
+-    .dotenv_path
+-    .as_ref()
+-    .or(settings.dotenv_path.as_ref());
++  let paths = match &config.dotenv_path {
++    Some(path) => path.into(),
++    None => settings.dotenv_path.clone(),
++  };
+ 
+   if !settings.dotenv_load
+     && !settings.dotenv_override
+     && !settings.dotenv_required
+-    && dotenv_filename.is_none()
+-    && dotenv_path.is_none()
++    && filenames.is_empty()
++    && paths.is_empty()
+   {
+     return Ok(BTreeMap::new());
+   }
+ 
+-  if let Some(path) = dotenv_path {
++  let mut dotenv = BTreeMap::new();
++  let mut found = false;
++
++  for path in paths.elements() {
+     let path = working_directory.join(path);
+     if let Some(map) = load_from_file(&path, settings)? {
+-      return Ok(map);
++      dotenv.extend(map);
++      found = true;
+     }
+   }
+ 
+-  let filename = dotenv_filename.map_or(".env", |s| s.as_str());
++  if found {
++    return Ok(dotenv);
++  }
++
++  let filenames = if filenames.is_empty() {
++    ".env".into()
++  } else {
++    filenames
++  };
+ 
+   for directory in working_directory.ancestors() {
+-    let path = directory.join(filename);
+-    if let Some(map) = load_from_file(&path, settings)? {
+-      return Ok(map);
++    for filename in filenames.elements() {
++      if let Some(map) = load_from_file(&directory.join(filename), settings)? {
++        dotenv.extend(map);
++        found = true;
++      }
++    }
++
++    if found {
++      return Ok(dotenv);
+     }
+   }
+ 
+diff --git a/src/settings.rs b/src/settings.rs
+index 83d7a4af..53772352 100644
+--- a/src/settings.rs
++++ b/src/settings.rs
+@@ -5,16 +5,29 @@ pub(crate) const DEFAULT_SHELL_ARGS: &[&str] = &["-cu"];
+ pub(crate) const WINDOWS_POWERSHELL_SHELL: &str = "powershell.exe";
+ pub(crate) const WINDOWS_POWERSHELL_ARGS: &[&str] = &["-NoLogo", "-Command"];
+ 
++fn serialize_dotenv<S>(value: &Value, serializer: S) -> Result<S::Ok, S::Error>
++where
++  S: Serializer,
++{
++  match value.elements() {
++    [] => serializer.serialize_none(),
++    [one] => one.serialize(serializer),
++    many => many.serialize(serializer),
++  }
++}
++
+ #[derive(Debug, PartialEq, Serialize, Default)]
+ pub(crate) struct Settings {
+   pub(crate) allow_duplicate_recipes: bool,
+   pub(crate) allow_duplicate_variables: bool,
+   pub(crate) default_list: bool,
+   pub(crate) default_script: bool,
+-  pub(crate) dotenv_filename: Option<String>,
++  #[serde(serialize_with = "serialize_dotenv")]
++  pub(crate) dotenv_filename: Value,
+   pub(crate) dotenv_load: bool,
+   pub(crate) dotenv_override: bool,
+-  pub(crate) dotenv_path: Option<PathBuf>,
++  #[serde(serialize_with = "serialize_dotenv")]
++  pub(crate) dotenv_path: Value,
+   pub(crate) dotenv_required: bool,
+   pub(crate) export: bool,
+   pub(crate) fallback: bool,

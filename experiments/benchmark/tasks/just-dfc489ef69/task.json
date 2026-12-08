@@ -1,0 +1,25 @@
+{
+  "id": "just-dfc489ef69",
+  "repo": "casey/just",
+  "commit": "dfc489ef69210b86f4d4c999f2a321bd4568e9b3",
+  "parent": "13254d85f7e56e4f4e9077983912dd2c99d81949",
+  "date": "2026-06-13",
+  "title": "Print lists in `--evaluate`",
+  "pr": 3382,
+  "src_files": [
+    "src/color.rs",
+    "src/element.rs",
+    "src/evaluator.rs",
+    "src/justfile.rs",
+    "src/lib.rs",
+    "src/recipe.rs",
+    "src/value.rs"
+  ],
+  "test_files": [
+    "tests/evaluate.rs",
+    "tests/lists.rs"
+  ],
+  "other_files": [],
+  "stratum": "5+",
+  "status": "candidate"
+}

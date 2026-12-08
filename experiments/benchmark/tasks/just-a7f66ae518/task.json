@@ -1,0 +1,44 @@
+{
+  "id": "just-a7f66ae518",
+  "repo": "casey/just",
+  "commit": "a7f66ae51877287addb383690a5c58e90d82ddf9",
+  "parent": "c7317c85c21ebd83ea4bb8de26f8afec44c7e597",
+  "date": "2026-11-01",
+  "title": "Add `set dry-run`",
+  "pr": 3754,
+  "src_files": [
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/dry_run.rs",
+    "src/evaluator.rs",
+    "src/function.rs",
+    "src/keyword.rs",
+    "src/lib.rs",
+    "src/load_dotenv.rs",
+    "src/node.rs",
+    "src/parser.rs",
+    "src/recipe.rs",
+    "src/setting.rs",
+    "src/settings.rs"
+  ],
+  "test_files": [
+    "tests/choose.rs",
+    "tests/dry_run.rs",
+    "tests/edit.rs",
+    "tests/evaluate.rs",
+    "tests/json.rs",
+    "tests/lib.rs",
+    "tests/misc.rs",
+    "tests/shebang.rs"
+  ],
+  "other_files": [
+    "GRAMMAR.md",
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "valid",
+  "n_f2p": 46,
+  "n_p2p": 1811,
+  "reason": "",
+  "validate_seconds": 273
+}

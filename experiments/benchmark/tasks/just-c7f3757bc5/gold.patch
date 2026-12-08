@@ -1,0 +1,778 @@
+diff --git a/GRAMMAR.md b/GRAMMAR.md
+index bca75323..dd093f35 100644
+--- a/GRAMMAR.md
++++ b/GRAMMAR.md
+@@ -108,20 +108,22 @@ module        : 'mod' '?'? NAME string? eol
+ expression    : disjunct || expression
+               | disjunct
+ 
+-disjunct      : conjunct && disjunct
++disjunct      : comparison && disjunct
++              | comparison
++
++comparison    : conjunct '==' conjunct
++              | conjunct '!=' conjunct
++              | conjunct '=~' conjunct
++              | conjunct '!~' conjunct
+               | conjunct
+ 
+-conjunct      : 'if' condition '{' expression '}' 'else' '{' expression '}'
+-              | 'assert' '(' condition ',' expression ')'
++conjunct      : 'if' expression '{' expression '}' 'else' '{' expression '}'
++              | 'assert' '(' expression ',' expression ')'
+               | '/' expression
+               | value '/' expression
+               | value '+' expression
+               | value
+ 
+-condition     : expression '==' expression
+-              | expression '!=' expression
+-              | expression '=~' expression
+-
+ value         : NAME '(' sequence? ')'
+               | BACKTICK
+               | INDENTED_BACKTICK
+diff --git a/README.md b/README.md
+index 8a9753f2..b5a2d8f0 100644
+--- a/README.md
++++ b/README.md
+@@ -1243,9 +1243,9 @@ section documents changes in behavior when `set lists` is enabled.
+ Variadic recipe parameters are lists of strings instead of single
+ space-separated strings.
+ 
+-Lists literals are written `[a, b, c]` and are flattened, since lists may only
+-contain strings and not other lists. For example, `[["a", "b"], [], "c"]`
+-evaluates to `["a", "b", "c"]`.
++List literals are written `[a, b, c]`. List literals flatten their arguments,
++lists may only contain strings and not other lists. For example,
++`[["a", "b"], [], "c"]` evaluates to `["a", "b", "c"]`.
+ 
+ The following functions apply to each list element individually:
+ 
+@@ -1264,7 +1264,7 @@ list are truthy, including `''`.
+ The functions `is_dependency()`, `path_exists()`, and `semver_matches()` return
+ the canonical booleans.
+ 
+-`which()` function the empty list when no executable is found.
++`which()` returns the empty list when no executable is found.
+ 
+ Each argument to a dependency binds to exactly one parameter, and supplying
+ extra arguments to a variadic dependency is an error.
+@@ -1280,6 +1280,12 @@ When `positional-arguments` is set, list arguments are space-joined unless they
+ are variadic, in which case they are passed as one positional argument per
+ element.
+ 
++The condition of an `if` or `assert()` may be any expression, which is
++evaluated for truthiness.
++
++The comparison operators `==`, `!=`, `=~`, and `!~` may be used anywhere, not
++just in `if` and `assert()`, and evaluate to `"true"` or `[]`.
++
+ ##### Examples
+ 
+ Each list element is `quote()`'ed separately:
+diff --git a/src/analyzer.rs b/src/analyzer.rs
+index a0079236..37db6fa5 100644
+--- a/src/analyzer.rs
++++ b/src/analyzer.rs
+@@ -46,8 +46,10 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+     let mut absent_modules = BTreeSet::new();
+     let mut definitions = HashMap::new();
+     let mut imports = HashSet::new();
++    let mut comparison_operator = None;
+     let mut list_literal = None;
+     let mut logical_operator = None;
++    let mut non_comparison_condition = None;
+     let mut unstable_features = BTreeSet::new();
+ 
+     let mut stack = Vec::new();
+@@ -57,6 +59,10 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+     while let Some(ast) = stack.pop() {
+       unstable_features.extend(&ast.unstable_features);
+ 
++      if comparison_operator.is_none() {
++        comparison_operator = ast.comparison_operator;
++      }
++
+       if list_literal.is_none() {
+         list_literal = ast.list_literal;
+       }
+@@ -65,6 +71,10 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+         logical_operator = ast.logical_operator;
+       }
+ 
++      if non_comparison_condition.is_none() {
++        non_comparison_condition = ast.non_comparison_condition;
++      }
++
+       for item in &ast.items {
+         match item {
+           Item::Alias(alias) => {
+@@ -254,6 +264,26 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+       }
+     }
+ 
++    if let Some(token) = comparison_operator {
++      if !settings.lists {
++        return Err(
++          token
++            .error(CompileErrorKind::ComparisonOperatorWithoutListsSetting)
++            .into(),
++        );
++      }
++    }
++
++    if let Some(token) = non_comparison_condition {
++      if !settings.lists {
++        return Err(
++          token
++            .error(CompileErrorKind::NonComparisonConditionWithoutListsSetting)
++            .into(),
++        );
++      }
++    }
++
+     let mut deduplicated_recipes = Table::<'src, UnresolvedRecipe<'src>>::default();
+     for recipe in self.recipes {
+       Self::define(
+diff --git a/src/ast.rs b/src/ast.rs
+index 96ca1573..5084abf9 100644
+--- a/src/ast.rs
++++ b/src/ast.rs
+@@ -5,10 +5,12 @@ use super::*;
+ /// are performed by the `Analyzer`, which produces a `Justfile` from an `Ast`.
+ #[derive(Debug, Clone)]
+ pub(crate) struct Ast<'src> {
++  pub(crate) comparison_operator: Option<Token<'src>>,
+   pub(crate) items: Vec<Item<'src>>,
+   pub(crate) list_literal: Option<Token<'src>>,
+   pub(crate) logical_operator: Option<Token<'src>>,
+   pub(crate) module_path: Modulepath,
++  pub(crate) non_comparison_condition: Option<Token<'src>>,
+   pub(crate) unstable_features: BTreeSet<UnstableFeature>,
+   pub(crate) warnings: Vec<Warning>,
+   pub(crate) working_directory: PathBuf,
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index b34ad571..e5c2c813 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -225,6 +225,9 @@ impl Display for CompileError<'_> {
+           _ => character.escape_default().collect(),
+         }
+       ),
++      ComparisonOperatorWithoutListsSetting => {
++        write!(f, "comparison operators require `set lists`")
++      }
+       ListLiteralWithoutListsSetting => {
+         write!(f, "list literals require `set lists`")
+       }
+@@ -326,6 +329,12 @@ impl Display for CompileError<'_> {
+         f,
+         "starred arguments may not be used outside mapped dependencies",
+       ),
++      NonComparisonConditionWithoutListsSetting => {
++        write!(
++          f,
++          "`if` and `assert` conditions other than comparisons require `set lists`",
++        )
++      }
+       RequiredParameterFollowsDefaultParameter { parameter } => write!(
+         f,
+         "non-default parameter `{parameter}` follows default parameter"
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index bd9805ab..64b523a4 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -28,6 +28,7 @@ pub(crate) enum CompileErrorKind<'src> {
+     variable: &'src str,
+     circle: Vec<&'src str>,
+   },
++  ComparisonOperatorWithoutListsSetting,
+   DependencyArgumentCountMismatch {
+     dependency: Namepath<'src>,
+     found: usize,
+@@ -120,6 +121,7 @@ pub(crate) enum CompileErrorKind<'src> {
+     first_line: usize,
+     second: Keyword,
+   },
++  NonComparisonConditionWithoutListsSetting,
+   OptionNameContainsEqualSign {
+     parameter: String,
+   },
+diff --git a/src/condition.rs b/src/condition.rs
+deleted file mode 100644
+index dff513c5..00000000
+--- a/src/condition.rs
++++ /dev/null
+@@ -1,27 +0,0 @@
+-use super::*;
+-
+-#[derive(PartialEq, Eq, Debug, Clone, Ord, PartialOrd)]
+-pub(crate) struct Condition<'src> {
+-  pub(crate) lhs: Box<Expression<'src>>,
+-  pub(crate) operator: ConditionalOperator,
+-  pub(crate) rhs: Box<Expression<'src>>,
+-}
+-
+-impl Display for Condition<'_> {
+-  fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+-    write!(f, "{} {} {}", self.lhs, self.operator, self.rhs)
+-  }
+-}
+-
+-impl Serialize for Condition<'_> {
+-  fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+-  where
+-    S: Serializer,
+-  {
+-    let mut seq = serializer.serialize_seq(None)?;
+-    seq.serialize_element(&self.operator.to_string())?;
+-    seq.serialize_element(&self.lhs)?;
+-    seq.serialize_element(&self.rhs)?;
+-    seq.end()
+-  }
+-}
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index 48671410..589a5a43 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -405,7 +405,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+         error,
+         name,
+       } => {
+-        if self.evaluate_condition(condition)? {
++        if self.evaluate_boolean(condition)? {
+           Ok(Value::from(""))
+         } else {
+           Err(Error::Assert {
+@@ -438,6 +438,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+           unreachable!();
+         }
+       }
++      Expression::Comparison { .. } => Ok(self.evaluate_boolean(expression)?.into()),
+       Expression::Concatenation { lhs, rhs } => {
+         let lhs = self.evaluate_string(lhs)?;
+         let rhs = self.evaluate_string(rhs)?;
+@@ -448,7 +449,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+         then,
+         otherwise,
+       } => {
+-        if self.evaluate_condition(condition)? {
++        if self.evaluate_boolean(condition)? {
+           self.evaluate_value(then)
+         } else {
+           self.evaluate_value(otherwise)
+@@ -516,10 +517,13 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+     }
+   }
+ 
+-  fn evaluate_condition(&mut self, condition: &Condition<'src>) -> RunResult<'src, bool> {
+-    let lhs_value = self.evaluate_string(&condition.lhs)?;
+-    let rhs_value = self.evaluate_string(&condition.rhs)?;
+-    let condition = match condition.operator {
++  fn evaluate_boolean(&mut self, condition: &Expression<'src>) -> RunResult<'src, bool> {
++    let Expression::Comparison { lhs, operator, rhs } = condition else {
++      return Ok(self.evaluate_value(condition)?.is_truthy());
++    };
++    let lhs_value = self.evaluate_string(lhs)?;
++    let rhs_value = self.evaluate_string(rhs)?;
++    let condition = match operator {
+       ConditionalOperator::Equality => lhs_value == rhs_value,
+       ConditionalOperator::Inequality => lhs_value != rhs_value,
+       ConditionalOperator::RegexMatch => Regex::new(&rhs_value)
+diff --git a/src/expression.rs b/src/expression.rs
+index 2e988465..33de1073 100644
+--- a/src/expression.rs
++++ b/src/expression.rs
+@@ -13,7 +13,7 @@ pub(crate) enum Expression<'src> {
+   /// `assert(condition, error)`
+   Assert {
+     name: Name<'src>,
+-    condition: Condition<'src>,
++    condition: Box<Self>,
+     error: Box<Self>,
+   },
+   /// `contents`
+@@ -26,11 +26,17 @@ pub(crate) enum Expression<'src> {
+     name: Name<'src>,
+     arguments: Vec<Expression<'src>>,
+   },
++  /// `lhs == rhs`
++  Comparison {
++    lhs: Box<Self>,
++    operator: ConditionalOperator,
++    rhs: Box<Self>,
++  },
+   /// `lhs + rhs`
+   Concatenation { lhs: Box<Self>, rhs: Box<Self> },
+   /// `if condition { then } else { otherwise }`
+   Conditional {
+-    condition: Condition<'src>,
++    condition: Box<Self>,
+     then: Box<Self>,
+     otherwise: Box<Self>,
+   },
+@@ -80,6 +86,7 @@ impl Display for Expression<'_> {
+         }
+         write!(f, ")")
+       }
++      Self::Comparison { lhs, operator, rhs } => write!(f, "{lhs} {operator} {rhs}"),
+       Self::Concatenation { lhs, rhs } => write!(f, "{lhs} + {rhs}"),
+       Self::Conditional {
+         condition,
+@@ -161,6 +168,13 @@ impl Serialize for Expression<'_> {
+         }
+         seq.end()
+       }
++      Self::Comparison { lhs, operator, rhs } => {
++        let mut seq = serializer.serialize_seq(None)?;
++        seq.serialize_element(&operator.to_string())?;
++        seq.serialize_element(lhs)?;
++        seq.serialize_element(rhs)?;
++        seq.end()
++      }
+       Self::Concatenation { lhs, rhs } => {
+         let mut seq = serializer.serialize_seq(None)?;
+         seq.serialize_element("concatenate")?;
+diff --git a/src/lib.rs b/src/lib.rs
+index 0d5fbc40..be4352dd 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -25,7 +25,6 @@ pub(crate) use {
+     compile_error_kind::CompileErrorKind,
+     compiler::Compiler,
+     completer::Completer,
+-    condition::Condition,
+     conditional_operator::ConditionalOperator,
+     config::Config,
+     config_error::ConfigError,
+@@ -218,7 +217,6 @@ mod compile_error;
+ mod compile_error_kind;
+ mod compiler;
+ mod completer;
+-mod condition;
+ mod conditional_operator;
+ mod config;
+ mod config_error;
+diff --git a/src/node.rs b/src/node.rs
+index b1f187d3..c4634d6e 100644
+--- a/src/node.rs
++++ b/src/node.rs
+@@ -121,13 +121,9 @@ impl<'src> Node<'src> for Expression<'src> {
+     match self {
+       Self::And { lhs, rhs } => Tree::atom("&&").push(lhs.tree()).push(rhs.tree()),
+       Self::Assert {
+-        condition: Condition { lhs, rhs, operator },
+-        error,
+-        ..
++        condition, error, ..
+       } => Tree::atom(Keyword::Assert.lexeme())
+-        .push(lhs.tree())
+-        .push(operator.to_string())
+-        .push(rhs.tree())
++        .push(condition.tree())
+         .push(error.tree()),
+       Self::Backtick { contents, .. } => Tree::atom("backtick").push(Tree::string(contents)),
+       Self::Call { name, arguments } => {
+@@ -138,16 +134,17 @@ impl<'src> Node<'src> for Expression<'src> {
+         }
+         tree
+       }
++      Self::Comparison { lhs, operator, rhs } => Tree::atom(operator.to_string())
++        .push(lhs.tree())
++        .push(rhs.tree()),
+       Self::Concatenation { lhs, rhs } => Tree::atom("+").push(lhs.tree()).push(rhs.tree()),
+       Self::Conditional {
+-        condition: Condition { lhs, rhs, operator },
++        condition,
+         then,
+         otherwise,
+       } => {
+         let mut tree = Tree::atom(Keyword::If.lexeme());
+-        tree.push_mut(lhs.tree());
+-        tree.push_mut(operator.to_string());
+-        tree.push_mut(rhs.tree());
++        tree.push_mut(condition.tree());
+         tree.push_mut(then.tree());
+         tree.push_mut(otherwise.tree());
+         tree
+diff --git a/src/parser.rs b/src/parser.rs
+index fec60874..eb29e557 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -24,6 +24,7 @@ use {super::*, TokenKind::*};
+ /// token, the set is cleared. If the parser finds a token which is unexpected,
+ /// the elements of the set are printed in the resultant error message.
+ pub(crate) struct Parser<'run, 'src> {
++  comparison_operator: Option<Token<'src>>,
+   expected_tokens: BTreeSet<TokenKind>,
+   file_depth: u32,
+   import_offsets: Vec<usize>,
+@@ -32,6 +33,7 @@ pub(crate) struct Parser<'run, 'src> {
+   logical_operator: Option<Token<'src>>,
+   module_namepath: Option<&'run Namepath<'src>>,
+   next_token: usize,
++  non_comparison_condition: Option<Token<'src>>,
+   numerator: &'run mut Numerator,
+   recursion_depth: usize,
+   tokens: &'run [Token<'src>],
+@@ -50,6 +52,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+     working_directory: &'run Path,
+   ) -> CompileResult<'src, Ast<'src>> {
+     Self {
++      comparison_operator: None,
+       expected_tokens: BTreeSet::new(),
+       file_depth,
+       import_offsets: import_offsets.to_vec(),
+@@ -58,6 +61,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+       logical_operator: None,
+       module_namepath,
+       next_token: 0,
++      non_comparison_condition: None,
+       numerator,
+       recursion_depth: 0,
+       tokens,
+@@ -480,10 +484,12 @@ impl<'run, 'src> Parser<'run, 'src> {
+     }
+ 
+     Ok(Ast {
++      comparison_operator: self.comparison_operator,
+       items: self.items,
+       list_literal: self.list_literal,
+       logical_operator: self.logical_operator,
+       module_path: self.module_namepath.map(Into::into).unwrap_or_default(),
++      non_comparison_condition: self.non_comparison_condition,
+       unstable_features: self.unstable_features,
+       warnings: Vec::new(),
+       working_directory: self.working_directory.into(),
+@@ -692,6 +698,13 @@ impl<'run, 'src> Parser<'run, 'src> {
+ 
+   /// Parse an expression, e.g. `1 + 2`
+   fn parse_expression(&mut self) -> CompileResult<'src, Expression<'src>> {
++    self.parse_expression_with_condition(false)
++  }
++
++  fn parse_expression_with_condition(
++    &mut self,
++    condition: bool,
++  ) -> CompileResult<'src, Expression<'src>> {
+     if self.recursion_depth == RECURSION_LIMIT {
+       let token = self.next()?;
+       return Err(CompileError::new(
+@@ -702,14 +715,14 @@ impl<'run, 'src> Parser<'run, 'src> {
+ 
+     self.recursion_depth += 1;
+ 
+-    let disjunct = self.parse_disjunct()?;
++    let disjunct = self.parse_disjunct(condition)?;
+ 
+     let expression = if let Some(token) = self.accept(BarBar)? {
+       if self.logical_operator.is_none() {
+         self.logical_operator = Some(token);
+       }
+       let lhs = disjunct.into();
+-      let rhs = self.parse_expression()?.into();
++      let rhs = self.parse_expression_with_condition(false)?.into();
+       Expression::Or { lhs, rhs }
+     } else {
+       disjunct
+@@ -720,21 +733,49 @@ impl<'run, 'src> Parser<'run, 'src> {
+     Ok(expression)
+   }
+ 
+-  fn parse_disjunct(&mut self) -> CompileResult<'src, Expression<'src>> {
+-    let conjunct = self.parse_conjunct()?;
++  fn parse_disjunct(&mut self, condition: bool) -> CompileResult<'src, Expression<'src>> {
++    let conjunct = self.parse_comparison(condition)?;
+ 
+-    let disjunct = if let Some(token) = self.accept(AmpersandAmpersand)? {
++    let expression = if let Some(token) = self.accept(AmpersandAmpersand)? {
+       if self.logical_operator.is_none() {
+         self.logical_operator = Some(token);
+       }
+       let lhs = conjunct.into();
+-      let rhs = self.parse_disjunct()?.into();
++      let rhs = self.parse_disjunct(false)?.into();
+       Expression::And { lhs, rhs }
+     } else {
+       conjunct
+     };
+ 
+-    Ok(disjunct)
++    Ok(expression)
++  }
++
++  fn parse_comparison(&mut self, condition: bool) -> CompileResult<'src, Expression<'src>> {
++    let lhs = self.parse_conjunct()?;
++
++    let (token, operator) = if let Some(token) = self.accept(BangEquals)? {
++      (token, ConditionalOperator::Inequality)
++    } else if let Some(token) = self.accept(EqualsTilde)? {
++      (token, ConditionalOperator::RegexMatch)
++    } else if let Some(token) = self.accept(BangTilde)? {
++      (token, ConditionalOperator::RegexMismatch)
++    } else if let Some(token) = self.accept(EqualsEquals)? {
++      (token, ConditionalOperator::Equality)
++    } else {
++      return Ok(lhs);
++    };
++
++    if !condition && self.comparison_operator.is_none() {
++      self.comparison_operator = Some(token);
++    }
++
++    let rhs = self.parse_conjunct()?;
++
++    Ok(Expression::Comparison {
++      lhs: lhs.into(),
++      operator,
++      rhs: rhs.into(),
++    })
+   }
+ 
+   fn parse_conjunct(&mut self) -> CompileResult<'src, Expression<'src>> {
+@@ -783,30 +824,22 @@ impl<'run, 'src> Parser<'run, 'src> {
+     };
+ 
+     Ok(Expression::Conditional {
+-      condition,
++      condition: condition.into(),
+       then: then.into(),
+       otherwise: otherwise.into(),
+     })
+   }
+ 
+-  fn parse_condition(&mut self) -> CompileResult<'src, Condition<'src>> {
+-    let lhs = self.parse_expression()?;
+-    let operator = if self.accepted(BangEquals)? {
+-      ConditionalOperator::Inequality
+-    } else if self.accepted(EqualsTilde)? {
+-      ConditionalOperator::RegexMatch
+-    } else if self.accepted(BangTilde)? {
+-      ConditionalOperator::RegexMismatch
+-    } else {
+-      self.expect(EqualsEquals)?;
+-      ConditionalOperator::Equality
+-    };
+-    let rhs = self.parse_expression()?;
+-    Ok(Condition {
+-      lhs: lhs.into(),
+-      rhs: rhs.into(),
+-      operator,
+-    })
++  /// Parse the condition of an `if` or `assert`
++  fn parse_condition(&mut self) -> CompileResult<'src, Expression<'src>> {
++    let token = self.next()?;
++    let condition = self.parse_expression_with_condition(true)?;
++    if !matches!(condition, Expression::Comparison { .. })
++      && self.non_comparison_condition.is_none()
++    {
++      self.non_comparison_condition = Some(token);
++    }
++    Ok(condition)
+   }
+ 
+   fn parse_format_string(&mut self) -> CompileResult<'src, Expression<'src>> {
+@@ -897,7 +930,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+     } else if self.next_is(Identifier) {
+       if let Some(name) = self.accept_keyword(Keyword::Assert)? {
+         self.expect(ParenL)?;
+-        let condition = self.parse_condition()?;
++        let condition = Box::new(self.parse_condition()?);
+         self.expect(Comma)?;
+         let error = Box::new(self.parse_expression()?);
+         self.expect(ParenR)?;
+@@ -2792,43 +2825,61 @@ mod tests {
+   test! {
+     name: conditional,
+     text: "a := if b == c { d } else { e }",
+-    tree: (justfile (assignment a (if b == c d e))),
++    tree: (justfile (assignment a (if (== b c) d e))),
+   }
+ 
+   test! {
+     name: conditional_inverted,
+     text: "a := if b != c { d } else { e }",
+-    tree: (justfile (assignment a (if b != c d e))),
++    tree: (justfile (assignment a (if (!= b c) d e))),
+   }
+ 
+   test! {
+     name: conditional_concatenations,
+     text: "a := if b0 + b1 == c0 + c1 { d0 + d1 } else { e0 + e1 }",
+-    tree: (justfile (assignment a (if (+ b0 b1) == (+ c0 c1) (+ d0 d1) (+ e0 e1)))),
++    tree: (justfile (assignment a (if (== (+ b0 b1) (+ c0 c1)) (+ d0 d1) (+ e0 e1)))),
+   }
+ 
+   test! {
+     name: conditional_nested_lhs,
+     text: "a := if if b == c { d } else { e } == c { d } else { e }",
+-    tree: (justfile (assignment a (if (if b == c d e) == c d e))),
++    tree: (justfile (assignment a (if (== (if (== b c) d e) c) d e))),
+   }
+ 
+   test! {
+     name: conditional_nested_rhs,
+     text: "a := if c == if b == c { d } else { e } { d } else { e }",
+-    tree: (justfile (assignment a (if c == (if b == c d e) d e))),
++    tree: (justfile (assignment a (if (== c (if (== b c) d e)) d e))),
+   }
+ 
+   test! {
+     name: conditional_nested_then,
+     text: "a := if b == c { if b == c { d } else { e } } else { e }",
+-    tree: (justfile (assignment a (if b == c (if b == c d e) e))),
++    tree: (justfile (assignment a (if (== b c) (if (== b c) d e) e))),
+   }
+ 
+   test! {
+     name: conditional_nested_otherwise,
+     text: "a := if b == c { d } else { if b == c { d } else { e } }",
+-    tree: (justfile (assignment a (if b == c d (if b == c d e)))),
++    tree: (justfile (assignment a (if (== b c) d (if (== b c) d e)))),
++  }
++
++  test! {
++    name: comparison,
++    text: "a := b == c",
++    tree: (justfile (assignment a (== b c))),
++  }
++
++  test! {
++    name: comparison_binds_looser_than_concatenation,
++    text: "a := b + c == d + e",
++    tree: (justfile (assignment a (== (+ b c) (+ d e)))),
++  }
++
++  test! {
++    name: comparison_binds_tighter_than_logical_operators,
++    text: "a := b == c && d == e || f == g",
++    tree: (justfile (assignment a (|| (&& (== b c) (== d e)) (== f g)))),
+   }
+ 
+   test! {
+@@ -2870,13 +2921,13 @@ mod tests {
+   test! {
+     name: assert,
+     text: "a := assert(foo == \"bar\", \"error\")",
+-    tree: (justfile (assignment a (assert foo == "bar" "error"))),
++    tree: (justfile (assignment a (assert (== foo "bar") "error"))),
+   }
+ 
+   test! {
+     name: assert_conditional_condition,
+     text: "foo := assert(if a != b { c } else { d } == \"abc\", \"error\")",
+-    tree: (justfile (assignment foo (assert (if a != b c d) == "abc" "error"))),
++    tree: (justfile (assignment foo (assert (== (if (!= a b) c d) "abc") "error"))),
+   }
+ 
+   test! {
+@@ -3160,7 +3211,18 @@ mod tests {
+     column: 20,
+     width:  0,
+     kind:   UnexpectedToken {
+-      expected: vec![AmpersandAmpersand, BarBar, BracketR, Comma, Plus, Slash],
++      expected: vec![
++        AmpersandAmpersand,
++        BangEquals,
++        BangTilde,
++        BarBar,
++        BracketR,
++        Comma,
++        EqualsEquals,
++        EqualsTilde,
++        Plus,
++        Slash,
++      ],
+       found: Eof,
+     },
+   }
+diff --git a/src/references.rs b/src/references.rs
+index 93a511f1..aa54edbf 100644
+--- a/src/references.rs
++++ b/src/references.rs
+@@ -21,18 +21,10 @@ impl<'src> Iterator for References<'_, 'src> {
+           self.stack.push(rhs);
+         }
+         Expression::Assert {
+-          condition:
+-            Condition {
+-              lhs,
+-              rhs,
+-              operator: _,
+-            },
+-          error,
+-          ..
++          condition, error, ..
+         } => {
+           self.stack.push(error);
+-          self.stack.push(rhs);
+-          self.stack.push(lhs);
++          self.stack.push(condition);
+         }
+         Expression::Backtick { .. } | Expression::StringLiteral { .. } => {}
+         Expression::Call { name, arguments } => {
+@@ -44,24 +36,18 @@ impl<'src> Iterator for References<'_, 'src> {
+             arguments: arguments.len(),
+           });
+         }
+-        Expression::Concatenation { lhs, rhs } => {
++        Expression::Comparison { lhs, rhs, .. } | Expression::Concatenation { lhs, rhs } => {
+           self.stack.push(rhs);
+           self.stack.push(lhs);
+         }
+         Expression::Conditional {
+-          condition:
+-            Condition {
+-              lhs,
+-              rhs,
+-              operator: _,
+-            },
++          condition,
+           then,
+           otherwise,
+         } => {
+           self.stack.push(otherwise);
+           self.stack.push(then);
+-          self.stack.push(rhs);
+-          self.stack.push(lhs);
++          self.stack.push(condition);
+         }
+         Expression::FormatString { expressions, .. } => {
+           for (expression, _string) in expressions {
+diff --git a/src/tree.rs b/src/tree.rs
+index d06b1860..5327e6a5 100644
+--- a/src/tree.rs
++++ b/src/tree.rs
+@@ -36,6 +36,10 @@ macro_rules! tree {
+     $crate::tree::Tree::atom("&&")
+   };
+ 
++  { || } => {
++    $crate::tree::Tree::atom("||")
++  };
++
+   { == } => {
+     $crate::tree::Tree::atom("==")
+   };
+diff --git a/src/value.rs b/src/value.rs
+index 65a348e7..dd0f2ccd 100644
+--- a/src/value.rs
++++ b/src/value.rs
+@@ -72,6 +72,16 @@ impl From<&String> for Value {
+   }
+ }
+ 
++impl From<bool> for Value {
++  fn from(condition: bool) -> Self {
++    if condition {
++      "true".into()
++    } else {
++      Self::new()
++    }
++  }
++}
++
+ impl From<&str> for Value {
+   fn from(element: &str) -> Self {
+     element.to_string().into()

@@ -1,0 +1,13 @@
+diff --git a/src/alias.rs b/src/alias.rs
+index 6cda3855..ea0e8d95 100644
+--- a/src/alias.rs
++++ b/src/alias.rs
+@@ -48,7 +48,7 @@ impl Display for RecipeAlias<'_> {
+       f,
+       "alias {} := {}",
+       self.name.lexeme(),
+-      self.target.name.lexeme()
++      self.target.recipe_path()
+     )
+   }
+ }

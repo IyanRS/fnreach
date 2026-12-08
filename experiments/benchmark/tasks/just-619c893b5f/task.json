@@ -1,0 +1,19 @@
+{
+  "id": "just-619c893b5f",
+  "repo": "casey/just",
+  "commit": "619c893b5f6e56eebe449cedbb0853b36f86d0ca",
+  "parent": "259cfc08294b6d16f9797ed825587bf399413691",
+  "date": "2026-07-11",
+  "title": "Consider value when checking for setting conflicts",
+  "pr": 3627,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/setting.rs"
+  ],
+  "test_files": [
+    "tests/working_directory.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

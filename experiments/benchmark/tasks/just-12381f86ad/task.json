@@ -1,0 +1,20 @@
+{
+  "id": "just-12381f86ad",
+  "repo": "casey/just",
+  "commit": "12381f86ada308000267a779acabc4d4b8758ad7",
+  "parent": "913acc65bf020cb4a02601ba68998e69e1574fb1",
+  "date": "2026-06-14",
+  "title": "Make `=~` and `!~` work with lists",
+  "pr": 3403,
+  "src_files": [
+    "src/evaluator.rs"
+  ],
+  "test_files": [
+    "tests/comparison.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "1",
+  "status": "candidate"
+}

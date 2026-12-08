@@ -1,0 +1,37 @@
+{
+  "id": "just-786936e303",
+  "repo": "casey/just",
+  "commit": "786936e303cd27f187a1e2a0bbcf87f799216b97",
+  "parent": "b32f8fb3a6b20d03cbe1383bd989ac5eb081aa40",
+  "date": "2026-06-13",
+  "title": "Add list literals",
+  "pr": 3380,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/ast.rs",
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/evaluator.rs",
+    "src/expression.rs",
+    "src/node.rs",
+    "src/parser.rs",
+    "src/references.rs",
+    "src/summary.rs",
+    "src/unresolved_recipe.rs",
+    "src/value.rs"
+  ],
+  "test_files": [
+    "tests/format_string.rs",
+    "tests/interpolation.rs",
+    "tests/lib.rs",
+    "tests/list_literals.rs",
+    "tests/mapped_dependencies.rs",
+    "tests/slash_operator.rs"
+  ],
+  "other_files": [
+    "GRAMMAR.md",
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

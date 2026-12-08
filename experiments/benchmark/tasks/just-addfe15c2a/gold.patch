@@ -1,0 +1,187 @@
+diff --git a/src/analyzer.rs b/src/analyzer.rs
+index da091d17..84ab3fbd 100644
+--- a/src/analyzer.rs
++++ b/src/analyzer.rs
+@@ -204,7 +204,7 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+         if let Some(assignment) = assignments.get(name) {
+           overrides.insert(assignment.number, value.clone());
+         } else {
+-          unknown_overrides.push(path.join(name));
++          unknown_overrides.push(path.join(name).to_string());
+         }
+       } else if path.starts_with(&ast.module_path)
+         && !self
+diff --git a/src/completer.rs b/src/completer.rs
+index 4fd7ad26..46ed2216 100644
+--- a/src/completer.rs
++++ b/src/completer.rs
+@@ -20,7 +20,7 @@ impl<'run, 'src> Completer<'run, 'src> {
+ 
+     if self.config.complete_aliases {
+       for (alias, modulepath) in self.justfile.public_aliases_recursive(&self.config) {
+-        let name = modulepath.join(alias.name.lexeme());
++        let name = modulepath.join(alias.name.lexeme()).to_string();
+         if name.starts_with(self.current) {
+           candidates
+             .push(CompletionCandidate::new(name).help(alias.target.doc.as_ref().map(Into::into)));
+diff --git a/src/error.rs b/src/error.rs
+index 5599f0e8..b4b82568 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -154,6 +154,9 @@ pub(crate) enum Error<'src> {
+     recipe: &'src str,
+     option: Switch,
+   },
++  ModuleAbsent {
++    module: Modulepath,
++  },
+   MultipleShortOptions {
+     options: String,
+   },
+@@ -683,6 +686,9 @@ impl ColorDisplay for Error<'_> {
+       MissingOption { recipe, option } => {
+         write!(f, "recipe `{recipe}` requires option `{option}`")?;
+       }
++      ModuleAbsent { module } => {
++        write!(f, "optional module `{module}` is absent")?;
++      }
+       MultipleShortOptions { options } => {
+         write!(
+           f,
+diff --git a/src/invocation_parser.rs b/src/invocation_parser.rs
+index 406ebf58..94fde5c7 100644
+--- a/src/invocation_parser.rs
++++ b/src/invocation_parser.rs
+@@ -276,6 +276,10 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+           },
+           modules: disabled.modules.clone(),
+         });
++      } else if current.absent.contains(arg) {
++        return Err(Error::ModuleAbsent {
++          module: current.module_path.join(arg),
++        });
+       } else {
+         if modulepath && i + 1 < args.len() {
+           return Err(Error::UnknownSubmodule {
+@@ -453,6 +457,25 @@ mod tests {
+     );
+   }
+ 
++  #[test]
++  fn recipe_in_absent_optional_module() {
++    let tempdir = tempfile::tempdir().unwrap();
++    tempdir.write("justfile", "mod? foo");
++
++    let loader = Loader::new();
++    let compilation = Compiler::compile(
++      &Config::new().unwrap(),
++      &loader,
++      &tempdir.path().join("justfile"),
++    )
++    .unwrap();
++
++    assert_matches!(
++      InvocationParser::parse_invocations(&compilation.justfile, &["foo::bar"]).unwrap_err(),
++      Error::ModuleAbsent { module } if module.to_string() == "foo",
++    );
++  }
++
+   #[test]
+   fn module_path_not_consumed() {
+     let tempdir = tempfile::tempdir().unwrap();
+diff --git a/src/justfile.rs b/src/justfile.rs
+index 5c382047..ad8e8e72 100644
+--- a/src/justfile.rs
++++ b/src/justfile.rs
+@@ -362,6 +362,10 @@ impl<'src> Justfile<'src> {
+ 
+       if let Some(module) = current.modules.get(component) {
+         current = module;
++      } else if current.absent.contains(component) {
++        return Err(Error::ModuleAbsent {
++          module: current.module_path.join(component),
++        });
+       } else if last {
+         return Err(Error::EvalUnknownSubmoduleOrVariable {
+           suggestion: current.suggest_variable_or_submodule(component),
+diff --git a/src/modulepath.rs b/src/modulepath.rs
+index fb65a839..79930ee5 100644
+--- a/src/modulepath.rs
++++ b/src/modulepath.rs
+@@ -7,13 +7,15 @@ pub(crate) struct Modulepath {
+ }
+ 
+ impl Modulepath {
+-  pub(crate) fn join(&self, name: &str) -> String {
+-    if self.components.is_empty() {
+-      name.into()
+-    } else if self.spaced {
+-      format!("{self} {name}")
+-    } else {
+-      format!("{self}::{name}")
++  pub(crate) fn join(&self, name: &str) -> Self {
++    Self {
++      components: self
++        .components
++        .iter()
++        .cloned()
++        .chain(iter::once(name.into()))
++        .collect(),
++      spaced: self.spaced,
+     }
+   }
+ 
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index 6983aced..314313c4 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -507,12 +507,20 @@ impl Subcommand {
+     Ok(())
+   }
+ 
+-  fn list(config: &Config, module: &Justfile, path: &Modulepath) -> RunResult<'static> {
+-    let module = module
+-      .submodule(path)
+-      .ok_or_else(|| Error::UnknownSubmodule {
+-        path: path.to_string(),
+-      })?;
++  fn list(config: &Config, mut module: &Justfile, path: &Modulepath) -> RunResult<'static> {
++    for name in &path.components {
++      if let Some(submodule) = module.modules.get(name) {
++        module = submodule;
++      } else if module.absent.contains(name) {
++        return Err(Error::ModuleAbsent {
++          module: module.module_path.join(name),
++        });
++      } else {
++        return Err(Error::UnknownSubmodule {
++          path: path.to_string(),
++        });
++      }
++    }
+ 
+     Self::list_module(config, 0, &config.groups, module)?;
+ 
+@@ -878,12 +886,17 @@ impl Subcommand {
+     path: &Modulepath,
+   ) -> RunResult<'src, (Option<&'run Alias<'src>>, &'run Recipe<'src>)> {
+     for name in &path.components[0..path.components.len() - 1] {
+-      module = module
+-        .modules
+-        .get(name)
+-        .ok_or_else(|| Error::UnknownSubmodule {
++      if let Some(submodule) = module.modules.get(name) {
++        module = submodule;
++      } else if module.absent.contains(name) {
++        return Err(Error::ModuleAbsent {
++          module: module.module_path.join(name),
++        });
++      } else {
++        return Err(Error::UnknownSubmodule {
+           path: path.to_string(),
+-        })?;
++        });
++      }
+     }
+ 
+     let name = path.components.last().unwrap();

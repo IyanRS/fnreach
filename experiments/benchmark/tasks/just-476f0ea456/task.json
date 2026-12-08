@@ -1,0 +1,24 @@
+{
+  "id": "just-476f0ea456",
+  "repo": "casey/just",
+  "commit": "476f0ea45678d99ae826f311f336a72cb95dba6e",
+  "parent": "4485501448e5716fc0d5724281e2f5503ca88d55",
+  "date": "2026-06-22",
+  "title": "Include recipe name in cache entries",
+  "pr": 3457,
+  "src_files": [
+    "src/cache.rs",
+    "src/cache_entry.rs",
+    "src/cache_lock.rs",
+    "src/cache_status.rs",
+    "src/error.rs",
+    "src/lib.rs",
+    "src/recipe.rs"
+  ],
+  "test_files": [
+    "tests/cache.rs"
+  ],
+  "other_files": [],
+  "stratum": "5+",
+  "status": "candidate"
+}

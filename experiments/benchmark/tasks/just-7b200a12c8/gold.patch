@@ -1,0 +1,297 @@
+diff --git a/README.md b/README.md
+index 966b7155..b6827de4 100644
+--- a/README.md
++++ b/README.md
+@@ -1362,6 +1362,11 @@ value on the command line. For example, with `[arg('foo', long, flag)]`, `foo`
+ will be `"true"` when `--foo` is passed, and `[]` otherwise. Flag parameters
+ may not have a default.
+ 
++The `[arg(multiple)]` attribute allows an option or flag to be passed more than
++once, assigning the list of passed values to the parameter. When combined with
++`flag` or `value=VALUE`, `"true"` or `VALUE`, respectively, are repeated for
++each occurance of the flag.
++
+ The value of `[arg(help)]` may be a list, in which case the help string is the
+ elements of the list joined with spaces. If the list is empty, the argument has
+ no help string.
+diff --git a/src/arg_attribute.rs b/src/arg_attribute.rs
+index dda53ceb..fa0a3088 100644
+--- a/src/arg_attribute.rs
++++ b/src/arg_attribute.rs
+@@ -3,6 +3,7 @@ use super::*;
+ pub(crate) struct ArgAttribute<'src> {
+   pub(crate) flag: bool,
+   pub(crate) long: Option<String>,
++  pub(crate) multiple: bool,
+   pub(crate) name: Token<'src>,
+   pub(crate) short: Option<char>,
+   pub(crate) value: Option<Expression<'src>>,
+diff --git a/src/attribute.rs b/src/attribute.rs
+index 88ef55a1..b7d4c22c 100644
+--- a/src/attribute.rs
++++ b/src/attribute.rs
+@@ -20,6 +20,8 @@ pub(crate) enum Attribute<'src> {
+     long: Option<StringLiteral<'src>>,
+     #[serde(skip)]
+     long_key: Option<Name<'src>>,
++    #[serde(skip)]
++    multiple: Option<Token<'src>>,
+     name: StringLiteral<'src>,
+     pattern: Option<Pattern>,
+     #[serde(skip)]
+@@ -229,7 +231,7 @@ impl<'src> Attribute<'src> {
+           .map(|(key, expression)| {
+             if long.is_none() && short.is_none() {
+               return Err(
+-                key.error(CompileErrorKind::ArgAttributeRequiresOption { keyword: "value" }),
++                key.error(CompileErrorKind::ArgAttributeRequiresOption { key: key.lexeme() }),
+               );
+             }
+             Ok(expression)
+@@ -246,7 +248,7 @@ impl<'src> Attribute<'src> {
+             }
+             if long.is_none() && short.is_none() {
+               return Err(
+-                key.error(CompileErrorKind::ArgAttributeRequiresOption { keyword: "flag" }),
++                key.error(CompileErrorKind::ArgAttributeRequiresOption { key: key.lexeme() }),
+               );
+             }
+             if value.is_some() {
+@@ -258,6 +260,23 @@ impl<'src> Attribute<'src> {
+           })
+           .transpose()?;
+ 
++        let multiple = keyword_arguments
++          .remove("multiple")
++          .map(|(key, expression)| {
++            if expression.is_some() {
++              return Err(
++                key.error(CompileErrorKind::AttributeKeyTakesNoValue { key: key.lexeme() }),
++              );
++            }
++            if long.is_none() && short.is_none() {
++              return Err(
++                key.error(CompileErrorKind::ArgAttributeRequiresOption { key: key.lexeme() }),
++              );
++            }
++            Ok(*key)
++          })
++          .transpose()?;
++
+         let help_property = Self::remove_required(&mut keyword_arguments, "help")?;
+ 
+         Self::Arg {
+@@ -266,6 +285,7 @@ impl<'src> Attribute<'src> {
+           help_property,
+           long,
+           long_key,
++          multiple,
+           name: arg,
+           pattern: None,
+           pattern_property,
+@@ -393,6 +413,7 @@ impl Display for Attribute<'_> {
+         help_property,
+         long,
+         long_key,
++        multiple,
+         name,
+         pattern: _,
+         pattern_property,
+@@ -426,6 +447,10 @@ impl Display for Attribute<'_> {
+           write!(f, ", flag")?;
+         }
+ 
++        if multiple.is_some() {
++          write!(f, ", multiple")?;
++        }
++
+         if let Some((_key, help)) = help_property {
+           write!(f, ", help={help}")?;
+         }
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index 4eb73a51..1dcc0700 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -31,10 +31,10 @@ impl Display for CompileError<'_> {
+     use CompileErrorKind::*;
+ 
+     match &*self.kind {
+-      ArgAttributeRequiresOption { keyword } => {
++      ArgAttributeRequiresOption { key } => {
+         write!(
+           f,
+-          "argument attribute `{keyword}` only valid with `long` or `short`"
++          "argument attribute `{key}` only valid with `long` or `short`"
+         )
+       }
+       ArgumentPatternRegex { .. } => {
+@@ -66,6 +66,9 @@ impl Display for CompileError<'_> {
+           "attribute `{attribute}` arguments must be string literals"
+         )
+       }
++      AttributeKeyTakesNoValue { key } => {
++        write!(f, "attribute key `{key}` takes no value")
++      }
+       AttributePositionalFollowsKeyword => {
+         write!(
+           f,
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index 73f438df..cb8694b1 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -3,7 +3,7 @@ use super::*;
+ #[derive(Debug, PartialEq)]
+ pub(crate) enum CompileErrorKind<'src> {
+   ArgAttributeRequiresOption {
+-    keyword: &'static str,
++    key: &'src str,
+   },
+   ArgumentPatternRegex {
+     source: regex::Error,
+@@ -20,6 +20,9 @@ pub(crate) enum CompileErrorKind<'src> {
+   AttributeKeyMissingValue {
+     key: Name<'src>,
+   },
++  AttributeKeyTakesNoValue {
++    key: &'src str,
++  },
+   AttributePositionalFollowsKeyword,
+   BacktickShebang,
+   CircularRecipeDependency {
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index 1587786a..6dec60f0 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -781,7 +781,13 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+       } else if let Some(value) = &parameter.value
+         && !evaluator.is_dependency
+       {
+-        evaluator.evaluate_value(value)?
++        iter::repeat_n(
++          evaluator.evaluate_value(value)?.elements(),
++          argument.elements().len(),
++        )
++        .flatten()
++        .cloned()
++        .collect()
+       } else {
+         argument.clone()
+       };
+@@ -790,7 +796,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+         parameter.check_pattern_match(recipe, element)?;
+       }
+ 
+-      if parameter.kind.is_variadic() {
++      if parameter.kind.is_variadic() || parameter.multiple {
+         positional.extend(value.elements().iter().cloned());
+       } else {
+         positional.push(value.join());
+diff --git a/src/list_feature.rs b/src/list_feature.rs
+index 5fcc54c3..2c050698 100644
+--- a/src/list_feature.rs
++++ b/src/list_feature.rs
+@@ -10,6 +10,7 @@ pub(crate) enum ListFeature {
+   ListConcatenationOperator,
+   ListLiteral,
+   LogicalOperator,
++  Multiple,
+   NegationOperator,
+   NonComparisonCondition,
+   ShowFunction,
+@@ -31,6 +32,7 @@ impl ListFeature {
+       | Self::ListConcatenationOperator
+       | Self::ListLiteral
+       | Self::LogicalOperator
++      | Self::Multiple
+       | Self::NegationOperator
+       | Self::NonComparisonCondition => false,
+     }
+@@ -50,6 +52,7 @@ impl Display for ListFeature {
+       }
+       Self::ListLiteral => write!(f, "list literals require `set lists`"),
+       Self::LogicalOperator => write!(f, "logical operators require `set lists`"),
++      Self::Multiple => write!(f, "`[arg(multiple)]` requires `set lists`"),
+       Self::NegationOperator => write!(f, "negation operator requires `set lists`"),
+       Self::NonComparisonCondition => write!(
+         f,
+diff --git a/src/parameter.rs b/src/parameter.rs
+index 7fea0a0c..7de8f506 100644
+--- a/src/parameter.rs
++++ b/src/parameter.rs
+@@ -8,6 +8,8 @@ pub(crate) struct Parameter<'src> {
+   pub(crate) help: Option<String>,
+   pub(crate) kind: ParameterKind,
+   pub(crate) long: Option<String>,
++  #[serde(skip)]
++  pub(crate) multiple: bool,
+   pub(crate) name: Name<'src>,
+   #[serde(skip)]
+   pub(crate) number: Number,
+diff --git a/src/parser.rs b/src/parser.rs
+index d1ecd2b3..c8552ef1 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -1252,6 +1252,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+         help_property: _,
+         long,
+         long_key,
++        multiple,
+         name: arg,
+         pattern: _,
+         pattern_property: _,
+@@ -1267,6 +1268,10 @@ impl<'run, 'src> Parser<'run, 'src> {
+         self.list_feature(ListFeature::Flag, *token);
+       }
+ 
++      if let Some(token) = multiple {
++        self.list_feature(ListFeature::Multiple, *token);
++      }
++
+       if let Some(option) = long
+         && !longs.insert(&option.cooked)
+       {
+@@ -1296,6 +1301,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+           flag: flag.is_some(),
+           name: arg.token,
+           long: long.as_ref().map(|long| long.cooked.clone()),
++          multiple: multiple.is_some(),
+           short: short.as_ref().and_then(|short| short.cooked.chars().next()),
+           value: value.clone(),
+         },
+@@ -1434,6 +1440,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+     let mut flag = false;
+     let help = None;
+     let mut long = None;
++    let mut multiple = false;
+     let pattern = None;
+     let mut short = None;
+     let mut value = None;
+@@ -1441,6 +1448,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+     if let Some(arg) = arg_attributes.remove(name.lexeme()) {
+       flag = arg.flag;
+       long = arg.long;
++      multiple = arg.multiple;
+       short = arg.short;
+       value = arg.value;
+     }
+@@ -1458,6 +1466,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+       help,
+       kind,
+       long,
++      multiple,
+       name,
+       number: self.numerator.next(),
+       pattern,
+diff --git a/src/switch.rs b/src/switch.rs
+index 9f481609..c0804644 100644
+--- a/src/switch.rs
++++ b/src/switch.rs
+@@ -60,7 +60,7 @@ impl Switch {
+ 
+     let group = &mut arguments[index];
+ 
+-    if !group.is_empty() && !parameter.kind.is_variadic() {
++    if !group.is_empty() && !parameter.kind.is_variadic() && !parameter.multiple {
+       return Err(Error::DuplicateOption {
+         recipe: recipe.name(),
+         switch: self,

@@ -1,0 +1,22 @@
+{
+  "id": "just-e7905a4d74",
+  "repo": "casey/just",
+  "commit": "e7905a4d74e5716f4ffd55acea22b4ed87552b05",
+  "parent": "ac5ae20263c8ec870ac8a1fce7afb80c04bdfd6b",
+  "date": "2026-07-11",
+  "title": "Propagate more exit codes",
+  "pr": 3615,
+  "src_files": [
+    "src/error.rs",
+    "src/lib.rs",
+    "src/signal.rs"
+  ],
+  "test_files": [
+    "tests/choose.rs",
+    "tests/command.rs",
+    "tests/dotenv.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

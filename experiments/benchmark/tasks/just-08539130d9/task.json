@@ -1,0 +1,32 @@
+{
+  "id": "just-08539130d9",
+  "repo": "casey/just",
+  "commit": "08539130d92472cce6c8b57b1a9895f1cac608b4",
+  "parent": "94f3231055c9e8f98048888bb915ff035d0d9786",
+  "date": "2026-06-30",
+  "title": "Allow conditional attributes on all items",
+  "pr": 3515,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/attribute.rs",
+    "src/attribute_set.rs",
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/compiler.rs",
+    "src/item.rs",
+    "src/lib.rs",
+    "src/node.rs",
+    "src/parser.rs",
+    "src/recipe.rs"
+  ],
+  "test_files": [
+    "tests/error_messages.rs",
+    "tests/os_attributes.rs",
+    "tests/settings.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

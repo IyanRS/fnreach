@@ -1,0 +1,16 @@
+diff --git a/src/recipe.rs b/src/recipe.rs
+index 1b27525f..778025f9 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -456,9 +456,9 @@ impl<'src> Recipe<'src> {
+       }
+ 
+       if let Some(signal) = caught {
+-        if self.continue_on(signal) {
++        if self.continue_on(signal) || infallible {
+           SignalHandler::clear();
+-        } else if !infallible {
++        } else {
+           return Err(Error::Interrupted { signal });
+         }
+       }

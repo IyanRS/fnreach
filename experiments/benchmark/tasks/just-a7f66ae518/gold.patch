@@ -1,0 +1,415 @@
+diff --git a/GRAMMAR.md b/GRAMMAR.md
+index 314b131b..4fea4d82 100644
+--- a/GRAMMAR.md
++++ b/GRAMMAR.md
+@@ -80,6 +80,7 @@ setting       : 'allow-duplicate-recipes' boolean?
+               | 'dotenv-override' boolean?
+               | 'dotenv-path' ':=' string
+               | 'dotenv-required' boolean?
++              | 'dry-run' ':=' string
+               | 'export' boolean?
+               | 'fallback' boolean?
+               | 'guards' boolean?
+diff --git a/README.md b/README.md
+index ac058578..18f81604 100644
+--- a/README.md
++++ b/README.md
+@@ -4889,6 +4889,7 @@ foo:
+ | `dotenv-override` | boolean | `false` | Override existing environment variables with values from the `.env` file. |
+ | `dotenv-path` | string | - | Load a `.env` file from a custom path and error if not present. Overrides `dotenv-filename`. |
+ | `dotenv-required` | boolean | `false` | Error if a `.env` file isn't found. |
++| `dry-run`<sup>master</sup> | string | `"all"` | What to skip when invoked with `--dry-run`. `"all"` skips recipe bodies, backticks, `shell()`, and `dotenv-command`. `"recipes"` only skips recipe bodies. |
+ | `export` | boolean | `false` | Export all variables as environment variables. |
+ | `fallback` | boolean | `false` | Search for `justfile` in parent directory if the first recipe on the command line is not found. |
+ | `guards`<sup>1.47.0</sup> | boolean | `false` | Enable the `?` guard sigil on recipe lines. See [sigils](#sigils). |
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index 79b78c3a..734c7d59 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -282,6 +282,11 @@ impl Display for CompileError<'_> {
+         "{item_kind} `{item_name}` has invalid attribute `{}`",
+         attribute.name(),
+       ),
++      InvalidDryRun { value } => write!(
++        f,
++        "invalid `dry-run` setting `{value}`: expected {}",
++        List::or_ticked(DryRun::iter()),
++      ),
+       InvalidEscapeSequence { character } => write!(
+         f,
+         "`\\{}` is not a valid escape sequence",
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index 62ffd42c..7767234a 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -147,6 +147,9 @@ pub(crate) enum CompileErrorKind<'src> {
+     item_name: &'src str,
+     attribute: Box<Attribute<'src>>,
+   },
++  InvalidDryRun {
++    value: String,
++  },
+   InvalidEscapeSequence {
+     character: char,
+   },
+diff --git a/src/dry_run.rs b/src/dry_run.rs
+new file mode 100644
+index 00000000..ec8804e0
+--- /dev/null
++++ b/src/dry_run.rs
+@@ -0,0 +1,10 @@
++use super::*;
++
++#[derive(Clone, Copy, Debug, Default, Display, EnumIter, EnumString, PartialEq, Serialize)]
++#[serde(rename_all = "kebab-case")]
++#[strum(serialize_all = "kebab-case")]
++pub(crate) enum DryRun {
++  #[default]
++  All,
++  Recipes,
++}
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index be24d381..c4f9a9a5 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -99,6 +99,9 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+         Setting::DotenvRequired(value) => {
+           settings.dotenv_required = value;
+         }
++        Setting::DryRun(_, value) => {
++          settings.dry_run = value;
++        }
+         Setting::Export(value) => {
+           settings.export = value;
+         }
+@@ -512,7 +515,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+       Expression::Backtick { contents, token } => {
+         let context = self.context(ConstError::Backtick(*token))?;
+ 
+-        if context.config.dry_run {
++        if context.module.settings.skip_commands(context.config) {
+           return Ok(Value::from(format!("`{contents}`")));
+         }
+ 
+@@ -681,7 +684,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+     command: &str,
+     args: Option<&[String]>,
+   ) -> Result<String, OutputError> {
+-    assert!(!context.config.dry_run);
++    assert!(!context.module.settings.skip_commands(context.config));
+ 
+     let mut cmd = context.module.settings.shell_command(context.config);
+ 
+diff --git a/src/function.rs b/src/function.rs
+index d01e1665..8f722f38 100644
+--- a/src/function.rs
++++ b/src/function.rs
+@@ -594,7 +594,12 @@ fn sha256_file(context: Context, path: &str) -> StringResult {
+ }
+ 
+ fn shell(context: Context, command: &str, args: &[String]) -> StringResult {
+-  if context.execution_context.config.dry_run {
++  if context
++    .execution_context
++    .module
++    .settings
++    .skip_commands(context.execution_context.config)
++  {
+     let mut output = String::from("shell(");
+     for (i, arg) in iter::once(command)
+       .chain(args.iter().map(String::as_str))
+diff --git a/src/keyword.rs b/src/keyword.rs
+index 5404eef8..e6fa8595 100644
+--- a/src/keyword.rs
++++ b/src/keyword.rs
+@@ -15,6 +15,7 @@ pub(crate) enum Keyword {
+   DotenvOverride,
+   DotenvPath,
+   DotenvRequired,
++  DryRun,
+   Eager,
+   Else,
+   Export,
+diff --git a/src/lib.rs b/src/lib.rs
+index 9c316509..05a89453 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -46,6 +46,7 @@ pub(crate) use {
+     dependency::Dependency,
+     dependency_argument::DependencyArgument,
+     disabled::Disabled,
++    dry_run::DryRun,
+     dump_format::DumpFormat,
+     element::Element,
+     enclosure::Enclosure,
+@@ -181,7 +182,7 @@ pub(crate) use {
+     time::Instant,
+     vec,
+   },
+-  strum::{Display, EnumDiscriminants, EnumIter, EnumString, IntoStaticStr},
++  strum::{Display, EnumDiscriminants, EnumIter, EnumString, IntoEnumIterator, IntoStaticStr},
+   tempfile::TempDir,
+   typed_arena::Arena,
+   unicode_width::{UnicodeWidthChar, UnicodeWidthStr},
+@@ -282,6 +283,7 @@ mod dependency;
+ mod dependency_argument;
+ mod dir;
+ mod disabled;
++mod dry_run;
+ mod dump_format;
+ mod element;
+ mod enclosure;
+diff --git a/src/load_dotenv.rs b/src/load_dotenv.rs
+index ccacd59a..453eab95 100644
+--- a/src/load_dotenv.rs
++++ b/src/load_dotenv.rs
+@@ -16,7 +16,7 @@ pub(crate) fn load_dotenv(
+   if !commands.is_empty() {
+     let mut dotenv = BTreeMap::new();
+ 
+-    if !config.dry_run {
++    if !settings.skip_commands(config) {
+       for command in commands {
+         dotenv.extend(load_from_command(
+           command,
+diff --git a/src/node.rs b/src/node.rs
+index 79b5eec2..70903419 100644
+--- a/src/node.rs
++++ b/src/node.rs
+@@ -322,7 +322,9 @@ impl<'src> Node<'src> for Set<'src> {
+       | Setting::WorkingDirectory(value) => {
+         set.push_mut(value.tree());
+       }
+-      Setting::Indentation(value, _) | Setting::MinimumVersion(value) => {
++      Setting::DryRun(value, _)
++      | Setting::Indentation(value, _)
++      | Setting::MinimumVersion(value) => {
+         set.push_mut(Tree::string(&value.cooked));
+       }
+       Setting::ScriptInterpreter(Interpreter { command, arguments })
+diff --git a/src/parser.rs b/src/parser.rs
+index 217e9355..88f67205 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -1643,16 +1643,19 @@ impl<'run, 'src> Parser<'run, 'src> {
+       Keyword::DotenvCommand => Some(Setting::DotenvCommand(self.parse_expression()?)),
+       Keyword::DotenvFilename => Some(Setting::DotenvFilename(self.parse_expression()?)),
+       Keyword::DotenvPath => Some(Setting::DotenvPath(self.parse_expression()?)),
+-      Keyword::Indentation => {
+-        let expression = self.parse_expression()?;
++      Keyword::DryRun => {
++        let string_literal = self.parse_set_string_literal(name, keyword)?;
+ 
+-        let Expression::StringLiteral { string_literal } = expression else {
+-          return Err(name.error(CompileErrorKind::SettingExpression { setting: keyword }));
+-        };
++        let dry_run = string_literal.cooked.parse::<DryRun>().map_err(|_| {
++          string_literal.token.error(CompileErrorKind::InvalidDryRun {
++            value: string_literal.cooked.clone(),
++          })
++        })?;
+ 
+-        if string_literal.expand || string_literal.kind.indented || string_literal.part.is_some() {
+-          return Err(name.error(CompileErrorKind::SettingExpression { setting: keyword }));
+-        }
++        Some(Setting::DryRun(string_literal, dry_run))
++      }
++      Keyword::Indentation => {
++        let string_literal = self.parse_set_string_literal(name, keyword)?;
+ 
+         let indentation = string_literal
+           .cooked
+@@ -1666,15 +1669,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+         Some(Setting::Indentation(string_literal, indentation))
+       }
+       Keyword::MinimumVersion => {
+-        let expression = self.parse_expression()?;
+-
+-        let Expression::StringLiteral { string_literal } = expression else {
+-          return Err(name.error(CompileErrorKind::SettingExpression { setting: keyword }));
+-        };
+-
+-        if string_literal.expand || string_literal.kind.indented || string_literal.part.is_some() {
+-          return Err(name.error(CompileErrorKind::SettingExpression { setting: keyword }));
+-        }
++        let string_literal = self.parse_set_string_literal(name, keyword)?;
+ 
+         let minimum = string_literal.cooked.parse::<Version>().map_err(|source| {
+           string_literal
+@@ -1717,6 +1712,25 @@ impl<'run, 'src> Parser<'run, 'src> {
+     }))
+   }
+ 
++  // Parse string literal setting value
++  fn parse_set_string_literal(
++    &mut self,
++    name: Name<'src>,
++    keyword: Keyword,
++  ) -> CompileResult<'src, StringLiteral<'src>> {
++    let expression = self.parse_expression()?;
++
++    let Expression::StringLiteral { string_literal } = expression else {
++      return Err(name.error(CompileErrorKind::SettingExpression { setting: keyword }));
++    };
++
++    if string_literal.expand || string_literal.kind.indented || string_literal.part.is_some() {
++      return Err(name.error(CompileErrorKind::SettingExpression { setting: keyword }));
++    }
++
++    Ok(string_literal)
++  }
++
+   /// Parse interpreter setting value, i.e., `['sh', '-eu']`
+   fn parse_interpreter(&mut self) -> CompileResult<'src, Interpreter<Expression<'src>>> {
+     self.expect(BracketL)?;
+diff --git a/src/recipe.rs b/src/recipe.rs
+index 0db77610..992c4823 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -356,7 +356,7 @@ impl<'src> Recipe<'src> {
+         .map(|format| datetime_format(chrono::Local::now(), format).map_err(Error::DatetimeFormat))
+         .transpose()?;
+ 
+-      if config.dry_run
++      if settings.skip_recipes(config)
+         || config.verbosity.loquacious()
+         || timestamp.is_some()
+         || !((quiet ^ self.quiet)
+@@ -377,7 +377,7 @@ impl<'src> Recipe<'src> {
+         eprintln!("{}", color.paint(command));
+       }
+ 
+-      if config.dry_run {
++      if settings.skip_recipes(config) {
+         continue;
+       }
+ 
+@@ -471,6 +471,7 @@ impl<'src> Recipe<'src> {
+     cache: &Cache,
+   ) -> RunResult<'src> {
+     let config = &context.config;
++    let settings = &context.module.settings;
+ 
+     if let Some(format) = self.timestamp_format(config, &mut evaluator)? {
+       let timestamp =
+@@ -491,7 +492,7 @@ impl<'src> Recipe<'src> {
+       evaluated_lines.push(evaluator.evaluate_line(line, false)?);
+     }
+ 
+-    if config.verbosity.loud() && (config.dry_run || self.quiet) {
++    if config.verbosity.loud() && (settings.skip_recipes(config) || self.quiet) {
+       let color = if config.highlight {
+         config.color.command(config.command_color)
+       } else {
+@@ -504,7 +505,7 @@ impl<'src> Recipe<'src> {
+       }
+     }
+ 
+-    if config.dry_run {
++    if settings.skip_recipes(config) {
+       return Ok(());
+     }
+ 
+diff --git a/src/setting.rs b/src/setting.rs
+index f0967f55..ce0802d0 100644
+--- a/src/setting.rs
++++ b/src/setting.rs
+@@ -12,6 +12,7 @@ pub(crate) enum Setting<'src> {
+   DotenvOverride(bool),
+   DotenvPath(Expression<'src>),
+   DotenvRequired(bool),
++  DryRun(StringLiteral<'src>, DryRun),
+   Export(bool),
+   Fallback(bool),
+   Guards(bool),
+@@ -60,7 +61,7 @@ impl<'src> Setting<'src> {
+       | Self::DotenvPath(_value)
+       | Self::Tempdir(_value)
+       | Self::WorkingDirectory(_value) => false,
+-      Self::Indentation(..) | Self::MinimumVersion(_) => false,
++      Self::DryRun(..) | Self::Indentation(..) | Self::MinimumVersion(_) => false,
+       Self::ScriptInterpreter(_value) | Self::Shell(_value) | Self::WindowsShell(_value) => false,
+     }
+   }
+@@ -130,7 +131,9 @@ impl Display for Setting<'_> {
+       | Self::WorkingDirectory(value) => {
+         write!(f, "{value}")
+       }
+-      Self::Indentation(value, _) | Self::MinimumVersion(value) => write!(f, "{value}"),
++      Self::DryRun(value, _) | Self::Indentation(value, _) | Self::MinimumVersion(value) => {
++        write!(f, "{value}")
++      }
+       Self::ScriptInterpreter(value) | Self::Shell(value) | Self::WindowsShell(value) => {
+         write!(f, "[{value}]")
+       }
+diff --git a/src/settings.rs b/src/settings.rs
+index 8c4aed30..306e9c6e 100644
+--- a/src/settings.rs
++++ b/src/settings.rs
+@@ -30,6 +30,7 @@ pub(crate) struct Settings {
+   #[serde(serialize_with = "serialize_compatible")]
+   pub(crate) dotenv_path: Value,
+   pub(crate) dotenv_required: bool,
++  pub(crate) dry_run: DryRun,
+   pub(crate) export: bool,
+   pub(crate) fallback: bool,
+   pub(crate) guards: bool,
+@@ -52,18 +53,6 @@ pub(crate) struct Settings {
+ }
+ 
+ impl Settings {
+-  pub(crate) fn shell_command(&self, config: &Config) -> Command {
+-    let (command, args) = self.shell(config);
+-
+-    let mut cmd = Command::resolve(command);
+-
+-    for arg in args {
+-      cmd.shell_arg(arg);
+-    }
+-
+-    cmd
+-  }
+-
+   pub(crate) fn shell<'a>(&'a self, config: &'a Config) -> (&'a str, Vec<&'a str>) {
+     match (&config.shell, &config.shell_args) {
+       (Some(shell), Some(shell_args)) => (shell, shell_args.iter().map(String::as_ref).collect()),
+@@ -91,6 +80,39 @@ impl Settings {
+       }
+     }
+   }
++
++  pub(crate) fn shell_command(&self, config: &Config) -> Command {
++    let (command, args) = self.shell(config);
++
++    let mut cmd = Command::resolve(command);
++
++    for arg in args {
++      cmd.shell_arg(arg);
++    }
++
++    cmd
++  }
++
++  pub(crate) fn skip_commands(&self, config: &Config) -> bool {
++    if !config.dry_run {
++      return false;
++    }
++
++    match self.dry_run {
++      DryRun::All => true,
++      DryRun::Recipes => false,
++    }
++  }
++
++  pub(crate) fn skip_recipes(&self, config: &Config) -> bool {
++    if !config.dry_run {
++      return false;
++    }
++
++    match self.dry_run {
++      DryRun::All | DryRun::Recipes => true,
++    }
++  }
+ }
+ 
+ #[cfg(test)]

@@ -1,0 +1,61 @@
+diff --git a/src/error.rs b/src/error.rs
+index 78409be8..1e87d7df 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -353,14 +353,26 @@ impl<'src> Error<'src> {
+         output_error: OutputError::Code(code),
+         ..
+       }
++      | Self::DotenvCommand {
++        output_error: OutputError::Code(code),
++        ..
++      }
+       | Self::Code { code, .. } => Some(*code),
+ 
+-      Self::ChooserStatus { status, .. } | Self::EditorStatus { status, .. } => status.code(),
++      Self::ChooserStatus { status, .. }
++      | Self::CommandStatus { status, .. }
++      | Self::EditorStatus { status, .. } => status
++        .code()
++        .or_else(|| Platform::signal_from_exit_status(*status).and_then(signal_exit_code)),
+       Self::Backtick {
+         output_error: OutputError::Signal(signal),
+         ..
+       }
+-      | Self::Signal { signal, .. } => 128i32.checked_add(*signal),
++      | Self::DotenvCommand {
++        output_error: OutputError::Signal(signal),
++        ..
++      }
++      | Self::Signal { signal, .. } => signal_exit_code(*signal),
+       Self::Backtick {
+         output_error: OutputError::Interrupted(signal),
+         ..
+diff --git a/src/lib.rs b/src/lib.rs
+index 9000257b..bad80813 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -209,6 +209,10 @@ const RECURSION_LIMIT: usize = if cfg!(windows) { 48 } else { 256 };
+ const TEMPDIR_PREFIX: &str = "just-";
+ const VERSION: &str = env!("CARGO_PKG_VERSION");
+ 
++fn signal_exit_code(number: i32) -> Option<i32> {
++  number.checked_add(128)
++}
++
+ #[cfg(test)]
+ #[macro_use]
+ pub mod testing;
+diff --git a/src/signal.rs b/src/signal.rs
+index bd0d7c51..22d80cac 100644
+--- a/src/signal.rs
++++ b/src/signal.rs
+@@ -37,7 +37,7 @@ impl Signal {
+   ];
+ 
+   pub(crate) fn code(self) -> i32 {
+-    128i32.checked_add(self.number()).unwrap()
++    signal_exit_code(self.number()).unwrap()
+   }
+ 
+   pub(crate) fn from_name(name: &str) -> Option<Self> {

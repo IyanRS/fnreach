@@ -1,0 +1,47 @@
+diff --git a/README.md b/README.md
+index 8079de2d..2ac0fbe9 100644
+--- a/README.md
++++ b/README.md
+@@ -4790,7 +4790,7 @@ foo:
+ | `export` | boolean | `false` | Export all variables as environment variables. |
+ | `fallback` | boolean | `false` | Search for `justfile` in parent directory if the first recipe on the command line is not found. |
+ | `guards`<sup>1.47.0</sup> | boolean | `false` | Enable the `?` guard sigil on recipe lines. See [sigils](#sigils). |
+-| `ignore-comments` | boolean | `false` | Ignore recipe lines beginning with `#`. |
++| `ignore-comments` | boolean | `false` | Ignore shell recipe lines beginning with `#`. Does not apply to script recipes.  |
+ | `indentation`<sup>master</sup> | string | - | Set recipe body indentation used when formatting with `--fmt` or `--dump`. |
+ | `lazy`<sup>1.47.0</sup> | boolean | `false` | Don't evaluate unused variables. |
+ | `lists`<sup>1.53.0</sup> | boolean | `false` | Values may be lists of strings instead of strings. Currently unstable. |
+diff --git a/src/unresolved_recipe.rs b/src/unresolved_recipe.rs
+index e89a0476..f4280ebd 100644
+--- a/src/unresolved_recipe.rs
++++ b/src/unresolved_recipe.rs
+@@ -102,6 +102,8 @@ impl<'src> UnresolvedRecipe<'src> {
+       }
+     }
+ 
++    let script = self.is_script(settings);
++
+     let attributes = self
+       .attributes
+       .into_items()
+@@ -158,8 +160,10 @@ impl<'src> UnresolvedRecipe<'src> {
+       })
+       .collect::<CompileResult<AttributeSet>>()?;
+ 
++    let mut continued = false;
++
+     for line in &self.body {
+-      if line.is_comment() && settings.ignore_comments {
++      if !script && !continued && line.is_comment() && settings.ignore_comments {
+         continue;
+       }
+ 
+@@ -174,6 +178,8 @@ impl<'src> UnresolvedRecipe<'src> {
+           )?;
+         }
+       }
++
++      continued = line.is_continuation();
+     }
+ 
+     for (unresolved, resolved) in self.dependencies.iter().zip(&resolved) {

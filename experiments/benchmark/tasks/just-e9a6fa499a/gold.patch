@@ -1,0 +1,261 @@
+diff --git a/README.md b/README.md
+index 659e062f..aa5fbda8 100644
+--- a/README.md
++++ b/README.md
+@@ -2571,6 +2571,7 @@ change their behavior.
+ | `[cache]`<sup>master</sup> | recipe | Skip recipe invocations when a matching entry exists in the cache. See [cached recipes](#cached-recipes) for details. Currently unstable. |
+ | `[confirm(PROMPT)]`<sup>1.23.0</sup> | recipe | Require confirmation prior to executing recipe with a custom prompt. |
+ | `[confirm]`<sup>1.17.0</sup> | recipe | Require confirmation prior to executing recipe. |
++| `[continue(SIGNALS)]`<sup>master</sup> | recipe | Continue execution normally if a command is interrupted by any of `SIGNALS` and exits successfully. Defaults to `SIGINT`. |
+ | `[default]`<sup>1.43.0</sup> | recipe | Use recipe as module's default recipe. |
+ | `[doc(DOC)]`<sup>1.27.0</sup> | module, recipe | Set recipe or module's [documentation comment](#documentation-comments) to `DOC`. |
+ | `[dragonfly]`<sup>1.47.0</sup> | recipe | Enable recipe on DragonFly BSD. |
+@@ -4885,6 +4886,30 @@ was likely sent to `just` alone.
+ Regardless of whether a child process terminates successfully after `just`
+ receives a fatal signal, `just` halts execution.
+ 
++#### Continuing Execution
++
++The `[continue]`<sup>master</sup> attribute can be used to make `just` continue
++execution even if it receives a fatal signal as long as the child process it's
++running exits successfully.
++
++With no arguments, `[continue]` handles `SIGINT` (`ctrl-c`) so `SIGQUIT`
++(`ctrl-\`) can still be used to stop execution.
++
++With arguments, one or more signals to handle may be given explicitly, as
++`"SIGHUP"`, `"SIGINT"`, and `"SIGQUIT"`.
++
++In this example, if `main.py` catches `SIGINT` and exits successfully,
++`cleanup` will still run and `just` will exit successfully:
++
++```just
++[continue]
++test: && cleanup
++  python3 main.py
++
++cleanup:
++  echo cleanup
++```
++
+ #### `SIGINFO`
+ 
+ `SIGINFO` is sent to all processes in the foreground process group when the
+diff --git a/justfile b/justfile
+index c26e4262..10680b75 100755
+--- a/justfile
++++ b/justfile
+@@ -9,12 +9,11 @@ log := "warn"
+ export JUST_LOG := log
+ 
+ [group: 'dev']
+-watch +args='ltest':
++watch +args='lcheck':
+   cargo watch --clear --exec '{{ args }}'
+ 
+ [group: 'test']
+-test:
+-  cargo ltest --all
++test: (watch 'ltest --tests --all --all-targets')
+ 
+ [group: 'check']
+ check: (watch 'lcheck --tests --all --all-targets')
+diff --git a/src/attribute.rs b/src/attribute.rs
+index 8d56115a..cc5713d4 100644
+--- a/src/attribute.rs
++++ b/src/attribute.rs
+@@ -25,6 +25,7 @@ pub(crate) enum Attribute<'src> {
+   },
+   Cache,
+   Confirm(Option<Expression<'src>>),
++  Continue(BTreeSet<Signal>),
+   Default,
+   Doc(Option<StringLiteral<'src>>),
+   Dragonfly,
+@@ -82,7 +83,7 @@ impl AttributeDiscriminant {
+       | Self::Unix
+       | Self::Windows => 0..=0,
+       Self::Confirm | Self::Doc => 0..=1,
+-      Self::Script => 0..=usize::MAX,
++      Self::Continue | Self::Script => 0..=usize::MAX,
+       Self::Arg | Self::Extension | Self::Group | Self::WorkingDirectory => 1..=1,
+       Self::Env => 2..=2,
+       Self::Metadata => 1..=usize::MAX,
+@@ -262,6 +263,18 @@ impl<'src> Attribute<'src> {
+       }
+       AttributeDiscriminant::Android => Self::Android,
+       AttributeDiscriminant::Cache => Self::Cache,
++      AttributeDiscriminant::Continue => Self::Continue(
++        arguments
++          .into_iter()
++          .map(|literal| {
++            Signal::from_name(&literal.cooked).ok_or_else(|| {
++              literal.token.error(CompileErrorKind::InvalidSignal {
++                signal: literal.cooked.clone(),
++              })
++            })
++          })
++          .collect::<CompileResult<BTreeSet<Signal>>>()?,
++      ),
+       AttributeDiscriminant::Confirm
+       | AttributeDiscriminant::Env
+       | AttributeDiscriminant::WorkingDirectory => unreachable!(),
+@@ -424,6 +437,18 @@ impl Display for Attribute<'_> {
+       Self::Doc(Some(argument)) | Self::Extension(argument) | Self::Group(argument) => {
+         write!(f, "({argument})")?;
+       }
++      Self::Continue(signals) => {
++        if !signals.is_empty() {
++          write!(f, "(")?;
++          for (i, signal) in signals.iter().enumerate() {
++            if i > 0 {
++              write!(f, ", ")?;
++            }
++            write!(f, "\"{signal}\"")?;
++          }
++          write!(f, ")")?;
++        }
++      }
+       Self::Env(key, value) => write!(f, "({key}, {value})")?,
+       Self::Metadata(arguments) => {
+         write!(f, "(")?;
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index 343411d1..44c15153 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -251,6 +251,10 @@ impl Display for CompileError<'_> {
+           _ => character.escape_default().collect(),
+         }
+       ),
++      InvalidSignal { signal } => write!(
++        f,
++        "invalid signal `{signal}`: expected `SIGHUP`, `SIGINT`, or `SIGQUIT`"
++      ),
+       ListFeature(feature) => write!(f, "{feature}"),
+       MappedDependencyMultipleStarredArguments => {
+         write!(
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index 1745c81e..4753444e 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -115,6 +115,9 @@ pub(crate) enum CompileErrorKind<'src> {
+   InvalidEscapeSequence {
+     character: char,
+   },
++  InvalidSignal {
++    signal: String,
++  },
+   ListFeature(ListFeature),
+   MappedDependencyMultipleStarredArguments,
+   MappedDependencyWithoutListsSetting,
+diff --git a/src/recipe.rs b/src/recipe.rs
+index d58f3fb2..1b27525f 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -158,6 +158,19 @@ impl<'src> Recipe<'src> {
+     Ok(())
+   }
+ 
++  fn continue_on(&self, signal: Signal) -> bool {
++    let Some(Attribute::Continue(signals)) = self.attributes.get(AttributeDiscriminant::Continue)
++    else {
++      return false;
++    };
++
++    if signals.is_empty() {
++      signal == Signal::Interrupt
++    } else {
++      signals.contains(&signal)
++    }
++  }
++
+   pub(crate) fn is_parallel(&self) -> bool {
+     self.attributes.contains(AttributeDiscriminant::Parallel)
+   }
+@@ -442,8 +455,12 @@ impl<'src> Recipe<'src> {
+         }
+       }
+ 
+-      if !infallible && let Some(signal) = caught {
+-        return Err(Error::Interrupted { signal });
++      if let Some(signal) = caught {
++        if self.continue_on(signal) {
++          SignalHandler::clear();
++        } else if !infallible {
++          return Err(Error::Interrupted { signal });
++        }
+       }
+     }
+   }
+@@ -632,7 +649,11 @@ impl<'src> Recipe<'src> {
+     }
+ 
+     if let Some(signal) = caught {
+-      return Err(Error::Interrupted { signal });
++      if self.continue_on(signal) {
++        SignalHandler::clear();
++      } else {
++        return Err(Error::Interrupted { signal });
++      }
+     }
+ 
+     if let Some(entry) = entry {
+diff --git a/src/signal.rs b/src/signal.rs
+index 67cb167e..bd0d7c51 100644
+--- a/src/signal.rs
++++ b/src/signal.rs
+@@ -1,6 +1,6 @@
+ use super::*;
+ 
+-#[derive(Clone, Copy, Debug, PartialEq)]
++#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+ #[repr(i32)]
+ pub(crate) enum Signal {
+   Hangup = 1,
+@@ -40,6 +40,15 @@ impl Signal {
+     128i32.checked_add(self.number()).unwrap()
+   }
+ 
++  pub(crate) fn from_name(name: &str) -> Option<Self> {
++    match name {
++      "SIGHUP" => Some(Self::Hangup),
++      "SIGINT" => Some(Self::Interrupt),
++      "SIGQUIT" => Some(Self::Quit),
++      _ => None,
++    }
++  }
++
+   pub(crate) fn is_fatal(self) -> bool {
+     match self {
+       Self::Hangup | Self::Interrupt | Self::Quit | Self::Terminate => true,
+@@ -60,6 +69,15 @@ impl Signal {
+   }
+ }
+ 
++impl Serialize for Signal {
++  fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
++  where
++    S: Serializer,
++  {
++    serializer.collect_str(self)
++  }
++}
++
+ impl Display for Signal {
+   fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+     write!(
+diff --git a/src/signal_handler.rs b/src/signal_handler.rs
+index 8bd1aead..0f646ce4 100644
+--- a/src/signal_handler.rs
++++ b/src/signal_handler.rs
+@@ -18,6 +18,10 @@ impl SignalHandler {
+     Ok(())
+   }
+ 
++  pub(crate) fn clear() {
++    Self::instance().caught = None;
++  }
++
+   pub(crate) fn instance() -> MutexGuard<'static, Self> {
+     static INSTANCE: Mutex<SignalHandler> = Mutex::new(SignalHandler::new());
+ 

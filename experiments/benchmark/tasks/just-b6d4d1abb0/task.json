@@ -1,0 +1,18 @@
+{
+  "id": "just-b6d4d1abb0",
+  "repo": "casey/just",
+  "commit": "b6d4d1abb056b824c75843730101f17aafdabe69",
+  "parent": "3d0964eb53440a2c2179ca5c97e51cad6c625d27",
+  "date": "2026-07-07",
+  "title": "Preserve blank CRLF lines between recipes",
+  "pr": 3568,
+  "src_files": [
+    "src/lexer.rs"
+  ],
+  "test_files": [
+    "tests/format.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

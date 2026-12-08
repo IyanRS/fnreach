@@ -1,0 +1,603 @@
+diff --git a/README.md b/README.md
+index 4b0f2b7f..c2ab556f 100644
+--- a/README.md
++++ b/README.md
+@@ -2551,6 +2551,7 @@ change their behavior.
+ | `[arg(ARG, pattern="PATTERN")]`<sup>1.45.0</sup> | recipe | Require values of argument `ARG` to match regular expression `PATTERN`. |
+ | `[arg(ARG, short="S")]`<sup>1.46.0</sup> | recipe | Require values of argument `ARG` to be passed as short `-S` option. |
+ | `[arg(ARG, value=VALUE)]`<sup>1.46.0</sup> | recipe | Makes option `ARG` a flag which does not take a value. |
++| `[cache]`<sup>master</sup> | recipe | Skip recipe invocations when a matching entry exists in the cache. See [cached recipes](#cached-recipes) for details. Currently unstable. |
+ | `[confirm(PROMPT)]`<sup>1.23.0</sup> | recipe | Require confirmation prior to executing recipe with a custom prompt. |
+ | `[confirm]`<sup>1.17.0</sup> | recipe | Require confirmation prior to executing recipe. |
+ | `[default]`<sup>1.43.0</sup> | recipe | Use recipe as module's default recipe. |
+@@ -4026,6 +4027,76 @@ of `just`, whereas command-line options set with arguments are not.
+ 
+ Consult `just --help` for which options can be set with environment variables.
+ 
++### Cached Recipes
++
++`just` will skip invocations of recipes with the `[cache]`
++attribute<sup>master</sup> if it finds an entry matching the invocation in the
++cache. The `[cache]` attribute may only be used with script recipes and is
++currently unstable and meaningfully incomplete.
++
++Unlike many other features of `just`, which are, hopefully, well thought-out
++and user-friendly, cached recipes are inherently fragile, and it is important
++to understand their limitations before relying on them. Please read this
++section thoroughly, including the friendly admonitions below.
++
++The cache is a directory named `.justcache` alongside the `justfile` and should
++not be committed to version control systems. It contains cache entry named
++`HASH.json`, where `HASH` is the BLAKE3 hash of a serialized cache key JSON
++object.
++
++The keys of the cache key object are:
++
++- The `::`-separated module path to the invoked recipe
++- The evaluated recipe body
++- The cache version, currently 0
++
++Before `just` runs a cached recipe, it creates a cache key, hashes it, and
++looks for the corresponding cache entry.
++
++If the cache entry is non-empty, it skips the invocation.
++
++If the cache entry does not exist or is empty, it runs the invocation and
++writes `{}` to the cache entry.
++
++File locks are taken on cache entries, so concurrent execution of cached
++recipes is safe. If two `just` processes run an invocation with the same cache
++key, the first will take the lock, run the recipe, write to the cache entry,
++and relinquish the lock. The second will block until the first relinquishes the
++lock, see that the entry is non-empty, and skip the invocation.
++
++#### Friendly Admonitions
++
++`just` will happily skip cached recipes, but it is your responsibility to make
++sure that this is safe, and that the contents of the cache key capture enough
++information about recipe invocations for caching to make sense in the first
++place.
++
++The cached recipes feature is incomplete, and many cache keys that should be
++automatically or optionally included are not yet implemented, including:
++
++- Exported arguments
++- Global exports
++- Positional arguments
++- The `just` binary version
++- The working directory
++- Values of the `lists` and `script-interpreter` settings
++- `.env` variables
++
++Outside of existing and contemplated cache keys there are many details about
++the context in which a recipe runs that cannot included in cache keys.
++
++These include the time, input files, output files, system binaries, operating
++system version, databases, systems over the network, the DNS, and any of the
++myriad other things which may change the execution of a computer program.
++
++Additionally, `just` will run cached recipes even when changes are unrelated or
++cosmetic, such as changes to whitespace and formatting.
++
++Attempting to skip execution based on the type of crude heuristics that `just`
++employs has a long and sordid history. However, it is an undeniably convenient
++and powerful tool, and it is provided in the hopes that you will find it
++useful.
++
+ ### Private Recipes
+ 
+ Recipes and aliases whose name starts with a `_` are omitted from `just --list`:
+diff --git a/justfile b/justfile
+index 3c5a4bb1..c26e4262 100755
+--- a/justfile
++++ b/justfile
+@@ -20,7 +20,8 @@ test:
+ check: (watch 'lcheck --tests --all --all-targets')
+ 
+ [group: 'check']
+-ci: test clippy build-book forbid
++ci: test build-book forbid
++  cargo lclippy --all --all-targets --all-features -- --deny warnings
+   cargo fmt --all -- --check
+   cargo update --locked --package just
+ 
+@@ -131,8 +132,7 @@ install-dev-deps:
+ 
+ # everyone's favorite animate paper clip
+ [group: 'check']
+-clippy:
+-  cargo lclippy --all --all-targets --all-features -- --deny warnings
++clippy: (watch 'lclippy --all --all-targets --all-features -- --deny warnings')
+ 
+ [group: 'check']
+ forbid:
+diff --git a/src/analyzer.rs b/src/analyzer.rs
+index 3897704d..9a901b2c 100644
+--- a/src/analyzer.rs
++++ b/src/analyzer.rs
+@@ -276,17 +276,22 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+           continued = line.is_continuation();
+         }
+ 
+-        if let Some(attribute) = recipe.attributes.get(AttributeDiscriminant::Extension) {
+-          return Err(
+-            recipe
+-              .name
+-              .error(InvalidAttribute {
+-                item_kind: "recipe",
+-                item_name: recipe.name.lexeme(),
+-                attribute: Box::new(attribute.clone()),
+-              })
+-              .into(),
+-          );
++        for attribute in [
++          AttributeDiscriminant::Cache,
++          AttributeDiscriminant::Extension,
++        ] {
++          if let Some(attribute) = recipe.attributes.get(attribute) {
++            return Err(
++              recipe
++                .name
++                .error(InvalidAttribute {
++                  item_kind: "recipe",
++                  item_name: recipe.name.lexeme(),
++                  attribute: Box::new(attribute.clone()),
++                })
++                .into(),
++            );
++          }
+         }
+       }
+     }
+diff --git a/src/attribute.rs b/src/attribute.rs
+index 10556adc..8d56115a 100644
+--- a/src/attribute.rs
++++ b/src/attribute.rs
+@@ -23,6 +23,7 @@ pub(crate) enum Attribute<'src> {
+     short: Option<StringLiteral<'src>>,
+     value: Option<Expression<'src>>,
+   },
++  Cache,
+   Confirm(Option<Expression<'src>>),
+   Default,
+   Doc(Option<StringLiteral<'src>>),
+@@ -62,6 +63,7 @@ impl AttributeDiscriminant {
+   fn argument_range(self) -> RangeInclusive<usize> {
+     match self {
+       Self::Android
++      | Self::Cache
+       | Self::Default
+       | Self::Dragonfly
+       | Self::ExitMessage
+@@ -259,6 +261,7 @@ impl<'src> Attribute<'src> {
+         }
+       }
+       AttributeDiscriminant::Android => Self::Android,
++      AttributeDiscriminant::Cache => Self::Cache,
+       AttributeDiscriminant::Confirm
+       | AttributeDiscriminant::Env
+       | AttributeDiscriminant::WorkingDirectory => unreachable!(),
+@@ -394,6 +397,7 @@ impl Display for Attribute<'_> {
+         write!(f, ")")?;
+       }
+       Self::Android
++      | Self::Cache
+       | Self::Confirm(None)
+       | Self::Default
+       | Self::Doc(None)
+diff --git a/src/cache.rs b/src/cache.rs
+new file mode 100644
+index 00000000..ca94f4cb
+--- /dev/null
++++ b/src/cache.rs
+@@ -0,0 +1,83 @@
++use super::*;
++
++const DIR: &str = ".justcache";
++const VERSION: u64 = 0;
++
++#[derive(Serialize)]
++struct Key<'a> {
++  lines: &'a [String],
++  recipe: &'a Modulepath,
++  version: u64,
++}
++
++pub(crate) struct Cache {
++  initialized: Mutex<bool>,
++  path: PathBuf,
++}
++
++impl Cache {
++  pub(crate) fn status(
++    &self,
++    recipe: &Recipe,
++    lines: &[String],
++  ) -> RunResult<'static, CacheStatus> {
++    let key = Key {
++      lines,
++      recipe: recipe.recipe_path(),
++      version: VERSION,
++    };
++
++    let mut hasher = blake3::Hasher::new();
++
++    serde_json::to_writer(&mut hasher, &key)
++      .map_err(|source| Error::CacheKeySerialize { source })?;
++
++    let hash = hasher.finalize();
++
++    let path = self.entry(hash)?;
++
++    let context = |source| Error::FilesystemIo {
++      path: path.clone(),
++      source,
++    };
++
++    let file = fs::OpenOptions::new()
++      .create(true)
++      .read(true)
++      .truncate(false)
++      .write(true)
++      .open(&path)
++      .map_err(context)?;
++
++    file.lock().map_err(context)?;
++
++    let len = file.metadata().map_err(context)?.len();
++
++    if len > 0 {
++      Ok(CacheStatus::Hit)
++    } else {
++      Ok(CacheStatus::Miss(CacheEntry { file, path }))
++    }
++  }
++
++  pub(crate) fn new(search: &Search) -> Self {
++    Self {
++      path: search.justfile_parent().join(DIR),
++      initialized: Mutex::new(false),
++    }
++  }
++
++  fn entry(&self, key: blake3::Hash) -> RunResult<'static, PathBuf> {
++    let mut initialized = self.initialized.lock().unwrap();
++
++    if !*initialized {
++      fs::create_dir_all(&self.path).map_err(|source| Error::FilesystemIo {
++        source,
++        path: self.path.clone(),
++      })?;
++      *initialized = true;
++    }
++
++    Ok(self.path.join(format!("{key}.json")))
++  }
++}
+diff --git a/src/cache_entry.rs b/src/cache_entry.rs
+new file mode 100644
+index 00000000..d836f112
+--- /dev/null
++++ b/src/cache_entry.rs
+@@ -0,0 +1,18 @@
++use super::*;
++
++pub(crate) struct CacheEntry {
++  pub(crate) file: File,
++  pub(crate) path: PathBuf,
++}
++
++impl CacheEntry {
++  pub(crate) fn save(mut self) -> RunResult<'static> {
++    self
++      .file
++      .write_all(b"{}")
++      .map_err(|source| Error::FilesystemIo {
++        source,
++        path: self.path,
++      })
++  }
++}
+diff --git a/src/cache_status.rs b/src/cache_status.rs
+new file mode 100644
+index 00000000..f8188daf
+--- /dev/null
++++ b/src/cache_status.rs
+@@ -0,0 +1,6 @@
++use super::*;
++
++pub(crate) enum CacheStatus {
++  Hit,
++  Miss(CacheEntry),
++}
+diff --git a/src/error.rs b/src/error.rs
+index 3d86b3c0..8d882d67 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -24,6 +24,9 @@ pub(crate) enum Error<'src> {
+     token: Token<'src>,
+     output_error: OutputError,
+   },
++  CacheKeySerialize {
++    source: serde_json::Error,
++  },
+   ChooserInvoke {
+     shell_binary: String,
+     shell_arguments: String,
+@@ -481,6 +484,7 @@ impl ColorDisplay for Error<'_> {
+           "backtick succeeded but stdout was not utf8: {utf8_error}",
+         )?,
+       },
++      CacheKeySerialize { source } => write!(f, "failed to serialize cache key: {source}")?,
+       ChooserInvoke {
+         shell_binary,
+         shell_arguments,
+diff --git a/src/justfile.rs b/src/justfile.rs
+index 9e7c552c..27c1e789 100644
+--- a/src/justfile.rs
++++ b/src/justfile.rs
+@@ -222,7 +222,8 @@ impl<'src> Justfile<'src> {
+           &variable_references,
+         )?;
+ 
+-        let ran = Ran::default();
++        let ran = Ran::new();
++        let cache = Cache::new(search);
+         for invocation in invocations {
+           Self::run_recipe(
+             &invocation.arguments,
+@@ -233,6 +234,7 @@ impl<'src> Justfile<'src> {
+             invocation.recipe,
+             &scopes,
+             search,
++            &cache,
+           )?;
+         }
+ 
+@@ -451,6 +453,7 @@ impl<'src> Justfile<'src> {
+     recipe: &Recipe<'src>,
+     scopes: &Scopes<'src, '_>,
+     search: &Search,
++    cache: &Cache,
+   ) -> RunResult<'src> {
+     let mutex = ran.mutex(recipe, arguments);
+ 
+@@ -501,9 +504,10 @@ impl<'src> Justfile<'src> {
+       ran,
+       scopes,
+       search,
++      cache,
+     )?;
+ 
+-    recipe.run(&context, &env, is_dependency, &positional, &scope)?;
++    recipe.run(&context, &env, is_dependency, &positional, &scope, cache)?;
+ 
+     Self::run_dependencies(
+       config,
+@@ -512,9 +516,10 @@ impl<'src> Justfile<'src> {
+       recipe,
+       &mut evaluator,
+       overrides,
+-      &Ran::default(),
++      &Ran::new(),
+       scopes,
+       search,
++      cache,
+     )?;
+ 
+     *guard = true;
+@@ -532,6 +537,7 @@ impl<'src> Justfile<'src> {
+     ran: &Ran,
+     scopes: &Scopes<'src, 'run>,
+     search: &Search,
++    cache: &Cache,
+   ) -> RunResult<'src> {
+     if context.config.no_dependencies {
+       return Ok(());
+@@ -578,7 +584,7 @@ impl<'src> Justfile<'src> {
+         for (recipe, arguments) in evaluated {
+           handles.push(thread_scope.spawn(move || {
+             Self::run_recipe(
+-              &arguments, config, true, overrides, ran, recipe, scopes, search,
++              &arguments, config, true, overrides, ran, recipe, scopes, search, cache,
+             )
+           }));
+         }
+@@ -592,7 +598,7 @@ impl<'src> Justfile<'src> {
+     } else {
+       for (recipe, arguments) in evaluated {
+         Self::run_recipe(
+-          &arguments, config, true, overrides, ran, recipe, scopes, search,
++          &arguments, config, true, overrides, ran, recipe, scopes, search, cache,
+         )?;
+       }
+     }
+diff --git a/src/lib.rs b/src/lib.rs
+index f59c12d8..7ef28d32 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -16,6 +16,9 @@ pub(crate) use {
+     attribute::{Attribute, AttributeDiscriminant},
+     attribute_set::AttributeSet,
+     binding::Binding,
++    cache::Cache,
++    cache_entry::CacheEntry,
++    cache_status::CacheStatus,
+     color::Color,
+     color_display::ColorDisplay,
+     command_color::CommandColor,
+@@ -212,6 +215,9 @@ mod ast;
+ mod attribute;
+ mod attribute_set;
+ mod binding;
++mod cache;
++mod cache_entry;
++mod cache_status;
+ mod color;
+ mod color_display;
+ mod command_color;
+diff --git a/src/parser.rs b/src/parser.rs
+index 1dd6b612..8421e5a1 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -1651,6 +1651,12 @@ impl<'run, 'src> Parser<'run, 'src> {
+             })
+           })?;
+ 
++        if discriminant == AttributeDiscriminant::Cache {
++          self
++            .unstable_features
++            .insert(UnstableFeature::CachedRecipes);
++        }
++
+         let mut arguments = Vec::new();
+         let mut keyword_arguments = BTreeMap::new();
+ 
+diff --git a/src/ran.rs b/src/ran.rs
+index eee234ee..208582fb 100644
+--- a/src/ran.rs
++++ b/src/ran.rs
+@@ -15,4 +15,8 @@ impl Ran {
+       .or_default()
+       .clone()
+   }
++
++  pub(crate) fn new() -> Self {
++    Self::default()
++  }
+ }
+diff --git a/src/recipe.rs b/src/recipe.rs
+index 4bcc8207..d58f3fb2 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -234,6 +234,7 @@ impl<'src> Recipe<'src> {
+     is_dependency: bool,
+     positional: &[String],
+     scope: &Scope<'src, 'run>,
++    cache: &Cache,
+   ) -> RunResult<'src> {
+     let color = context.config.color.stderr().banner();
+     let prefix = color.prefix();
+@@ -241,7 +242,7 @@ impl<'src> Recipe<'src> {
+ 
+     if context.config.verbosity.loquacious() {
+       eprintln!(
+-        "{prefix}===> Running recipe `{}`...{suffix}",
++        "{prefix}===> running recipe `{}`...{suffix}",
+         self.recipe_path(),
+       );
+     }
+@@ -262,7 +263,7 @@ impl<'src> Recipe<'src> {
+ 
+     let start = Instant::now();
+     let result = if self.is_script(&context.module.settings) {
+-      self.run_script(context, env, evaluator, positional, scope)
++      self.run_script(context, env, evaluator, positional, scope, cache)
+     } else {
+       self.run_shell(context, env, evaluator, positional, scope)
+     };
+@@ -454,6 +455,7 @@ impl<'src> Recipe<'src> {
+     mut evaluator: Evaluator<'src, 'run>,
+     positional: &[String],
+     scope: &Scope<'src, 'run>,
++    cache: &Cache,
+   ) -> RunResult<'src> {
+     let config = &context.config;
+ 
+@@ -490,6 +492,28 @@ impl<'src> Recipe<'src> {
+       return Ok(());
+     }
+ 
++    let entry = if self.attributes.contains(AttributeDiscriminant::Cache) {
++      match cache.status(self, &evaluated_lines)? {
++        CacheStatus::Hit => {
++          if config.verbosity.loquacious() {
++            eprintln!(
++              "{}",
++              context
++                .config
++                .color
++                .stderr()
++                .banner()
++                .paint("===> cache hit, skipping invocation"),
++            );
++          }
++          return Ok(());
++        }
++        CacheStatus::Miss(entry) => Some(entry),
++      }
++    } else {
++      None
++    };
++
+     let executor = if let Some(Attribute::Script(interpreter)) =
+       self.attributes.get(AttributeDiscriminant::Script)
+     {
+@@ -611,6 +635,10 @@ impl<'src> Recipe<'src> {
+       return Err(Error::Interrupted { signal });
+     }
+ 
++    if let Some(entry) = entry {
++      entry.save()?;
++    }
++
+     Ok(())
+   }
+ 
+diff --git a/src/search.rs b/src/search.rs
+index 98fc792f..b8c3010f 100644
+--- a/src/search.rs
++++ b/src/search.rs
+@@ -12,6 +12,10 @@ pub(crate) struct Search {
+ }
+ 
+ impl Search {
++  pub(crate) fn justfile_parent(&self) -> &Path {
++    self.justfile.parent().unwrap()
++  }
++
+   fn global_justfile_paths() -> Vec<(PathBuf, &'static str)> {
+     let mut paths = Vec::new();
+ 
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index e5ce2df1..b1a3328d 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -197,7 +197,7 @@ impl Subcommand {
+           eprintln!(
+             "Trying {}",
+             starting_parent
+-              .strip_prefix(search.justfile.parent().unwrap())
++              .strip_prefix(search.justfile_parent())
+               .unwrap()
+               .components()
+               .map(|_| path::Component::ParentDir)
+@@ -386,7 +386,7 @@ impl Subcommand {
+   }
+ 
+   fn format<'src>(config: &Config, loader: &'src Loader, search: &Search) -> RunResult<'src> {
+-    let root = search.justfile.parent().unwrap();
++    let root = search.justfile_parent();
+ 
+     let (path, src) = loader.load(config, root, &search.justfile)?;
+ 
+diff --git a/src/unstable_feature.rs b/src/unstable_feature.rs
+index cd58eeaa..94a7c057 100644
+--- a/src/unstable_feature.rs
++++ b/src/unstable_feature.rs
+@@ -2,6 +2,7 @@ use super::*;
+ 
+ #[derive(Copy, Clone, Debug, PartialEq, Ord, Eq, PartialOrd)]
+ pub(crate) enum UnstableFeature {
++  CachedRecipes,
+   ListsSetting,
+   UserDefinedFunction,
+ }
+@@ -9,6 +10,7 @@ pub(crate) enum UnstableFeature {
+ impl Display for UnstableFeature {
+   fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+     match self {
++      Self::CachedRecipes => write!(f, "cached recipes are currently unstable"),
+       Self::ListsSetting => write!(f, "the `lists` setting is currently unstable"),
+       Self::UserDefinedFunction => {
+         write!(f, "user-defined functions are currently unstable")

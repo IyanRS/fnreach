@@ -1,0 +1,18 @@
+{
+  "id": "just-2186fb7aa4",
+  "repo": "casey/just",
+  "commit": "2186fb7aa440a5f651c571eb61a6b10294c1f7db",
+  "parent": "7487105aa5327935975a46ab2def667cc88385de",
+  "date": "2026-07-11",
+  "title": "Report correct final recipe in circular dependencies",
+  "pr": 3628,
+  "src_files": [
+    "src/recipe_resolver.rs"
+  ],
+  "test_files": [
+    "tests/misc.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

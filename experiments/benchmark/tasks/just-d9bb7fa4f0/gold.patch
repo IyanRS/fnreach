@@ -1,0 +1,15 @@
+diff --git a/src/compiler.rs b/src/compiler.rs
+index 857afa05..c4e8e4e3 100644
+--- a/src/compiler.rs
++++ b/src/compiler.rs
+@@ -195,7 +195,9 @@ impl Compiler {
+       let entries = match fs::read_dir(&directory) {
+         Ok(entries) => entries,
+         Err(io_error) => {
+-          if io_error.kind() == io::ErrorKind::NotFound {
++          if io_error.kind() == io::ErrorKind::NotADirectory
++            || io_error.kind() == io::ErrorKind::NotFound
++          {
+             continue;
+           }
+ 

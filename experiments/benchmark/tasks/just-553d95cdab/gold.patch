@@ -1,0 +1,151 @@
+diff --git a/README.md b/README.md
+index 04342942..966b7155 100644
+--- a/README.md
++++ b/README.md
+@@ -3437,6 +3437,10 @@ foo bar:
+ 
+ If a parameter has both a long and short option, it may be passed using either.
+ 
++Multiple short options may be combined<sup>master</sup>, for example `-abc` is
++equivalent to `-a -b -c`. A short option which takes a value may appear last,
++for example `-abcd VALUE`.
++
+ Variadic `*` and `+` parameters may be options, in which case the option is
+ repeatable, with each occurrence contributing one value:
+ 
+diff --git a/src/error.rs b/src/error.rs
+index 2a9a9d06..49f6302a 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -204,12 +204,13 @@ pub(crate) enum Error<'src> {
+   ModuleAbsent {
+     module: Modulepath,
+   },
+-  MultipleShortOptions {
+-    options: String,
+-  },
+   NoChoosableRecipes,
+   NoDefaultRecipe,
+   NoRecipes,
++  NonFinalOptionWithValue {
++    recipe: &'src str,
++    switch: Switch,
++  },
+   NotConfirmed {
+     recipe: &'src str,
+   },
+@@ -830,6 +831,12 @@ impl ColorDisplay for Error<'_> {
+           path.display()
+         )?;
+       }
++      NonFinalOptionWithValue { recipe, switch } => {
++        write!(
++          f,
++          "recipe `{recipe}` option `{switch}` takes a value and so must be last when combined with other options"
++        )?;
++      }
+       MissingImportFile { .. } => write!(f, "could not find source file for import")?,
+       MissingModuleFile { module } => {
+         write!(f, "could not find source file for module `{module}`")?;
+@@ -840,12 +847,6 @@ impl ColorDisplay for Error<'_> {
+       ModuleAbsent { module } => {
+         write!(f, "optional module `{module}` is absent")?;
+       }
+-      MultipleShortOptions { options } => {
+-        write!(
+-          f,
+-          "passing multiple short options (`-{options}`) in one argument is not supported"
+-        )?;
+-      }
+       NoChoosableRecipes => write!(f, "justfile contains no choosable recipes")?,
+       NoDefaultRecipe => write!(f, "justfile contains no default recipe")?,
+       NoRecipes => write!(f, "justfile contains no recipes")?,
+diff --git a/src/invocation_parser.rs b/src/invocation_parser.rs
+index 7a4f2c9c..9d2ab6fc 100644
+--- a/src/invocation_parser.rs
++++ b/src/invocation_parser.rs
+@@ -120,18 +120,28 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+           None
+         };
+ 
+-        let switch = if argument.starts_with("--") {
+-          Switch::Long(name.into())
++        let switches = if argument.starts_with("--") {
++          vec![Switch::Long(name.into())]
+         } else {
+-          if name.chars().count() != 1 {
+-            return Err(Error::MultipleShortOptions {
+-              options: name.into(),
+-            });
+-          }
+-          Switch::Short(name.chars().next().unwrap())
++          name.chars().map(Switch::Short).collect::<Vec<Switch>>()
+         };
+ 
+-        switch.apply(recipe, &long, &short, &mut arguments, rest, &mut i, value)?;
++        let count = switches.len();
++        for (index, switch) in switches.into_iter().enumerate() {
++          let last = index + 1 == count;
++          switch.apply(
++            recipe,
++            &long,
++            &short,
++            &mut arguments,
++            rest,
++            &mut i,
++            if last { value } else { None },
++            last,
++          )?;
++        }
++
++        i += 1;
+       } else {
+         let Some(&index) = positional.get(positional_index) else {
+           break;
+diff --git a/src/switch.rs b/src/switch.rs
+index 0c684296..9f481609 100644
+--- a/src/switch.rs
++++ b/src/switch.rs
+@@ -15,7 +15,8 @@ impl Switch {
+     arguments: &mut [Value],
+     rest: &[&str],
+     i: &mut usize,
+-    inline_value: Option<&str>,
++    value: Option<&str>,
++    last: bool,
+   ) -> RunResult<'src> {
+     let index = match &self {
+       Self::Long(name) => long.get(name.as_str()),
+@@ -32,16 +33,19 @@ impl Switch {
+     let parameter = &recipe.parameters[index];
+ 
+     let value = if parameter.flag || parameter.value.is_some() {
+-      if inline_value.is_some() {
++      if value.is_some() {
+         return Err(Error::FlagWithValue {
+           recipe: recipe.name(),
+           switch: self,
+         });
+       }
+-      *i += 1;
+       "true"
+-    } else if let Some(value) = inline_value {
+-      *i += 1;
++    } else if !last {
++      return Err(Error::NonFinalOptionWithValue {
++        recipe: recipe.name(),
++        switch: self,
++      });
++    } else if let Some(value) = value {
+       value
+     } else {
+       let Some(&value) = rest.get(*i + 1) else {
+@@ -50,7 +54,7 @@ impl Switch {
+           switch: self,
+         });
+       };
+-      *i += 2;
++      *i += 1;
+       value
+     };
+ 

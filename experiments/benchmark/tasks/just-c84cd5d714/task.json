@@ -1,0 +1,25 @@
+{
+  "id": "just-c84cd5d714",
+  "repo": "casey/just",
+  "commit": "c84cd5d7144088aee8f5ec9e66e1487d652c3b51",
+  "parent": "504032e477e3ebaff81e9488f74ef394fdc088a0",
+  "date": "2026-07-06",
+  "title": "Handle timestamp formatting errors",
+  "pr": 3542,
+  "src_files": [
+    "src/config.rs",
+    "src/datetime_format.rs",
+    "src/datetime_format_error.rs",
+    "src/error.rs",
+    "src/function.rs",
+    "src/lib.rs",
+    "src/recipe.rs"
+  ],
+  "test_files": [
+    "tests/datetime.rs",
+    "tests/timestamps.rs"
+  ],
+  "other_files": [],
+  "stratum": "5+",
+  "status": "candidate"
+}

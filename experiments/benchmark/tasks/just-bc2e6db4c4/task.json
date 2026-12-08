@@ -1,0 +1,18 @@
+{
+  "id": "just-bc2e6db4c4",
+  "repo": "casey/just",
+  "commit": "bc2e6db4c46190593d5708d2631cd24354647d2e",
+  "parent": "82590313ce5db7fbce2b32e257e991d22f3c677a",
+  "date": "2026-07-06",
+  "title": "Display correct mismatched delimiter in format string",
+  "pr": 3540,
+  "src_files": [
+    "src/delimiter.rs"
+  ],
+  "test_files": [
+    "tests/format_string.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

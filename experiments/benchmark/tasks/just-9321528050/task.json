@@ -1,0 +1,23 @@
+{
+  "id": "just-9321528050",
+  "repo": "casey/just",
+  "commit": "93215280507ffa4fd276737f3b50058859c16f24",
+  "parent": "5a2a76bb053c84fa95ed4b9538da18d06ff23950",
+  "date": "2026-06-24",
+  "title": "Add support for RGB and fixed colors to `style()`",
+  "pr": 3479,
+  "src_files": [
+    "src/function.rs",
+    "src/layer.rs",
+    "src/lib.rs",
+    "src/style.rs"
+  ],
+  "test_files": [
+    "tests/style.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

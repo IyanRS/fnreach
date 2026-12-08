@@ -1,0 +1,28 @@
+{
+  "id": "just-e9a6fa499a",
+  "repo": "casey/just",
+  "commit": "e9a6fa499a8da6546a7056fd1f4a3ba092465e48",
+  "parent": "52baf7c9b15aa2283f9ca6dda634dfa0e78bb0b6",
+  "date": "2026-06-22",
+  "title": "Add `[continue]` attribute",
+  "pr": 3442,
+  "src_files": [
+    "src/attribute.rs",
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/recipe.rs",
+    "src/signal.rs",
+    "src/signal_handler.rs"
+  ],
+  "test_files": [
+    "tests/attributes.rs",
+    "tests/json.rs",
+    "tests/signals.rs"
+  ],
+  "other_files": [
+    "README.md",
+    "justfile"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

@@ -1,0 +1,18 @@
+{
+  "id": "just-927a8da38e",
+  "repo": "casey/just",
+  "commit": "927a8da38ed272ff68db0d2dd077b716d42b2381",
+  "parent": "7fcb89ef1919f4cf8e80d7b639cce0a28b2d69a4",
+  "date": "2026-07-07",
+  "title": "Include parameter `multiple` in dump",
+  "pr": 3562,
+  "src_files": [
+    "src/parameter.rs"
+  ],
+  "test_files": [
+    "tests/json.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

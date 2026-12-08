@@ -1,0 +1,18 @@
+{
+  "id": "just-2f495da2e5",
+  "repo": "casey/just",
+  "commit": "2f495da2e54b98c7fbf2afd6dcdd800b396f2131",
+  "parent": "6798eac50ce377fd32608ab4952a282e82f6a1e4",
+  "date": "2026-07-11",
+  "title": "Reject unexpected arguments to `--completions`",
+  "pr": 3642,
+  "src_files": [
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/completions.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

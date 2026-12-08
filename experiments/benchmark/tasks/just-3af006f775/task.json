@@ -1,0 +1,24 @@
+{
+  "id": "just-3af006f775",
+  "repo": "casey/just",
+  "commit": "3af006f7758d7fe43d5048f0ad593b583fb50519",
+  "parent": "9c9cb3e0b1cf1e5d5fae214fc9aed5dbd959189c",
+  "date": "2026-12-06",
+  "title": "Only accept overrides, a search directory, or arguments when they are used",
+  "pr": 3788,
+  "src_files": [
+    "src/arguments.rs",
+    "src/config.rs",
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/completions.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "valid",
+  "n_f2p": 1,
+  "n_p2p": 1867,
+  "reason": "",
+  "validate_seconds": 156
+}

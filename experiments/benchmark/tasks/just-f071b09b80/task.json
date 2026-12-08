@@ -1,0 +1,20 @@
+{
+  "id": "just-f071b09b80",
+  "repo": "casey/just",
+  "commit": "f071b09b803960569c942ad6d3bc33495c516658",
+  "parent": "5b49278605dbd55103e2ff4f1be0fc10dd4b05a7",
+  "date": "2026-07-11",
+  "title": "Forbid option names beginning with `-`",
+  "pr": 3608,
+  "src_files": [
+    "src/attribute.rs",
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs"
+  ],
+  "test_files": [
+    "tests/options.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

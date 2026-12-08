@@ -1,0 +1,304 @@
+diff --git a/README.md b/README.md
+index f8fb7a94..406497db 100644
+--- a/README.md
++++ b/README.md
+@@ -1261,6 +1261,9 @@ single string.
+ In `[env(variable, value)]` if `value` is `[]`, `variable` is not set.
+ Otherwise it is set to `value` joined with spaces.
+ 
++The `script-interpreter`, `shell`, and `windows-shell` settings flatten their
++elements like list literals.
++
+ The following functions apply to each list element individually:
+ 
+ - `absolute_path()`
+diff --git a/src/error.rs b/src/error.rs
+index 0ee649fc..2d4bea9a 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -99,6 +99,9 @@ pub(crate) enum Error<'src> {
+     editor: OsString,
+     status: ExitStatus,
+   },
++  EmptyInterpreter {
++    setting: Name<'src>,
++  },
+   EmptyListArgument {
+     parameter: &'src str,
+     recipe: &'src str,
+@@ -321,6 +324,7 @@ impl<'src> Error<'src> {
+       Self::Compile { compile_error } => Some(compile_error.context()),
+       Self::Const { const_error } => Some(const_error.context()),
+       Self::FunctionCall { function, .. } => Some(function.token),
++      Self::EmptyInterpreter { setting } => Some(**setting),
+       Self::ListInStringContext { token, .. } => Some(**token),
+       Self::MissingImportFile { path } => Some(*path),
+       _ => None,
+@@ -611,10 +615,16 @@ impl ColorDisplay for Error<'_> {
+         let editor = editor.to_string_lossy();
+         write!(f, "editor `{editor}` failed: {status}")?;
+       }
++      EmptyInterpreter { setting } => {
++        write!(
++          f,
++          "`{setting}` setting requires at least one element but evaluated to empty list"
++        )?;
++      }
+       EmptyListArgument { parameter, recipe } => {
+         write!(
+           f,
+-          "recipe `{recipe}` parameter `{parameter}` requires at least one element but received an empty list"
++          "recipe `{recipe}` parameter `{parameter}` requires at least one element but received empty list"
+         )?;
+       }
+       EvalUnknownSubmodule { component, .. } => {
+@@ -682,10 +692,15 @@ impl ColorDisplay for Error<'_> {
+           f,
+           "list value {} {context}\n\
+           the ideal behavior of lists in many contexts is undecided\n\
+-          see https://github.com/casey/just#lists\n\
+-          note that the source location of this error may be inaccurate",
++          see https://github.com/casey/just#lists",
+           value.color_display(color),
+         )?;
++        if context.token().is_none() {
++          write!(
++            f,
++            "\nnote that the source location of this error may be inaccurate"
++          )?;
++        }
+       }
+       ShellIo {
+         recipe,
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index c06aaf82..5b8c7ae6 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -89,7 +89,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+         }
+         Setting::DotenvFilename(value) => {
+           settings.dotenv_filename =
+-            Some(self.evaluate_string(&value, StringContext::DotenvFilename)?);
++            Some(self.evaluate_string(&value, StringContext::Setting(set.name))?);
+         }
+         Setting::DotenvLoad(value) => {
+           settings.dotenv_load = value;
+@@ -97,7 +97,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+         Setting::DotenvPath(value) => {
+           settings.dotenv_path = Some(
+             self
+-              .evaluate_string(&value, StringContext::DotenvPath)?
++              .evaluate_string(&value, StringContext::Setting(set.name))?
+               .into(),
+           );
+         }
+@@ -138,11 +138,10 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+           settings.quiet = value;
+         }
+         Setting::ScriptInterpreter(value) => {
+-          settings.script_interpreter =
+-            Some(self.evaluate_interpreter(&value, StringContext::ScriptInterpreter)?);
++          settings.script_interpreter = Some(self.evaluate_interpreter(&value, set.name)?);
+         }
+         Setting::Shell(value) => {
+-          settings.shell = Some(self.evaluate_interpreter(&value, StringContext::Shell)?);
++          settings.shell = Some(self.evaluate_interpreter(&value, set.name)?);
+         }
+         Setting::Unstable(value) => {
+           settings.unstable = value;
+@@ -151,16 +150,15 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+           settings.windows_powershell = value;
+         }
+         Setting::WindowsShell(value) => {
+-          settings.windows_shell =
+-            Some(self.evaluate_interpreter(&value, StringContext::WindowsShell)?);
++          settings.windows_shell = Some(self.evaluate_interpreter(&value, set.name)?);
+         }
+         Setting::Tempdir(value) => {
+-          settings.tempdir = Some(self.evaluate_string(&value, StringContext::Tempdir)?);
++          settings.tempdir = Some(self.evaluate_string(&value, StringContext::Setting(set.name))?);
+         }
+         Setting::WorkingDirectory(value) => {
+           settings.working_directory = Some(
+             self
+-              .evaluate_string(&value, StringContext::WorkingDirectorySetting)?
++              .evaluate_string(&value, StringContext::Setting(set.name))?
+               .into(),
+           );
+         }
+@@ -173,15 +171,22 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+   pub(crate) fn evaluate_interpreter(
+     &mut self,
+     interpreter: &Interpreter<Expression<'src>>,
+-    context: StringContext<'src>,
++    setting: Name<'src>,
+   ) -> RunResult<'src, Interpreter<String>> {
++    let mut elements = self.evaluate_value(&interpreter.command)?.into_elements();
++    for argument in &interpreter.arguments {
++      elements.extend(self.evaluate_value(argument)?.into_elements());
++    }
++
++    let mut elements = elements.into_iter();
++
++    let Some(command) = elements.next() else {
++      return Err(Error::EmptyInterpreter { setting });
++    };
++
+     Ok(Interpreter {
+-      command: self.evaluate_string(&interpreter.command, context)?,
+-      arguments: interpreter
+-        .arguments
+-        .iter()
+-        .map(|argument| self.evaluate_string(argument, context))
+-        .collect::<RunResult<Vec<String>>>()?,
++      command,
++      arguments: elements.collect(),
+     })
+   }
+ 
+@@ -331,11 +336,11 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+       Function::Nullary(f) => f(context!()).map(Value::from),
+       Function::NullaryValue(f) => f(context!()),
+       Function::Unary(f) => {
+-        let a = self.evaluate_string(&arguments[0], StringContext::Function { name })?;
++        let a = self.evaluate_string(&arguments[0], StringContext::Function(name))?;
+         f(context!(), &a).map(Value::from)
+       }
+       Function::UnaryValue(f) => {
+-        let a = self.evaluate_string(&arguments[0], StringContext::Function { name })?;
++        let a = self.evaluate_string(&arguments[0], StringContext::Function(name))?;
+         f(context!(), &a)
+       }
+       Function::UnaryList(f) => {
+@@ -350,50 +355,50 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+           .collect()
+       }
+       Function::UnaryOpt(f) => {
+-        let a = self.evaluate_string(&arguments[0], StringContext::Function { name })?;
++        let a = self.evaluate_string(&arguments[0], StringContext::Function(name))?;
+         let b = if arguments.len() > 1 {
+-          Some(self.evaluate_string(&arguments[1], StringContext::Function { name })?)
++          Some(self.evaluate_string(&arguments[1], StringContext::Function(name))?)
+         } else {
+           None
+         };
+         f(context!(), &a, b.as_deref()).map(Value::from)
+       }
+       Function::UnaryPlus(f) => {
+-        let a = self.evaluate_string(&arguments[0], StringContext::Function { name })?;
++        let a = self.evaluate_string(&arguments[0], StringContext::Function(name))?;
+         let mut rest = Vec::new();
+         for arg in &arguments[1..] {
+-          rest.push(self.evaluate_string(arg, StringContext::Function { name })?);
++          rest.push(self.evaluate_string(arg, StringContext::Function(name))?);
+         }
+         f(context!(), &a, &rest).map(Value::from)
+       }
+       Function::BinaryList(f) => {
+-        let a = self.evaluate_string(&arguments[0], StringContext::Function { name })?;
++        let a = self.evaluate_string(&arguments[0], StringContext::Function(name))?;
+         let b = self.evaluate_value(&arguments[1])?;
+         f(context!(), &a, &b)
+       }
+       Function::Binary(f) => {
+-        let a = self.evaluate_string(&arguments[0], StringContext::Function { name })?;
+-        let b = self.evaluate_string(&arguments[1], StringContext::Function { name })?;
++        let a = self.evaluate_string(&arguments[0], StringContext::Function(name))?;
++        let b = self.evaluate_string(&arguments[1], StringContext::Function(name))?;
+         f(context!(), &a, &b).map(Value::from)
+       }
+       Function::BinaryValue(f) => {
+-        let a = self.evaluate_string(&arguments[0], StringContext::Function { name })?;
+-        let b = self.evaluate_string(&arguments[1], StringContext::Function { name })?;
++        let a = self.evaluate_string(&arguments[0], StringContext::Function(name))?;
++        let b = self.evaluate_string(&arguments[1], StringContext::Function(name))?;
+         f(context!(), &a, &b)
+       }
+       Function::BinaryPlus(f) => {
+-        let a = self.evaluate_string(&arguments[0], StringContext::Function { name })?;
+-        let b = self.evaluate_string(&arguments[1], StringContext::Function { name })?;
++        let a = self.evaluate_string(&arguments[0], StringContext::Function(name))?;
++        let b = self.evaluate_string(&arguments[1], StringContext::Function(name))?;
+         let mut rest = Vec::new();
+         for arg in &arguments[2..] {
+-          rest.push(self.evaluate_string(arg, StringContext::Function { name })?);
++          rest.push(self.evaluate_string(arg, StringContext::Function(name))?);
+         }
+         f(context!(), &a, &b, &rest).map(Value::from)
+       }
+       Function::Ternary(f) => {
+-        let a = self.evaluate_string(&arguments[0], StringContext::Function { name })?;
+-        let b = self.evaluate_string(&arguments[1], StringContext::Function { name })?;
+-        let c = self.evaluate_string(&arguments[2], StringContext::Function { name })?;
++        let a = self.evaluate_string(&arguments[0], StringContext::Function(name))?;
++        let b = self.evaluate_string(&arguments[1], StringContext::Function(name))?;
++        let c = self.evaluate_string(&arguments[2], StringContext::Function(name))?;
+         f(context!(), &a, &b, &c).map(Value::from)
+       }
+     }
+@@ -411,9 +416,10 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+     let value = self.evaluate_value(expression)?;
+ 
+     if value.elements().len() != 1 {
++      let token = context.token().unwrap_or_else(|| expression.token());
+       return Err(Error::ListInStringContext {
+         context,
+-        token: Box::new(expression.token()),
++        token: Box::new(token),
+         value,
+       });
+     }
+diff --git a/src/string_context.rs b/src/string_context.rs
+index c15093d0..beee5452 100644
+--- a/src/string_context.rs
++++ b/src/string_context.rs
+@@ -3,36 +3,33 @@ use super::*;
+ #[derive(Clone, Copy, Debug)]
+ pub(crate) enum StringContext<'src> {
+   Concatenation,
+-  DotenvFilename,
+-  DotenvPath,
+   EnvKey,
+-  Function { name: Name<'src> },
++  Function(Name<'src>),
+   Join,
+   Regex,
+-  ScriptInterpreter,
+-  Shell,
+-  Tempdir,
+-  WindowsShell,
++  Setting(Name<'src>),
+   WorkingDirectoryAttribute,
+-  WorkingDirectorySetting,
++}
++
++impl<'src> StringContext<'src> {
++  pub(crate) fn token(&self) -> Option<Token<'src>> {
++    match self {
++      Self::Function(name) | Self::Setting(name) => Some(name.token),
++      _ => None,
++    }
++  }
+ }
+ 
+ impl Display for StringContext<'_> {
+   fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+     match self {
+       Self::Concatenation => write!(f, "used as `+` operand"),
+-      Self::DotenvFilename => write!(f, "assigned to `dotenv-filename` setting"),
+-      Self::DotenvPath => write!(f, "assigned to `dotenv-path` setting"),
+       Self::EnvKey => write!(f, "used as `env` attribute name"),
+-      Self::Function { name } => write!(f, "passed to `{name}()`"),
++      Self::Function(name) => write!(f, "passed to `{name}()`"),
+       Self::Join => write!(f, "used as `/` operand"),
+       Self::Regex => write!(f, "used as regular expression"),
+-      Self::ScriptInterpreter => write!(f, "assigned to `script-interpreter` setting"),
+-      Self::Shell => write!(f, "assigned to `shell` setting"),
+-      Self::Tempdir => write!(f, "assigned to `tempdir` setting"),
+-      Self::WindowsShell => write!(f, "assigned to `windows-shell` setting"),
++      Self::Setting(name) => write!(f, "assigned to `{name}` setting"),
+       Self::WorkingDirectoryAttribute => write!(f, "used as a `[working-directory]` attribute"),
+-      Self::WorkingDirectorySetting => write!(f, "assigned to `working-directory` setting"),
+     }
+   }
+ }

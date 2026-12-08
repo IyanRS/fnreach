@@ -1,0 +1,130 @@
+diff --git a/README.md b/README.md
+index 0121fb14..04342942 100644
+--- a/README.md
++++ b/README.md
+@@ -2658,9 +2658,9 @@ change their behavior.
+ | Name | Type | Description |
+ |------|------|-------------|
+ | `[arg(ARG, help="HELP")]`<sup>1.46.0</sup> | recipe | Print help string `HELP` for `ARG` in usage messages. May be a const expression<sup>master</sup>. |
+-| `[arg(ARG, long="LONG")]`<sup>1.46.0</sup> | recipe | Require values of argument `ARG` to be passed as `--LONG` option. |
++| `[arg(ARG, long="LONG")]`<sup>1.46.0</sup> | recipe | Require values of argument `ARG` to be passed as `--LONG` option. If the parameter is variadic, the option is repeatable<sup>master</sup>. |
+ | `[arg(ARG, pattern="PATTERN")]`<sup>1.45.0</sup> | recipe | Require values of argument `ARG` to match regular expression `PATTERN`. May be a const expression<sup>master</sup>. |
+-| `[arg(ARG, short="S")]`<sup>1.46.0</sup> | recipe | Require values of argument `ARG` to be passed as short `-S` option. |
++| `[arg(ARG, short="S")]`<sup>1.46.0</sup> | recipe | Require values of argument `ARG` to be passed as short `-S` option. If the parameter is variadic, the option is repeatable<sup>master</sup>. |
+ | `[arg(ARG, value=VALUE)]`<sup>1.46.0</sup> | recipe | Makes option `ARG` a flag which does not take a value. |
+ | `[cache]`<sup>1.54.0</sup> | recipe | Skip recipe invocations when a matching entry exists in the cache. See [cached recipes](#cached-recipes) for details. Currently unstable. |
+ | `[confirm(PROMPT)]`<sup>1.23.0</sup> | recipe | Require confirmation prior to executing recipe with a custom prompt. |
+@@ -3437,7 +3437,22 @@ foo bar:
+ 
+ If a parameter has both a long and short option, it may be passed using either.
+ 
+-Variadic `*` and `+` parameters cannot be options.
++Variadic `*` and `+` parameters may be options, in which case the option is
++repeatable, with each occurrence contributing one value:
++
++```just
++[arg('file', long)]
++backup +file:
++  scp {{file}} me@server.com:
++```
++
++```console
++$ just backup --file FAQ.md --file GRAMMAR.md
++scp FAQ.md GRAMMAR.md me@server.com:
++```
++
++As with positional variadic parameters, `+` options must be passed at least
++once, whereas `*` options may be omitted.
+ 
+ The `[arg(ARG, value=VALUE, …)]`<sup>1.46.0</sup> attribute can be used with
+ `long` or `short` to make a parameter a flag which does not take a value.
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index 4687d0ab..4eb73a51 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -434,7 +434,6 @@ impl Display for CompileError<'_> {
+       UnterminatedBacktick => write!(f, "unterminated backtick"),
+       UnterminatedInterpolation => write!(f, "unterminated interpolation"),
+       UnterminatedString => write!(f, "unterminated string"),
+-      VariadicParameterWithOption => write!(f, "variadic parameters may not be options"),
+     }
+   }
+ }
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index 8a5e35a4..73f438df 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -241,5 +241,4 @@ pub(crate) enum CompileErrorKind<'src> {
+   UnterminatedBacktick,
+   UnterminatedInterpolation,
+   UnterminatedString,
+-  VariadicParameterWithOption,
+ }
+diff --git a/src/invocation_parser.rs b/src/invocation_parser.rs
+index 905b82ff..1f08f094 100644
+--- a/src/invocation_parser.rs
++++ b/src/invocation_parser.rs
+@@ -169,7 +169,7 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+ 
+         let group = &mut arguments[index];
+ 
+-        if !group.is_empty() {
++        if !group.is_empty() && !parameter.kind.is_variadic() {
+           return Err(Error::DuplicateOption {
+             recipe: recipe.name(),
+             option: switch,
+@@ -228,7 +228,11 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+           .iter()
+           .filter(|p| p.is_required() && !p.is_option())
+           .count(),
+-        max: if recipe.parameters.iter().any(|p| p.kind.is_variadic()) {
++        max: if recipe
++          .parameters
++          .iter()
++          .any(|p| p.kind.is_variadic() && !p.is_option())
++        {
+           usize::MAX - 1
+         } else {
+           recipe.parameters.iter().filter(|p| !p.is_option()).count()
+@@ -649,6 +653,26 @@ foo bar:
+     assert_eq!(invocations[0].arguments, vec![Value::from("baz")]);
+   }
+ 
++  #[test]
++  fn repeatable_long_option() {
++    let justfile = testing::compile(
++      "
++[arg('bar', long='bar')]
++foo +bar:
++      ",
++    );
++
++    let invocations =
++      InvocationParser::parse_invocations(&justfile, &["foo", "--bar", "a", "--bar", "b"]).unwrap();
++
++    assert_eq!(invocations.len(), 1);
++    assert_eq!(invocations[0].recipe.recipe_path().to_string(), "foo");
++    assert_eq!(
++      invocations[0].arguments,
++      vec![["a", "b"].into_iter().map(String::from).collect::<Value>()]
++    );
++  }
++
+   #[test]
+   fn long_argument_with_positional() {
+     let justfile = testing::compile(
+diff --git a/src/parser.rs b/src/parser.rs
+index 7908aeba..d1ecd2b3 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -1445,10 +1445,6 @@ impl<'run, 'src> Parser<'run, 'src> {
+       value = arg.value;
+     }
+ 
+-    if kind.is_variadic() && (long.is_some() || short.is_some()) {
+-      return Err(name.error(CompileErrorKind::VariadicParameterWithOption));
+-    }
+-
+     if flag && default.is_some() {
+       return Err(name.error(CompileErrorKind::FlagWithDefault {
+         parameter: name.lexeme().into(),

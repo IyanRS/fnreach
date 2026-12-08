@@ -1,0 +1,29 @@
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index 8e415f6e..ed4efad4 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -383,14 +383,16 @@ impl Subcommand {
+           path: path.clone(),
+         })?;
+ 
+-        let entry =
+-          serde_json::from_str::<CacheEntry>(&json).map_err(|source| Error::CacheEntryRead {
+-            source,
+-            path: path.clone(),
+-          })?;
+-
+-        if !entry.recipe.starts_with(prefix) {
+-          continue;
++        if !json.is_empty() {
++          let entry =
++            serde_json::from_str::<CacheEntry>(&json).map_err(|source| Error::CacheEntryRead {
++              source,
++              path: path.clone(),
++            })?;
++
++          if !entry.recipe.starts_with(prefix) {
++            continue;
++          }
+         }
+       }
+ 

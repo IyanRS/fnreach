@@ -1,0 +1,27 @@
+{
+  "id": "just-c117d393a6",
+  "repo": "casey/just",
+  "commit": "c117d393a66cb4988c509f82df79ea687fd28c43",
+  "parent": "f550d493db7735cf7ec61b416949284910e0f7d0",
+  "date": "2026-07-15",
+  "title": "Pass arguments to `cmd.exe` without escaping",
+  "pr": 3636,
+  "src_files": [
+    "src/alias.rs",
+    "src/command_ext.rs",
+    "src/evaluator.rs",
+    "src/justfile.rs",
+    "src/load_dotenv.rs",
+    "src/recipe.rs",
+    "src/settings.rs",
+    "src/shell_kind.rs",
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/shell.rs",
+    "tests/windows.rs"
+  ],
+  "other_files": [],
+  "stratum": "5+",
+  "status": "candidate"
+}

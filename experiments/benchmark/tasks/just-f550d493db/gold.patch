@@ -1,0 +1,50 @@
+diff --git a/README.md b/README.md
+index 7d47e66f..d888ca56 100644
+--- a/README.md
++++ b/README.md
+@@ -2254,6 +2254,7 @@ Otherwise it is set to `value` joined with spaces.
+ - `join_list(value, separator)` - Joins `value` into a single string. Elements
+   are joined with `separator`, or with a single space if `separator` is
+   omitted.
++- `len(value)` - Returns the number of elements in `value`.
+ - `path_exists()` - Returns the canonical booleans.
+ - `prepend()` - Applies to each list element individually and does not split
+   elements on whitespace.
+diff --git a/src/function.rs b/src/function.rs
+index 735e728f..d90af7ea 100644
+--- a/src/function.rs
++++ b/src/function.rs
+@@ -104,6 +104,7 @@ pub(crate) fn get(name: &str) -> Option<Function> {
+     "justfile" => Nullary(justfile),
+     "justfile_directory" => Nullary(justfile_directory),
+     "kebabcase" => Unary(kebabcase),
++    "len" => ValueUnary(len),
+     "lowercamelcase" => Unary(lowercamelcase),
+     "lowercase" => Unary(lowercase),
+     "module_directory" => Nullary(module_directory),
+@@ -503,6 +504,10 @@ fn kebabcase(_context: Context, s: &str) -> StringResult {
+   Ok(s.to_kebab_case())
+ }
+ 
++fn len(_context: Context, value: &Value) -> ValueResult {
++  Ok(Value::from(value.len().to_string()))
++}
++
+ fn lowercamelcase(_context: Context, s: &str) -> StringResult {
+   Ok(s.to_lower_camel_case())
+ }
+diff --git a/src/value.rs b/src/value.rs
+index 55654b3d..8eb6ff42 100644
+--- a/src/value.rs
++++ b/src/value.rs
+@@ -15,6 +15,10 @@ impl Value {
+     &self.elements
+   }
+ 
++  pub(crate) fn len(&self) -> usize {
++    self.elements.len()
++  }
++
+   pub(crate) fn push(&mut self, element: &str) {
+     self.elements.push(element.into());
+   }

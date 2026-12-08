@@ -1,0 +1,20 @@
+{
+  "id": "just-22e1290052",
+  "repo": "casey/just",
+  "commit": "22e129005259cde82006024011dbf359f3803024",
+  "parent": "13bf03f642f4cec7799c19f1f8f039e1cb3b095d",
+  "date": "2026-08-03",
+  "title": "Surround interoplation expressions with spaces when formatting",
+  "pr": 3685,
+  "src_files": [
+    "src/expression.rs"
+  ],
+  "test_files": [
+    "tests/format_string.rs"
+  ],
+  "other_files": [
+    "justfile"
+  ],
+  "stratum": "1",
+  "status": "candidate"
+}

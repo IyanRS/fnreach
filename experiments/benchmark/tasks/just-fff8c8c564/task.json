@@ -1,0 +1,22 @@
+{
+  "id": "just-fff8c8c564",
+  "repo": "casey/just",
+  "commit": "fff8c8c564295ad677f7832ca9f79e05def59df3",
+  "parent": "2ac9ceeacc75be7677a4cb804dff0231b9ff328c",
+  "date": "2026-06-22",
+  "title": "Forbid duplicate attribute keys",
+  "pr": 3454,
+  "src_files": [
+    "src/attribute.rs",
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/parser.rs"
+  ],
+  "test_files": [
+    "tests/arg_attribute.rs",
+    "tests/attributes.rs"
+  ],
+  "other_files": [],
+  "stratum": "2-4",
+  "status": "candidate"
+}

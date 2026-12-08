@@ -1,0 +1,143 @@
+diff --git a/README.md b/README.md
+index b3cdd23c..f549cf79 100644
+--- a/README.md
++++ b/README.md
+@@ -1176,6 +1176,9 @@ $ just foo
+ bar=goodbye
+ ```
+ 
++If `--help` or `-h` is passed to a recipe that does not define that option, the
++recipe's help string is printed and execution stops.
++
+ ### Avoiding Argument Splitting
+ 
+ Given this `justfile`:
+diff --git a/src/error.rs b/src/error.rs
+index 9b0b8dc0..348dc8b6 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -181,6 +181,9 @@ pub(crate) enum Error<'src> {
+     line_number: usize,
+     code: i32,
+   },
++  Help {
++    recipe: Box<Recipe<'src>>,
++  },
+   InitExists {
+     justfile: Utf8PathBuf,
+   },
+@@ -441,6 +444,10 @@ impl<'src> Error<'src> {
+     }
+   }
+ 
++  pub(crate) fn is_help(&self) -> bool {
++    matches!(self, Self::Help { .. })
++  }
++
+   fn source(&self) -> Option<&dyn std::error::Error> {
+     match self {
+       Self::Compile { compile_error } => compile_error.source(),
+@@ -513,9 +520,11 @@ impl ColorDisplay for Error<'_> {
+   fn fmt(&self, f: &mut Formatter, color: Color) -> fmt::Result {
+     use Error::*;
+ 
+-    let error = color.error().paint("error");
+-    let message = color.message().prefix();
+-    write!(f, "{error}: {message}")?;
++    if !self.is_help() {
++      let error = color.error().paint("error");
++      let message = color.message().prefix();
++      write!(f, "{error}: {message}")?;
++    }
+ 
+     match self {
+       AliasDisabled { alias, modules } => {
+@@ -817,6 +826,21 @@ impl ColorDisplay for Error<'_> {
+           "guard line in recipe `{recipe}` on line {line_number} returned reserved exit code {code}",
+         )?;
+       }
++      Help { recipe } => {
++        write!(
++          f,
++          "{}",
++          Usage {
++            mode: usage::Mode::Recipe,
++            path: &Modulepath {
++              spaced: true,
++              ..recipe.recipe_path().clone()
++            },
++            recipe,
++          }
++          .color_display(color),
++        )?;
++      }
+       InitExists { justfile } => {
+         write!(f, "justfile `{justfile}` already exists")?;
+       }
+@@ -1093,7 +1117,9 @@ impl ColorDisplay for Error<'_> {
+       write!(f, "\n{suggestion}")?;
+     }
+ 
+-    write!(f, "{}", color.message().suffix())?;
++    if !self.is_help() {
++      write!(f, "{}", color.message().suffix())?;
++    }
+ 
+     if let PositionalArgumentCountMismatch { recipe, .. } = self {
+       writeln!(f)?;
+diff --git a/src/run.rs b/src/run.rs
+index 884952de..05b2d098 100644
+--- a/src/run.rs
++++ b/src/run.rs
+@@ -25,6 +25,14 @@ pub fn run(args: impl Iterator<Item = impl Into<OsString> + Clone>) -> Result<()
+       SignalHandler::install(config.verbosity)?;
+       config.subcommand.execute(&config, &loader)
+     })
++    .or_else(|error| {
++      if error.is_help() {
++        println!("{}", error.color_display(color.stdout()));
++        Ok(())
++      } else {
++        Err(error)
++      }
++    })
+     .map_err(|error| {
+       if !verbosity.quiet() && error.print_message() {
+         eprintln!("{}", error.color_display(color.stderr()));
+diff --git a/src/switch.rs b/src/switch.rs
+index c0804644..f125c128 100644
+--- a/src/switch.rs
++++ b/src/switch.rs
+@@ -24,6 +24,18 @@ impl Switch {
+     };
+ 
+     let Some(&index) = index else {
++      if self.is_help() {
++        if value.is_some() {
++          return Err(Error::FlagWithValue {
++            recipe: recipe.name(),
++            switch: self,
++          });
++        }
++        return Err(Error::Help {
++          recipe: Box::new(recipe.clone()),
++        });
++      }
++
+       return Err(Error::UnknownOption {
+         recipe: recipe.name(),
+         switch: self,
+@@ -71,6 +83,13 @@ impl Switch {
+ 
+     Ok(())
+   }
++
++  fn is_help(&self) -> bool {
++    match self {
++      Self::Long(name) => name == "help",
++      Self::Short(name) => *name == 'h',
++    }
++  }
+ }
+ 
+ impl Display for Switch {

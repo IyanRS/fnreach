@@ -1,0 +1,27 @@
+{
+  "id": "just-de21057058",
+  "repo": "casey/just",
+  "commit": "de21057058a430d0f0ac5c334df5ce28c036a351",
+  "parent": "addfe15c2ada566d6ace97422fe6b7932db006bb",
+  "date": "2026-06-08",
+  "title": "Disable aliases that depend on absent modules",
+  "pr": 3358,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/error.rs",
+    "src/invocation_parser.rs",
+    "src/justfile.rs",
+    "src/lib.rs",
+    "src/recipe_resolver.rs",
+    "src/resolution.rs",
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/modules.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

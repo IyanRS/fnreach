@@ -1,0 +1,28 @@
+{
+  "id": "just-7b200a12c8",
+  "repo": "casey/just",
+  "commit": "7b200a12c8319acbdac0f0e801c33e46f979b592",
+  "parent": "553d95cdab791e1b6b070c154b390e54b706f8a8",
+  "date": "2026-06-27",
+  "title": "Add `[arg(multiple)]`",
+  "pr": 3493,
+  "src_files": [
+    "src/arg_attribute.rs",
+    "src/attribute.rs",
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/evaluator.rs",
+    "src/list_feature.rs",
+    "src/parameter.rs",
+    "src/parser.rs",
+    "src/switch.rs"
+  ],
+  "test_files": [
+    "tests/options.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

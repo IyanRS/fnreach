@@ -1,0 +1,317 @@
+diff --git a/GRAMMAR.md b/GRAMMAR.md
+index dd093f35..6bd91fa1 100644
+--- a/GRAMMAR.md
++++ b/GRAMMAR.md
+@@ -124,7 +124,8 @@ conjunct      : 'if' expression '{' expression '}' 'else' '{' expression '}'
+               | value '+' expression
+               | value
+ 
+-value         : NAME '(' sequence? ')'
++value         : '!' value
++              | NAME '(' sequence? ')'
+               | BACKTICK
+               | INDENTED_BACKTICK
+               | NAME
+diff --git a/README.md b/README.md
+index b5a2d8f0..352735fa 100644
+--- a/README.md
++++ b/README.md
+@@ -1286,6 +1286,9 @@ evaluated for truthiness.
+ The comparison operators `==`, `!=`, `=~`, and `!~` may be used anywhere, not
+ just in `if` and `assert()`, and evaluate to `"true"` or `[]`.
+ 
++Values may be negated with `!`. `!expression` evaluates to `"true"` if
++`expression` is `[]`, otherwise it evaluates to `[]`.
++
+ ##### Examples
+ 
+ Each list element is `quote()`'ed separately:
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index e5c2c813..fa83b81b 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -329,6 +329,9 @@ impl Display for CompileError<'_> {
+         f,
+         "starred arguments may not be used outside mapped dependencies",
+       ),
++      NegationOperatorWithoutListsSetting => {
++        write!(f, "negation operator requires `set lists`")
++      }
+       NonComparisonConditionWithoutListsSetting => {
+         write!(
+           f,
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index 64b523a4..361dd772 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -113,6 +113,7 @@ pub(crate) enum CompileErrorKind<'src> {
+   MixedLeadingWhitespace {
+     whitespace: &'src str,
+   },
++  NegationOperatorWithoutListsSetting,
+   NoCdAndWorkingDirectoryAttribute {
+     recipe: &'src str,
+   },
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index 589a5a43..eba88a9b 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -488,6 +488,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+         }
+         Ok(values.into())
+       }
++      Expression::Not { operand } => Ok((!self.evaluate_value(operand)?.is_truthy()).into()),
+       Expression::Or { lhs, rhs } => {
+         let lhs = self.evaluate_value(lhs)?;
+         if lhs.is_truthy() {
+diff --git a/src/expression.rs b/src/expression.rs
+index 33de1073..8f283dfb 100644
+--- a/src/expression.rs
++++ b/src/expression.rs
+@@ -54,6 +54,8 @@ pub(crate) enum Expression<'src> {
+   },
+   /// `[a, b, c]`
+   List { elements: Vec<Expression<'src>> },
++  /// `!operand`
++  Not { operand: Box<Self> },
+   /// `lhs || rhs`
+   Or { lhs: Box<Self>, rhs: Box<Self> },
+   /// `"string_literal"` or `'string_literal'`
+@@ -124,6 +126,7 @@ impl Display for Expression<'_> {
+         }
+         write!(f, "]")
+       }
++      Self::Not { operand } => write!(f, "!{operand}"),
+       Self::Or { lhs, rhs } => write!(f, "{lhs} || {rhs}"),
+       Self::StringLiteral { string_literal } => write!(f, "{string_literal}"),
+       Self::Variable { name } => write!(f, "{name}"),
+@@ -220,6 +223,12 @@ impl Serialize for Expression<'_> {
+         }
+         seq.end()
+       }
++      Self::Not { operand } => {
++        let mut seq = serializer.serialize_seq(None)?;
++        seq.serialize_element("not")?;
++        seq.serialize_element(operand)?;
++        seq.end()
++      }
+       Self::Or { lhs, rhs } => {
+         let mut seq = serializer.serialize_seq(None)?;
+         seq.serialize_element("or")?;
+diff --git a/src/lexer.rs b/src/lexer.rs
+index 764f1eb5..ee9a142e 100644
+--- a/src/lexer.rs
++++ b/src/lexer.rs
+@@ -471,7 +471,7 @@ impl<'src> Lexer<'src> {
+     match start {
+       ' ' | '\t' => self.lex_whitespace(),
+       '!' if self.rest().starts_with("!include") => Err(self.error(Include)),
+-      '!' => self.lex_choices('!', &[('=', BangEquals), ('~', BangTilde)], None),
++      '!' => self.lex_choices('!', &[('=', BangEquals), ('~', BangTilde)], Some(Bang)),
+       '#' => self.lex_comment(),
+       '$' => self.lex_single(Dollar),
+       '&' => self.lex_digraph('&', '&', AmpersandAmpersand),
+@@ -1024,6 +1024,7 @@ mod tests {
+       AmpersandAmpersand => "&&",
+       Asterisk => "*",
+       At => "@",
++      Bang => "!",
+       BangEquals => "!=",
+       BangTilde => "!~",
+       BarBar => "||",
+@@ -1180,6 +1181,12 @@ mod tests {
+     tokens: (EqualsEquals),
+   }
+ 
++  test! {
++    name:   bang,
++    text:   "!",
++    tokens: (Bang),
++  }
++
+   test! {
+     name:   bang_equals,
+     text:   "!=",
+@@ -2494,18 +2501,6 @@ mod tests {
+     },
+   }
+ 
+-  error! {
+-    name:   bang_eof,
+-    input:  "!",
+-    offset: 1,
+-    line:   0,
+-    column: 1,
+-    width:  0,
+-    kind:   UnexpectedEndOfToken {
+-      expected: vec!['=', '~'],
+-    },
+-  }
+-
+   error! {
+     name:   unclosed_parenthesis_in_interpolation,
+     input:  "a:\n echo {{foo(}}",
+diff --git a/src/list_feature.rs b/src/list_feature.rs
+index 3a0fb0e8..9d316f84 100644
+--- a/src/list_feature.rs
++++ b/src/list_feature.rs
+@@ -5,6 +5,7 @@ pub(crate) enum ListFeature {
+   ComparisonOperator,
+   ListLiteral,
+   LogicalOperator,
++  NegationOperator,
+   NonComparisonCondition,
+ }
+ 
+@@ -14,6 +15,7 @@ impl ListFeature {
+       Self::ComparisonOperator => CompileErrorKind::ComparisonOperatorWithoutListsSetting,
+       Self::ListLiteral => CompileErrorKind::ListLiteralWithoutListsSetting,
+       Self::LogicalOperator => CompileErrorKind::LogicalOperatorWithoutListsSetting,
++      Self::NegationOperator => CompileErrorKind::NegationOperatorWithoutListsSetting,
+       Self::NonComparisonCondition => CompileErrorKind::NonComparisonConditionWithoutListsSetting,
+     }
+   }
+diff --git a/src/node.rs b/src/node.rs
+index c4634d6e..3d928686 100644
+--- a/src/node.rs
++++ b/src/node.rs
+@@ -171,6 +171,7 @@ impl<'src> Node<'src> for Expression<'src> {
+         }
+         tree
+       }
++      Self::Not { operand } => Tree::atom("!").push(operand.tree()),
+       Self::Or { lhs, rhs } => Tree::atom("||").push(lhs.tree()).push(rhs.tree()),
+       Self::StringLiteral {
+         string_literal: StringLiteral { cooked, .. },
+diff --git a/src/parser.rs b/src/parser.rs
+index 5c6e9b10..2e231ee4 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -896,7 +896,12 @@ impl<'run, 'src> Parser<'run, 'src> {
+ 
+   /// Parse a value, e.g. `(bar)`
+   fn parse_value(&mut self) -> CompileResult<'src, Expression<'src>> {
+-    if self.next_is(StringToken) || self.next_is_shell_expanded_string() {
++    if let Some(token) = self.accept(Bang)? {
++      self.list_feature(ListFeature::NegationOperator, token);
++      Ok(Expression::Not {
++        operand: self.parse_value()?.into(),
++      })
++    } else if self.next_is(StringToken) || self.next_is_shell_expanded_string() {
+       Ok(Expression::StringLiteral {
+         string_literal: self.parse_string_literal()?,
+       })
+@@ -2871,6 +2876,24 @@ mod tests {
+     tree: (justfile (assignment a (|| (&& (== b c) (== d e)) (== f g)))),
+   }
+ 
++  test! {
++    name: negation,
++    text: "a := !b",
++    tree: (justfile (assignment a (! b))),
++  }
++
++  test! {
++    name: negation_binds_tighter_than_comparison,
++    text: "a := !b == c",
++    tree: (justfile (assignment a (== (! b) c))),
++  }
++
++  test! {
++    name: double_negation,
++    text: "a := !!b",
++    tree: (justfile (assignment a (! (! b)))),
++  }
++
+   test! {
+     name: import,
+     text: "import \"some/file/path.txt\"     \n",
+@@ -3003,6 +3026,7 @@ mod tests {
+     kind:   UnexpectedToken {
+       expected: vec![
+         Backtick,
++        Bang,
+         BracketL,
+         Identifier,
+         ParenL,
+@@ -3022,6 +3046,7 @@ mod tests {
+     kind:   UnexpectedToken {
+       expected: vec![
+         Backtick,
++        Bang,
+         BracketL,
+         Identifier,
+         ParenL,
+@@ -3077,6 +3102,7 @@ mod tests {
+     kind: UnexpectedToken{
+       expected: vec![
+         Backtick,
++        Bang,
+         BracketL,
+         Identifier,
+         ParenL,
+@@ -3161,6 +3187,7 @@ mod tests {
+     kind:   UnexpectedToken {
+       expected: vec![
+         Backtick,
++        Bang,
+         BracketL,
+         Identifier,
+         ParenL,
+@@ -3181,6 +3208,7 @@ mod tests {
+     kind:   UnexpectedToken {
+       expected: vec![
+         Backtick,
++        Bang,
+         BracketL,
+         BracketR,
+         Identifier,
+diff --git a/src/references.rs b/src/references.rs
+index aa54edbf..91282997 100644
+--- a/src/references.rs
++++ b/src/references.rs
+@@ -68,6 +68,9 @@ impl<'src> Iterator for References<'_, 'src> {
+             self.stack.push(element);
+           }
+         }
++        Expression::Not { operand } => {
++          self.stack.push(operand);
++        }
+         Expression::Variable { name, .. } => return Some(Reference::Variable(*name)),
+       }
+     }
+diff --git a/src/token_kind.rs b/src/token_kind.rs
+index 2515412c..cd222aac 100644
+--- a/src/token_kind.rs
++++ b/src/token_kind.rs
+@@ -6,6 +6,7 @@ pub(crate) enum TokenKind {
+   Asterisk,
+   At,
+   Backtick,
++  Bang,
+   BangEquals,
+   BangTilde,
+   BarBar,
+@@ -55,6 +56,7 @@ impl Display for TokenKind {
+         Asterisk => "'*'",
+         At => "'@'",
+         Backtick => "backtick",
++        Bang => "'!'",
+         BangEquals => "'!='",
+         BangTilde => "'!~'",
+         BarBar => "'||'",
+diff --git a/src/tree.rs b/src/tree.rs
+index 5327e6a5..9a02e7e6 100644
+--- a/src/tree.rs
++++ b/src/tree.rs
+@@ -47,6 +47,10 @@ macro_rules! tree {
+   { != } => {
+     $crate::tree::Tree::atom("!=")
+   };
++
++  { ! } => {
++    $crate::tree::Tree::atom("!")
++  };
+ }
+ 
+ /// A `Tree` is either…

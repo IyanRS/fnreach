@@ -1,0 +1,117 @@
+diff --git a/src/arguments.rs b/src/arguments.rs
+index 209d07d9..8d4bf786 100644
+--- a/src/arguments.rs
++++ b/src/arguments.rs
+@@ -360,11 +360,11 @@ pub(crate) struct Subcommand {
+   pub(crate) choose: bool,
+   #[arg(
+     conflicts_with = "arguments",
+-    help = "Clear recipe cache, optionally restricted to recipes whose path begins with <PATH>",
++    help = "Clear recipe cache, optionally restricted to recipes whose path begins with <RECIPE_PATH>",
+     help_heading = Self::HEADING,
+     long,
+     num_args = 0..,
+-    value_name = "PATH",
++    value_name = "RECIPE_PATH",
+   )]
+   pub(crate) clean: Option<Vec<String>>,
+   #[arg(
+@@ -462,12 +462,12 @@ pub(crate) struct Subcommand {
+   #[arg(
+     add = ArgValueCompleter::new(Completer::complete_recipe),
+     conflicts_with = "arguments",
+-    help = "Show recipe at <PATH>",
++    help = "Show recipe at <RECIPE_PATH>",
+     help_heading = Self::HEADING,
+     long,
+     num_args = 1..,
+     short = 's',
+-    value_name = "PATH",
++    value_name = "RECIPE_PATH",
+   )]
+   pub(crate) show: Option<Vec<String>>,
+   #[arg(
+@@ -479,11 +479,11 @@ pub(crate) struct Subcommand {
+   #[arg(
+     add = ArgValueCompleter::new(Completer::complete_recipe),
+     conflicts_with = "arguments",
+-    help = "Print recipe usage information",
++    help = "Print usage information for recipe at <RECIPE_PATH>",
+     help_heading = Self::HEADING,
+     long,
+     num_args = 1..,
+-    value_name = "PATH",
++    value_name = "RECIPE_PATH",
+   )]
+   pub(crate) usage: Option<Vec<String>>,
+   #[arg(
+diff --git a/src/error.rs b/src/error.rs
+index 49f6302a..15ccc9ef 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -228,6 +228,9 @@ pub(crate) enum Error<'src> {
+     recipe: Modulepath,
+     modules: BTreeSet<Modulepath>,
+   },
++  RecipeRequired {
++    subcommand: &'static str,
++  },
+   RecursionLimit {
+     last: Name<'src>,
+   },
+@@ -894,6 +897,9 @@ impl ColorDisplay for Error<'_> {
+           List::and_ticked(modules)
+         )?;
+       }
++      RecipeRequired { subcommand } => {
++        write!(f, "`--{subcommand}` requires recipe")?;
++      }
+       RecursionLimit { last } => write!(
+         f,
+         "maximum recursion depth of {RECURSION_LIMIT} exceeded while calling function {last}"
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index 138ca2d4..91d7263b 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -898,7 +898,7 @@ impl Subcommand {
+   }
+ 
+   fn show<'src>(config: &Config, module: &Justfile<'src>, path: &Modulepath) -> RunResult<'src> {
+-    let (alias, recipe) = Self::resolve_path(module, path)?;
++    let (alias, recipe) = Self::resolve_path(module, path, "show")?;
+ 
+     if let Some(alias) = alias {
+       println!("{alias}");
+@@ -950,7 +950,7 @@ impl Subcommand {
+   }
+ 
+   fn usage<'src>(config: &Config, module: &Justfile<'src>, path: &Modulepath) -> RunResult<'src> {
+-    let (alias, recipe) = Self::resolve_path(module, path)?;
++    let (alias, recipe) = Self::resolve_path(module, path, "usage")?;
+ 
+     if let Some(alias) = alias {
+       println!("{alias}");
+@@ -972,8 +972,13 @@ impl Subcommand {
+   fn resolve_path<'src, 'run>(
+     mut module: &'run Justfile<'src>,
+     path: &Modulepath,
++    subcommand: &'static str,
+   ) -> RunResult<'src, (Option<&'run RecipeAlias<'src>>, &'run Recipe<'src>)> {
+-    for name in &path.components[0..path.components.len() - 1] {
++    let Some((name, ancestors)) = path.components.split_last() else {
++      return Err(Error::RecipeRequired { subcommand });
++    };
++
++    for name in ancestors {
+       if let Some(submodule) = module.modules.get(name) {
+         module = submodule;
+       } else if module.absent_modules.contains(name) {
+@@ -987,8 +992,6 @@ impl Subcommand {
+       }
+     }
+ 
+-    let name = path.components.last().unwrap();
+-
+     if let Some(alias) = module.recipe_alias(name) {
+       Ok((Some(alias), &alias.target))
+     } else if let Some(recipe) = module.recipe(name) {

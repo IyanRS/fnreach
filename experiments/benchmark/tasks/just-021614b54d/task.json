@@ -1,0 +1,18 @@
+{
+  "id": "just-021614b54d",
+  "repo": "casey/just",
+  "commit": "021614b54d0004d7893efbb2a4c3f8ef2801fe7c",
+  "parent": "ae542336a2c41ed31005a67fe49c27545164904f",
+  "date": "2026-06-16",
+  "title": "Do not export empty lists",
+  "pr": 3424,
+  "src_files": [
+    "src/command_ext.rs"
+  ],
+  "test_files": [
+    "tests/lists.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

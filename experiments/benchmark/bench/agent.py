@@ -1,0 +1,141 @@
+"""One run: a task, an arm, a sample index and a model. The loop is the same for every arm.
+
+History is append-only: assistant content goes back unchanged (thinking blocks included), and
+there is no context editing or compaction, so context strategy is a property of the arm.
+"""
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import asdict
+from pathlib import Path
+
+from .common import WORK, kill_agent_processes, load_json, make_workspace, rmtree, save_json
+from .grade import agent_patch, grade
+from .models import Usage, cost
+from .tools import ARMS, Toolbox, preload_text
+
+SYSTEM = """\
+You are a software engineer working in a checkout of the `just` command runner, a Rust project. \
+The repository root is your working directory; use the tools to explore it, edit files and run \
+cargo. Implement the change the user describes so that the acceptance tests pass without \
+breaking other tests. You work alone: nobody will answer questions. When the change is \
+complete, reply with a short summary and stop calling tools."""
+
+BUDGET = {"max_turns": 80, "max_input_tokens": 3_000_000, "max_seconds": 45 * 60}
+
+
+def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, worker: int = 0,
+            budget: dict | None = None, keep_workspace: bool = False) -> dict:
+    """`make_model(ws, task_dir, arm)` returns the model for this run (scripted models need the
+    workspace; API models ignore it)."""
+    budget = {**BUDGET, **(budget or {})}
+    task_dir = Path(__file__).resolve().parent.parent / "tasks" / task_id
+    task = load_json(task_dir / "task.json")
+    run_id = f"{task_id}.{arm}.{sample}"
+    kill_agent_processes()
+    ws = make_workspace(task["parent"], WORK / f"ws-{worker}")
+    target = WORK / f"target-{worker}"
+    box = Toolbox(ws, arm, target)
+    model = make_model(ws, task_dir, arm)
+
+    pre = preload_text(ws, arm)
+    system = SYSTEM + ("\n\n" + pre if pre else "")
+    tools = ARMS[arm]["tools"]
+    statement = (task_dir / "statement.md").read_text(encoding="utf-8")
+    messages: list = [{"role": "user", "content": statement}]
+
+    log_path = out_dir / "transcripts" / f"{run_id}.jsonl"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log = log_path.open("w", encoding="utf-8")
+    log.write(json.dumps({"kind": "start", "run": run_id, "model": model.model, "arm": arm,
+                          "system_chars": len(system), "preload_chars": len(pre or ""),
+                          "tools": [t["name"] for t in tools], "budget": budget}) + "\n")
+
+    total = Usage()
+    calls: dict[str, int] = {}
+    read_files: list[str] = []
+    first_gold_read = None
+    gold = set(task["src_files"])
+    t0 = time.time()
+    outcome = "turn_limit"
+    turns = 0
+    for turns in range(1, budget["max_turns"] + 1):
+        if total.total_input() > budget["max_input_tokens"]:
+            outcome = "token_limit"
+            break
+        if time.time() - t0 > budget["max_seconds"]:
+            outcome = "time_limit"
+            break
+        tt = time.time()
+        turn = model.turn(system, tools, messages)
+        total.add(turn.usage)
+        messages.append({"role": "assistant", "content": turn.content})
+        entry = {"kind": "turn", "turn": turns, "seconds": round(time.time() - tt, 2),
+                 "stop_reason": turn.stop_reason, "usage": asdict(turn.usage), "blocks": turn.blocks,
+                 "raw": turn.raw}
+        uses = [b for b in turn.blocks if b.get("type") == "tool_use"]
+        if turn.stop_reason == "refusal":
+            log.write(json.dumps(entry, default=str) + "\n")
+            outcome = "refusal"
+            break
+        if turn.stop_reason == "end_turn" and not uses:
+            log.write(json.dumps(entry, default=str) + "\n")
+            outcome = "finished"
+            break
+        if turn.stop_reason == "pause_turn":
+            log.write(json.dumps(entry, default=str) + "\n")
+            continue
+        results = []
+        for b in uses:
+            name, inp = b["name"], b.get("input")
+            calls[name] = calls.get(name, 0) + 1
+            if turn.stop_reason == "max_tokens":
+                text, err = "error: your output hit the token limit, so this call was not run", True
+            else:
+                text, err = box.call(name, inp)
+            if name == "read_file" and not err:
+                p = inp["path"].replace("\\", "/").removeprefix("./")
+                read_files.append(p)
+                if first_gold_read is None and p in gold:
+                    first_gold_read = turns
+            results.append({"type": "tool_result", "tool_use_id": b["id"], "content": text, **({"is_error": True} if err else {})})
+        entry["tool_results"] = [{"id": r["tool_use_id"], "is_error": r.get("is_error", False),
+                                  "chars": len(r["content"]), "content": r["content"]} for r in results]
+        log.write(json.dumps(entry, default=str) + "\n")
+        if not results:
+            # max_tokens without a tool call: let the model continue
+            messages.append({"role": "user", "content": "(Your previous reply hit the output limit. Continue.)"})
+        else:
+            messages.append({"role": "user", "content": results})
+    agent_seconds = time.time() - t0
+
+    patch = agent_patch(ws)
+    (out_dir / "patches").mkdir(parents=True, exist_ok=True)
+    (out_dir / "patches" / f"{run_id}.patch").write_text(patch, encoding="utf-8", newline="\n")
+    g = grade(ws, task_dir, target)
+    edited_src = {f for f in g.get("changed", []) if not f.startswith("tests/")}
+    hit = edited_src & gold
+    result = {
+        "run": run_id, "task": task_id, "arm": arm, "sample": sample, "model": model.model,
+        "effort": getattr(model, "effort", None), "stratum": task["stratum"],
+        "outcome": outcome, "resolved": g["resolved"], "built": g.get("built"),
+        "f2p_passed": g.get("f2p_passed"), "f2p_total": g.get("f2p_total"), "p2p_failed": g.get("p2p_failed"),
+        "p2p_failed_names": g.get("p2p_failed_names", []),
+        "turns": turns, "tool_calls": calls,
+        "usage": asdict(total), "cost_usd": round(cost(model.model, total), 4),
+        "agent_seconds": round(agent_seconds), "grade_seconds": g.get("grade_seconds"),
+        "preload_chars": len(pre or ""), "source_chars_read": box.bytes_read,
+        "files_read": sorted(set(read_files)), "files_edited": sorted(edited_src),
+        "gold_recall": round(len(hit) / len(gold), 3) if gold else None,
+        "gold_precision": round(len(hit) / len(edited_src), 3) if edited_src else None,
+        "first_gold_read_turn": first_gold_read,
+        "grade_error": g.get("grade_error"),
+    }
+    log.write(json.dumps({"kind": "result", **result}) + "\n")
+    log.close()
+    with (out_dir / "results.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps(result) + "\n")
+    if not keep_workspace:
+        rmtree(ws)
+    return result

@@ -1,0 +1,18 @@
+{
+  "id": "just-a6bc306dea",
+  "repo": "casey/just",
+  "commit": "a6bc306dea12a00980fbf834560d786c690806e0",
+  "parent": "a1951a5ff7626f2dca436cd13cfd99cea7a84ca7",
+  "date": "2026-10-14",
+  "title": "Pass justfile to default chooser via environment variable",
+  "pr": 3742,
+  "src_files": [
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/choose.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

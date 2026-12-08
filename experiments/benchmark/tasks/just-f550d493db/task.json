@@ -1,0 +1,21 @@
+{
+  "id": "just-f550d493db",
+  "repo": "casey/just",
+  "commit": "f550d493db7735cf7ec61b416949284910e0f7d0",
+  "parent": "670766cfde62c093f3ee10c252b655c01f99889b",
+  "date": "2026-07-13",
+  "title": "Add `len()` function",
+  "pr": 3663,
+  "src_files": [
+    "src/function.rs",
+    "src/value.rs"
+  ],
+  "test_files": [
+    "tests/lists.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

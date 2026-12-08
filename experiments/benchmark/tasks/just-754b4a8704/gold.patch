@@ -1,0 +1,20 @@
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index f213c2ec..fc7f7093 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -1012,6 +1012,7 @@ impl Subcommand {
+       | Self::Dump { .. }
+       | Self::Edit
+       | Self::Format
++      | Self::Groups
+       | Self::Init
+       | Self::Man
+       | Self::Summary
+@@ -1021,7 +1022,6 @@ impl Subcommand {
+       | Self::Command { .. }
+       | Self::Completions { .. }
+       | Self::Evaluate { .. }
+-      | Self::Groups
+       | Self::List { .. }
+       | Self::Request { .. }
+       | Self::Run { .. }

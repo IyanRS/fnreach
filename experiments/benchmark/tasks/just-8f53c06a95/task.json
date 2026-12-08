@@ -1,0 +1,20 @@
+{
+  "id": "just-8f53c06a95",
+  "repo": "casey/just",
+  "commit": "8f53c06a950aef7906295589fe87357e88f040f6",
+  "parent": "1315447309a6362c039e17368dabe1f197396da5",
+  "date": "2026-06-14",
+  "title": "`assert(condition)` evaluates to `condition`",
+  "pr": 3405,
+  "src_files": [
+    "src/evaluator.rs"
+  ],
+  "test_files": [
+    "tests/assertions.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "1",
+  "status": "candidate"
+}

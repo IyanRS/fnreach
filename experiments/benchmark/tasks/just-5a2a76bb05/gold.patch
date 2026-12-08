@@ -1,0 +1,438 @@
+diff --git a/README.md b/README.md
+index 7b1a32e4..76c2e6d9 100644
+--- a/README.md
++++ b/README.md
+@@ -2442,20 +2442,60 @@ for details.
+ 
+ #### Style
+ 
+-- `style(name)`<sup>1.37.0</sup> - Return a named terminal display attribute
+-  escape sequence used by `just`. Unlike terminal display attribute escape
+-  sequence constants, which contain standard colors and styles, `style(name)`
+-  returns an escape sequence used by `just` itself, and can be used to make
+-  recipe output match `just`'s own output.
++- `style(styles)`<sup>1.37.0</sup> - Return a terminal escape sequence
++  combining the named styles in `styles`.
+ 
+-  Recognized values for `name` are `'command'`, for echoed recipe lines,
+-  `error`, and `warning`.
++  The styles supported by version 1.37.0 and later can be used to duplicate
++  `just`'s own styles:
+ 
+-  For example, to style an error message:
++  - `command`: echoed recipe lines
++  - `error`: errors
++  - `warning`: warnings
++
++  Additional styles supported by <sup>master</sup>master and later include
++  colors:
++
++  - `black`
++  - `blue`
++  - `cyan`
++  - `green`
++  - `magenta`
++  - `red`
++  - `white`
++  - `yellow`
++
++  Which color foreground text, and come in explicit foreground variants
++  prefixed with `fg:`, as well as background variants prefixed with `bg:`.
++
++  As well as other display properties:
++
++  - `blink`
++  - `bold`
++  - `dim`
++  - `hidden`
++  - `italic`
++  - `reverse`
++  - `strikethrough`
++  - `underline`
++
++  `styles` may be a list of styles, in which case all listed styles are
++  combined to produce the final escape sequence.
++
++  Note that the escape sequence returned by `style(styles)` are prefixes. You
++  can use the `NORMAL` constant to reset the style after use:
++
++  ```just
++  error message:
++    echo '{{style("error") + message + NORMAL}}'
++  ```
++
++- `style(styles, text)`<sup>master</sup> Style `text` with `styles` as in the
++  one-argument form. The style is reset automatically, so use of `NORMAL` to
++  reset the terminal is not needed:
+ 
+   ```just
+-  scary:
+-    @echo '{{ style("error") }}OH NO{{ NORMAL }}'
++  error message:
++    echo '{{style("error", message)}}'
+   ```
+ 
+ ##### User Directories
+diff --git a/src/cache.rs b/src/cache.rs
+index 52f3a81e..6dbdc14b 100644
+--- a/src/cache.rs
++++ b/src/cache.rs
+@@ -97,8 +97,8 @@ impl Cache {
+   ) -> RunResult<'static, BTreeMap<String, blake3::Hash>> {
+     let mut inputs = BTreeMap::new();
+ 
+-    for input in value.elements() {
+-      let path = working_directory.join(input);
++    for input in value {
++      let path = working_directory.join(&input);
+ 
+       let metadata = match fs::metadata(&path) {
+         Ok(metadata) => metadata,
+@@ -121,7 +121,7 @@ impl Cache {
+           path: path.clone(),
+         })?;
+ 
+-      inputs.insert(input.into(), hasher.finalize());
++      inputs.insert(input, hasher.finalize());
+     }
+ 
+     Ok(inputs)
+diff --git a/src/color.rs b/src/color.rs
+index 84f4739d..631b9dc7 100644
+--- a/src/color.rs
++++ b/src/color.rs
+@@ -29,6 +29,7 @@ impl Color {
+     self.restyle(Style::new().fg(Purple))
+   }
+ 
++  #[cfg(test)]
+   pub(crate) fn always() -> Self {
+     Self {
+       use_color: UseColor::Always,
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index 3f8d1a53..e6ffc8da 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -414,6 +414,15 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+         };
+         f(context!(), &a, b.as_deref())
+       }
++      Function::BinaryOptValueStr(f) => {
++        let a = self.evaluate_value(&arguments[0])?;
++        let b = if arguments.len() > 1 {
++          Some(self.evaluate_string(&arguments[1], StringContext::Function(name))?)
++        } else {
++          None
++        };
++        f(context!(), &a, b.as_deref()).map(Value::from)
++      }
+       Function::BinaryOptValueStrToValue(f) => {
+         let a = self.evaluate_value(&arguments[0])?;
+         let b = if arguments.len() > 1 {
+@@ -752,7 +761,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+         argument.clone()
+       };
+ 
+-      for element in value.elements() {
++      for element in &value {
+         parameter.check_pattern_match(recipe, element)?;
+       }
+ 
+diff --git a/src/function.rs b/src/function.rs
+index 02f8654e..5d99f51f 100644
+--- a/src/function.rs
++++ b/src/function.rs
+@@ -17,6 +17,7 @@ pub(crate) enum Function {
+   UnaryToValue(fn(Context, &str) -> ValueResult),
+   Binary(fn(Context, &str, &str) -> StringResult),
+   BinaryOptToValue(fn(Context, &str, Option<&str>) -> ValueResult),
++  BinaryOptValueStr(fn(Context, &Value, Option<&str>) -> StringResult),
+   BinaryOptValueStrToValue(fn(Context, &Value, Option<&str>) -> ValueResult),
+   BinaryPlus(fn(Context, &str, &str, &[String]) -> StringResult),
+   BinaryStrValue(fn(Context, &str, &Value) -> ValueResult),
+@@ -33,7 +34,10 @@ impl Function {
+     match self {
+       Nullary(_) | ValueNullary(_) => 0..=0,
+       Unary(_) | ValueUnary(_) | UnaryMap(_) | UnaryToValue(_) => 1..=1,
+-      ValueBinaryOpt(_) | BinaryOptToValue(_) | BinaryOptValueStrToValue(_) => 1..=2,
++      ValueBinaryOpt(_)
++      | BinaryOptToValue(_)
++      | BinaryOptValueStrToValue(_)
++      | BinaryOptValueStr(_) => 1..=2,
+       UnaryPlus(_) => 1..=usize::MAX,
+       Binary(_) | BinaryStrValue(_) | ValueBinary(_) | BinaryToValue(_) => 2..=2,
+       BinaryPlus(_) => 2..=usize::MAX,
+@@ -126,7 +130,7 @@ pub(crate) fn get(name: &str) -> Option<Function> {
+     "source_directory" => Nullary(source_directory),
+     "source_file" => Nullary(source_file),
+     "split" => BinaryOptToValue(split),
+-    "style" => Unary(style),
++    "style" => BinaryOptValueStr(style),
+     "titlecase" => Unary(titlecase),
+     "trim" => Unary(trim),
+     "trim_end" => Unary(trim_end),
+@@ -323,7 +327,7 @@ fn encode_uri_component(_context: Context, s: &str) -> StringResult {
+ }
+ 
+ fn env(context: Context, keys: &Value, default: Option<&Value>) -> ValueResult {
+-  for key in keys.elements() {
++  for key in keys {
+     if let Some(value) = context.execution_context.dotenv.get(key) {
+       return Ok(value.into());
+     }
+@@ -702,18 +706,63 @@ fn split(_context: Context, s: &str, separator: Option<&str>) -> ValueResult {
+   })
+ }
+ 
+-fn style(context: Context, s: &str) -> StringResult {
+-  match s {
+-    "command" => Ok(
+-      Color::always()
+-        .command(context.execution_context.config.command_color)
+-        .prefix()
+-        .to_string(),
+-    ),
+-    "error" => Ok(Color::always().error().prefix().to_string()),
+-    "warning" => Ok(Color::always().warning().prefix().to_string()),
+-    _ => Err(format!("unknown style: `{s}`")),
++fn style(context: Context, styles: &Value, text: Option<&str>) -> StringResult {
++  use nu_ansi_term::Color::*;
++
++  let mut style = Style::new();
++
++  for token in styles {
++    match token.as_str() {
++      // foreground
++      "fg:black" | "black" => style.fg(Black),
++      "fg:blue" | "blue" => style.fg(Blue),
++      "fg:cyan" | "cyan" => style.fg(Cyan),
++      "fg:green" | "green" => style.fg(Green),
++      "fg:magenta" | "magenta" => style.fg(Magenta),
++      "fg:red" | "red" => style.fg(Red),
++      "fg:white" | "white" => style.fg(White),
++      "fg:yellow" | "yellow" => style.fg(Yellow),
++      // background
++      "bg:black" => style.bg(Black),
++      "bg:blue" => style.bg(Blue),
++      "bg:cyan" => style.bg(Cyan),
++      "bg:green" => style.bg(Green),
++      "bg:magenta" => style.bg(Magenta),
++      "bg:red" => style.bg(Red),
++      "bg:white" => style.bg(White),
++      "bg:yellow" => style.bg(Yellow),
++      // properties
++      "blink" => style.blink(),
++      "bold" => style.bold(),
++      "dim" => style.dimmed(),
++      "hidden" => style.hidden(),
++      "italic" => style.italic(),
++      "reverse" => style.reverse(),
++      "strikethrough" => style.strikethrough(),
++      "underline" => style.underline(),
++      // roles
++      "command" => {
++        if let Some(color) = context.execution_context.config.command_color {
++          style.fg(color);
++        }
++        style.bold();
++      }
++      "error" => {
++        style.fg(Red);
++        style.bold();
++      }
++      "warning" => {
++        style.fg(Yellow);
++        style.bold();
++      }
++      _ => return Err(format!("invalid style: `{token}`")),
++    }
+   }
++
++  Ok(match text {
++    Some(text) => style.paint(text),
++    None => style.prefix(),
++  })
+ }
+ 
+ fn titlecase(_context: Context, s: &str) -> StringResult {
+diff --git a/src/invocation_parser.rs b/src/invocation_parser.rs
+index fe8d5cc0..905b82ff 100644
+--- a/src/invocation_parser.rs
++++ b/src/invocation_parser.rs
+@@ -241,7 +241,7 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+         continue;
+       }
+ 
+-      for element in group.elements() {
++      for element in group {
+         parameter.check_pattern_match(recipe, element)?;
+       }
+     }
+diff --git a/src/justfile.rs b/src/justfile.rs
+index 630b6b7f..2eb1efcf 100644
+--- a/src/justfile.rs
++++ b/src/justfile.rs
+@@ -574,7 +574,7 @@ impl<'src> Justfile<'src> {
+       }
+ 
+       if let Some(star) = dependency.star() {
+-        for element in grouped[star].elements().to_vec() {
++        for element in &grouped[star] {
+           let mut arguments = grouped.clone();
+           arguments[star] = element.into();
+           evaluated.push((&dependency.recipe, arguments));
+diff --git a/src/lib.rs b/src/lib.rs
+index b0ef6467..73131ec1 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -113,6 +113,7 @@ pub(crate) use {
+     string_kind::StringKind,
+     string_literal::StringLiteral,
+     string_state::StringState,
++    style::Style,
+     subcommand::Subcommand,
+     suggestion::Suggestion,
+     switch::Switch,
+@@ -323,6 +324,7 @@ mod string_delimiter;
+ mod string_kind;
+ mod string_literal;
+ mod string_state;
++mod style;
+ mod subcommand;
+ mod suggestion;
+ mod switch;
+diff --git a/src/load_dotenv.rs b/src/load_dotenv.rs
+index 24bbadc3..f56e3af3 100644
+--- a/src/load_dotenv.rs
++++ b/src/load_dotenv.rs
+@@ -52,7 +52,7 @@ pub(crate) fn load_dotenv(
+   let mut dotenv = BTreeMap::new();
+   let mut found = false;
+ 
+-  for path in paths.elements() {
++  for path in paths {
+     let path = working_directory.join(path);
+     if let Some(map) = load_from_file(&path, settings)? {
+       dotenv.extend(map);
+@@ -71,7 +71,7 @@ pub(crate) fn load_dotenv(
+   };
+ 
+   for directory in working_directory.ancestors() {
+-    for filename in filenames.elements() {
++    for filename in &filenames {
+       if let Some(map) = load_from_file(&directory.join(filename), settings)? {
+         dotenv.extend(map);
+         found = true;
+diff --git a/src/style.rs b/src/style.rs
+new file mode 100644
+index 00000000..53ec26cb
+--- /dev/null
++++ b/src/style.rs
+@@ -0,0 +1,58 @@
++use nu_ansi_term::Color;
++
++#[derive(Default)]
++pub(crate) struct Style(nu_ansi_term::Style);
++
++impl Style {
++  pub(crate) fn bg(&mut self, color: Color) {
++    self.0 = self.0.on(color);
++  }
++
++  pub(crate) fn blink(&mut self) {
++    self.0 = self.0.blink();
++  }
++
++  pub(crate) fn bold(&mut self) {
++    self.0 = self.0.bold();
++  }
++
++  pub(crate) fn dimmed(&mut self) {
++    self.0 = self.0.dimmed();
++  }
++
++  pub(crate) fn fg(&mut self, color: Color) {
++    self.0 = self.0.fg(color);
++  }
++
++  pub(crate) fn hidden(&mut self) {
++    self.0 = self.0.hidden();
++  }
++
++  pub(crate) fn italic(&mut self) {
++    self.0 = self.0.italic();
++  }
++
++  pub(crate) fn new() -> Self {
++    Self::default()
++  }
++
++  pub(crate) fn paint(&self, text: &str) -> String {
++    self.0.paint(text).to_string()
++  }
++
++  pub(crate) fn prefix(&self) -> String {
++    self.0.prefix().to_string()
++  }
++
++  pub(crate) fn reverse(&mut self) {
++    self.0 = self.0.reverse();
++  }
++
++  pub(crate) fn strikethrough(&mut self) {
++    self.0 = self.0.strikethrough();
++  }
++
++  pub(crate) fn underline(&mut self) {
++    self.0 = self.0.underline();
++  }
++}
+diff --git a/src/value.rs b/src/value.rs
+index 3db71f71..55654b3d 100644
+--- a/src/value.rs
++++ b/src/value.rs
+@@ -68,6 +68,10 @@ impl Value {
+   pub(crate) fn is_truthy(&self) -> bool {
+     !self.elements.is_empty()
+   }
++
++  pub(crate) fn iter(&self) -> slice::Iter<String> {
++    self.elements.iter()
++  }
+ }
+ 
+ impl ColorDisplay for Value {
+@@ -77,7 +81,7 @@ impl ColorDisplay for Value {
+     } else {
+       write!(f, "[")?;
+ 
+-      for (i, element) in self.elements.iter().enumerate() {
++      for (i, element) in self.iter().enumerate() {
+         if i > 0 {
+           write!(f, ", ")?;
+         }
+@@ -136,6 +140,24 @@ impl FromIterator<String> for Value {
+   }
+ }
+ 
++impl<'a> IntoIterator for &'a Value {
++  type Item = &'a String;
++  type IntoIter = slice::Iter<'a, String>;
++
++  fn into_iter(self) -> Self::IntoIter {
++    self.elements.iter()
++  }
++}
++
++impl IntoIterator for Value {
++  type Item = String;
++  type IntoIter = vec::IntoIter<String>;
++
++  fn into_iter(self) -> Self::IntoIter {
++    self.elements.into_iter()
++  }
++}
++
+ #[cfg(test)]
+ mod tests {
+   use super::*;

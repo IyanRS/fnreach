@@ -1,0 +1,24 @@
+{
+  "id": "just-addfe15c2a",
+  "repo": "casey/just",
+  "commit": "addfe15c2ada566d6ace97422fe6b7932db006bb",
+  "parent": "c3dc9534c33908f20ab7369106f696f949f22bc1",
+  "date": "2026-06-08",
+  "title": "Improve absent optional module error messages",
+  "pr": 3357,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/completer.rs",
+    "src/error.rs",
+    "src/invocation_parser.rs",
+    "src/justfile.rs",
+    "src/modulepath.rs",
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/modules.rs"
+  ],
+  "other_files": [],
+  "stratum": "5+",
+  "status": "candidate"
+}

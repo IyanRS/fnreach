@@ -1,0 +1,488 @@
+diff --git a/GRAMMAR.md b/GRAMMAR.md
+index c244bad1..4e866e23 100644
+--- a/GRAMMAR.md
++++ b/GRAMMAR.md
+@@ -76,14 +76,20 @@ setting       : 'allow-duplicate-recipes' boolean?
+               | 'default-script' boolean?
+               | 'dotenv-filename' ':=' string
+               | 'dotenv-load' boolean?
++              | 'dotenv-override' boolean?
+               | 'dotenv-path' ':=' string
+               | 'dotenv-required' boolean?
+               | 'export' boolean?
+               | 'fallback' boolean?
++              | 'guards' boolean?
+               | 'ignore-comments' boolean?
++              | 'lazy' boolean?
++              | 'lists' boolean?
++              | 'no-cd' boolean?
++              | 'no-exit-message' boolean?
+               | 'positional-arguments' boolean?
+-              | 'script-interpreter' ':=' string_list
+               | 'quiet' boolean?
++              | 'script-interpreter' ':=' string_list
+               | 'shell' ':=' string_list
+               | 'tempdir' ':=' string
+               | 'unstable' boolean?
+diff --git a/README.md b/README.md
+index 227efc57..ece18710 100644
+--- a/README.md
++++ b/README.md
+@@ -1050,9 +1050,10 @@ foo:
+ | `export` | boolean | `false` | Export all variables as environment variables. |
+ | `fallback` | boolean | `false` | Search `justfile` in parent directory if the first recipe on the command line is not found. |
+ | `ignore-comments` | boolean | `false` | Ignore recipe lines beginning with `#`. |
+-| `no-exit-message`<sup>1.39.0</sup> | boolean | `false` | Don't print exit messages if recipes fail. |
+ | `lazy`<sup>1.47.0</sup> | boolean | `false` | Don't evaluate unused variables. |
++| `lists`<sup>master</sup> | boolean | `false` | Values may be lists of strings instead of strings. Currently unstable. |
+ | `no-cd`<sup>1.51.0</sup> | boolean | `false` | Don't change directory when executing recipes by recipe attribute. |
++| `no-exit-message`<sup>1.39.0</sup> | boolean | `false` | Don't print exit messages if recipes fail. |
+ | `positional-arguments` | boolean | `false` | Pass positional arguments. |
+ | `quiet` | boolean | `false` | Disable echoing recipe lines before executing. |
+ | `script-interpreter`<sup>1.33.0</sup> | `[COMMAND, ARGS…]` | `['sh', '-eu']` | Set command used to invoke recipes with empty `[script]` attribute. |
+@@ -1233,6 +1234,39 @@ Because `just` cannot determine when exported variables are used, assignments
+ with `export` and assignments in a module with `set export` will always be
+ evaluated.
+ 
++#### Lists
++
++The `lists` setting<sup>master</sup> allows values that are lists of strings.
++It is currently unstable and very likely to change in backwards incompatible
++ways.
++
++Currently, the only place that lists of strings are produced are variadic
++recipe parameters. Without `set lists`, they are joined into a single
++space-separated string.
++
++In most places, there is no difference in behavior between a list and
++space-separated string.
++
++The only exception is the `quote()` function, where each list element is quoted
++individually:
++
++```just
++set unstable
++set lists
++
++@foo *args:
++  printf '%s\n' {{ quote(args) }}
++```
++
++```console
++$ just foo bar 'baz bob'
++bar
++baz bob
++```
++
++The return value of `quote(args)` is `'foo' 'bar' 'baz bob'`, instead of
++`'foo bar baz boo'`, as would be the case wihout `set list`.
++
+ #### Positional Arguments
+ 
+ If `positional-arguments` is `true`, recipe arguments will be passed as
+@@ -2067,7 +2101,8 @@ The process ID is: 420
+   [JavaScript `encodeURIComponent` function](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/encodeURIComponent).
+ - `quote(s)` - Replace all single quotes with `'\''` and prepend and append
+   single quotes to `s`. This is sufficient to escape special characters for
+-  many shells, including most Bourne shell descendants.
++  many shells, including most Bourne shell descendants. With `set
++  lists`<sup>master</sup>, each element of `s` is quoted individually.
+ - `replace(s, from, to)` - Replace all occurrences of `from` in `s` with `to`.
+ - `replace_regex(s, regex, replacement)` - Replace all occurrences of `regex`
+   in `s` with `replacement`. Regular expressions are provided by the
+diff --git a/src/command_ext.rs b/src/command_ext.rs
+index 13000f62..188e2c8a 100644
+--- a/src/command_ext.rs
++++ b/src/command_ext.rs
+@@ -50,7 +50,7 @@ impl CommandExt for Command {
+ 
+     for binding in scope.bindings() {
+       if binding.export || (settings.export && !binding.prelude) {
+-        self.env(binding.name.lexeme(), &*binding.value.joined());
++        self.env(binding.name.lexeme(), &*binding.value.join());
+       }
+     }
+   }
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index 24064aaa..69aba6bc 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -111,6 +111,9 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+         Setting::Lazy(value) => {
+           settings.lazy = value;
+         }
++        Setting::Lists(value) => {
++          settings.lists = value;
++        }
+         Setting::NoCd(value) => {
+           settings.no_cd = value;
+         }
+@@ -305,6 +308,15 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+         let a = self.evaluate_string(&arguments[0])?;
+         f(self.function_context(name).unwrap(), &a)
+       }
++      Function::UnaryList(f) => {
++        let a = self.evaluate_value(&arguments[0])?;
++        return f(self.function_context(name).unwrap(), &a).map_err(|message| {
++          Error::FunctionCall {
++            function: name,
++            message,
++          }
++        });
++      }
+       Function::UnaryOpt(f) => {
+         let a = self.evaluate_string(&arguments[0])?;
+         let b = if arguments.len() > 1 {
+@@ -354,7 +366,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+     &mut self,
+     expression: &Expression<'src>,
+   ) -> RunResult<'src, String> {
+-    Ok(self.evaluate_value(expression)?.into_joined())
++    Ok(self.evaluate_value(expression)?.into_string())
+   }
+ 
+   pub(crate) fn evaluate_value(&mut self, expression: &Expression<'src>) -> RunResult<'src, Value> {
+@@ -593,7 +605,7 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+       let value = if group.is_empty() {
+         if let Some(ref default) = parameter.default {
+           let value = evaluator.evaluate_value(default)?;
+-          positional.push(value.joined().into_owned());
++          positional.push(value.join().into_owned());
+           value
+         } else if parameter.kind == ParameterKind::Star {
+           Value::new()
+@@ -613,10 +625,16 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+         Value::from(group[0].clone())
+       };
+ 
+-      for part in value.parts() {
+-        parameter.check_pattern_match(recipe, part)?;
++      for element in value.elements() {
++        parameter.check_pattern_match(recipe, element)?;
+       }
+ 
++      let value = if context.module.settings.lists {
++        value
++      } else {
++        value.into_string().into()
++      };
++
+       evaluator.scope.bind(Binding {
+         eager: false,
+         export: parameter.export,
+diff --git a/src/function.rs b/src/function.rs
+index a0305920..74b859b4 100644
+--- a/src/function.rs
++++ b/src/function.rs
+@@ -13,6 +13,7 @@ use {
+ pub(crate) enum Function {
+   Nullary(fn(Context) -> FunctionResult),
+   Unary(fn(Context, &str) -> FunctionResult),
++  UnaryList(fn(Context, &Value) -> Result<Value, String>),
+   UnaryOpt(fn(Context, &str, Option<&str>) -> FunctionResult),
+   UnaryPlus(fn(Context, &str, &[String]) -> FunctionResult),
+   Binary(fn(Context, &str, &str) -> FunctionResult),
+@@ -84,7 +85,7 @@ pub(crate) fn get(name: &str) -> Option<Function> {
+     "parent_directory" => Unary(parent_directory),
+     "path_exists" => Unary(path_exists),
+     "prepend" => Binary(prepend),
+-    "quote" => Unary(quote),
++    "quote" => UnaryList(quote),
+     "read" => Unary(read),
+     "recipe_name" => Nullary(recipe_name),
+     "replace" => Ternary(replace),
+@@ -123,7 +124,7 @@ impl Function {
+   pub(crate) fn expected_arguments(&self) -> RangeInclusive<usize> {
+     match *self {
+       Nullary(_) => 0..=0,
+-      Unary(_) => 1..=1,
++      Unary(_) | UnaryList(_) => 1..=1,
+       UnaryOpt(_) => 1..=2,
+       UnaryPlus(_) => 1..=usize::MAX,
+       Binary(_) => 2..=2,
+@@ -521,8 +522,14 @@ fn path_exists(context: Context, path: &str) -> FunctionResult {
+   )
+ }
+ 
+-fn quote(_context: Context, s: &str) -> FunctionResult {
+-  Ok(format!("'{}'", s.replace('\'', "'\\''")))
++fn quote(_context: Context, value: &Value) -> Result<Value, String> {
++  Ok(
++    value
++      .elements()
++      .iter()
++      .map(|element| format!("'{}'", element.replace('\'', "'\\''")))
++      .collect(),
++  )
+ }
+ 
+ fn read(context: Context, filename: &str) -> FunctionResult {
+diff --git a/src/justfile.rs b/src/justfile.rs
+index 14d2a1b6..32c84985 100644
+--- a/src/justfile.rs
++++ b/src/justfile.rs
+@@ -327,7 +327,7 @@ impl<'src> Justfile<'src> {
+                     print!("export ");
+                   }
+                   print!("{}=\"", binding.name.lexeme().replace('-', "_"));
+-                  for c in binding.value.joined().chars() {
++                  for c in binding.value.join().chars() {
+                     if matches!(c, '!' | '"' | '$' | '\\' | '`') {
+                       print!("\\");
+                     }
+diff --git a/src/keyword.rs b/src/keyword.rs
+index 061643cf..d340e1e9 100644
+--- a/src/keyword.rs
++++ b/src/keyword.rs
+@@ -25,6 +25,7 @@ pub(crate) enum Keyword {
+   IgnoreComments,
+   Import,
+   Lazy,
++  Lists,
+   Mod,
+   NoCd,
+   NoExitMessage,
+diff --git a/src/node.rs b/src/node.rs
+index bf780a19..fe76f988 100644
+--- a/src/node.rs
++++ b/src/node.rs
+@@ -285,6 +285,7 @@ impl<'src> Node<'src> for Set<'src> {
+       | Setting::Guards(value)
+       | Setting::IgnoreComments(value)
+       | Setting::Lazy(value)
++      | Setting::Lists(value)
+       | Setting::NoCd(value)
+       | Setting::NoExitMessage(value)
+       | Setting::PositionalArguments(value)
+diff --git a/src/parser.rs b/src/parser.rs
+index e3396766..f57ac476 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -1426,6 +1426,10 @@ impl<'run, 'src> Parser<'run, 'src> {
+       Keyword::Guards => Some(Setting::Guards(self.parse_set_bool()?)),
+       Keyword::IgnoreComments => Some(Setting::IgnoreComments(self.parse_set_bool()?)),
+       Keyword::Lazy => Some(Setting::Lazy(self.parse_set_bool()?)),
++      Keyword::Lists => {
++        self.unstable_features.insert(UnstableFeature::ListsSetting);
++        Some(Setting::Lists(self.parse_set_bool()?))
++      }
+       Keyword::NoCd => Some(Setting::NoCd(self.parse_set_bool()?)),
+       Keyword::NoExitMessage => Some(Setting::NoExitMessage(self.parse_set_bool()?)),
+       Keyword::PositionalArguments => Some(Setting::PositionalArguments(self.parse_set_bool()?)),
+diff --git a/src/setting.rs b/src/setting.rs
+index eeefec6a..9ffddc7e 100644
+--- a/src/setting.rs
++++ b/src/setting.rs
+@@ -16,6 +16,7 @@ pub(crate) enum Setting<'src> {
+   Guards(bool),
+   IgnoreComments(bool),
+   Lazy(bool),
++  Lists(bool),
+   NoCd(bool),
+   NoExitMessage(bool),
+   PositionalArguments(bool),
+@@ -44,6 +45,7 @@ impl<'src> Setting<'src> {
+       | Self::Guards(value)
+       | Self::IgnoreComments(value)
+       | Self::Lazy(value)
++      | Self::Lists(value)
+       | Self::NoCd(value)
+       | Self::NoExitMessage(value)
+       | Self::PositionalArguments(value)
+@@ -96,6 +98,7 @@ impl Display for Setting<'_> {
+       | Self::Guards(value)
+       | Self::IgnoreComments(value)
+       | Self::Lazy(value)
++      | Self::Lists(value)
+       | Self::NoCd(value)
+       | Self::NoExitMessage(value)
+       | Self::PositionalArguments(value)
+diff --git a/src/settings.rs b/src/settings.rs
+index 132cc5d8..83d7a4af 100644
+--- a/src/settings.rs
++++ b/src/settings.rs
+@@ -21,6 +21,7 @@ pub(crate) struct Settings {
+   pub(crate) guards: bool,
+   pub(crate) ignore_comments: bool,
+   pub(crate) lazy: bool,
++  pub(crate) lists: bool,
+   pub(crate) no_cd: bool,
+   pub(crate) no_exit_message: bool,
+   pub(crate) positional_arguments: bool,
+diff --git a/src/unstable_feature.rs b/src/unstable_feature.rs
+index 53a8d933..e5ce9102 100644
+--- a/src/unstable_feature.rs
++++ b/src/unstable_feature.rs
+@@ -2,6 +2,7 @@ use super::*;
+ 
+ #[derive(Copy, Clone, Debug, PartialEq, Ord, Eq, PartialOrd)]
+ pub(crate) enum UnstableFeature {
++  ListsSetting,
+   LogicalOperators,
+   UserDefinedFunction,
+   WhichFunction,
+@@ -10,6 +11,7 @@ pub(crate) enum UnstableFeature {
+ impl Display for UnstableFeature {
+   fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+     match self {
++      Self::ListsSetting => write!(f, "the `lists` setting is currently unstable"),
+       Self::LogicalOperators => write!(
+         f,
+         "the logical operators `&&` and `||` are currently unstable"
+diff --git a/src/value.rs b/src/value.rs
+index e477e403..9e78d8bc 100644
+--- a/src/value.rs
++++ b/src/value.rs
+@@ -2,7 +2,7 @@ use super::*;
+ 
+ #[derive(Clone, Debug, Default, PartialEq)]
+ pub(crate) struct Value {
+-  parts: Vec<String>,
++  elements: Vec<String>,
+ }
+ 
+ impl Value {
+@@ -10,29 +10,29 @@ impl Value {
+     Self::default()
+   }
+ 
+-  pub(crate) fn parts(&self) -> &[String] {
+-    &self.parts
++  pub(crate) fn elements(&self) -> &[String] {
++    &self.elements
+   }
+ 
+-  pub(crate) fn joined(&self) -> Cow<'_, str> {
+-    match self.parts.as_slice() {
+-      [part] => Cow::Borrowed(part),
+-      parts => Cow::Owned(parts.join(" ")),
++  pub(crate) fn join(&self) -> Cow<'_, str> {
++    match self.elements.as_slice() {
++      [element] => Cow::Borrowed(element),
++      elements => Cow::Owned(elements.join(" ")),
+     }
+   }
+ 
+-  pub(crate) fn into_joined(self) -> String {
+-    if self.parts.len() == 1 {
+-      self.parts.into_iter().next().unwrap()
++  pub(crate) fn into_string(self) -> String {
++    if self.elements.len() == 1 {
++      self.elements.into_iter().next().unwrap()
+     } else {
+-      self.parts.join(" ")
++      self.elements.join(" ")
+     }
+   }
+ 
+   pub(crate) fn is_empty(&self) -> bool {
+-    match self.parts.as_slice() {
++    match self.elements.as_slice() {
+       [] => true,
+-      [part] => part.is_empty(),
++      [element] => element.is_empty(),
+       _ => false,
+     }
+   }
+@@ -40,11 +40,11 @@ impl Value {
+ 
+ impl Display for Value {
+   fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+-    for (i, part) in self.parts.iter().enumerate() {
++    for (i, element) in self.elements.iter().enumerate() {
+       if i > 0 {
+         write!(f, " ")?;
+       }
+-      write!(f, "{part}")?;
++      write!(f, "{element}")?;
+     }
+     Ok(())
+   }
+@@ -55,34 +55,36 @@ impl Serialize for Value {
+   where
+     S: Serializer,
+   {
+-    serializer.serialize_str(&self.joined())
++    serializer.serialize_str(&self.join())
+   }
+ }
+ 
+ impl From<&String> for Value {
+-  fn from(part: &String) -> Self {
++  fn from(element: &String) -> Self {
+     Self {
+-      parts: vec![part.clone()],
++      elements: vec![element.clone()],
+     }
+   }
+ }
+ 
+ impl From<&str> for Value {
+-  fn from(part: &str) -> Self {
+-    part.to_string().into()
++  fn from(element: &str) -> Self {
++    element.to_string().into()
+   }
+ }
+ 
+ impl From<String> for Value {
+-  fn from(part: String) -> Self {
+-    Self { parts: vec![part] }
++  fn from(element: String) -> Self {
++    Self {
++      elements: vec![element],
++    }
+   }
+ }
+ 
+ impl FromIterator<String> for Value {
+-  fn from_iter<I: IntoIterator<Item = String>>(parts: I) -> Self {
++  fn from_iter<I: IntoIterator<Item = String>>(elements: I) -> Self {
+     Self {
+-      parts: parts.into_iter().collect(),
++      elements: elements.into_iter().collect(),
+     }
+   }
+ }
+@@ -92,13 +94,13 @@ mod tests {
+   use super::*;
+ 
+   #[test]
+-  fn joined() {
++  fn join() {
+     #[track_caller]
+-    fn case(parts: &[&str], expected: &str) {
+-      let value = parts.iter().map(ToString::to_string).collect::<Value>();
+-      assert_eq!(value.joined(), expected);
++    fn case(elements: &[&str], expected: &str) {
++      let value = elements.iter().map(ToString::to_string).collect::<Value>();
++      assert_eq!(value.join(), expected);
+       assert_eq!(value.to_string(), expected);
+-      assert_eq!(value.clone().into_joined(), expected);
++      assert_eq!(value.clone().into_string(), expected);
+       assert_eq!(
+         serde_json::to_string(&value).unwrap(),
+         format!("{expected:?}")
+@@ -116,8 +118,8 @@ mod tests {
+   #[test]
+   fn is_empty() {
+     #[track_caller]
+-    fn case(parts: &[&str], expected: bool) {
+-      let value = parts.iter().map(ToString::to_string).collect::<Value>();
++    fn case(elements: &[&str], expected: bool) {
++      let value = elements.iter().map(ToString::to_string).collect::<Value>();
+       assert_eq!(value.is_empty(), expected);
+     }
+ 
+@@ -130,8 +132,8 @@ mod tests {
+ 
+   #[test]
+   fn from_str() {
+-    assert_eq!(Value::from("foo bar").parts(), ["foo bar"]);
+-    assert_eq!(Value::from(String::from("foo")).parts(), ["foo"]);
+-    assert_eq!(Value::new().parts(), [] as [&str; 0]);
++    assert_eq!(Value::from("foo bar").elements(), ["foo bar"]);
++    assert_eq!(Value::from(String::from("foo")).elements(), ["foo"]);
++    assert_eq!(Value::new().elements(), [] as [&str; 0]);
+   }
+ }

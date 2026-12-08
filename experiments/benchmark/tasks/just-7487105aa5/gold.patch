@@ -1,0 +1,78 @@
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index 974f904e..79b78c3a 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -136,13 +136,13 @@ impl Display for CompileError<'_> {
+       }
+       DuplicateArgAttribute { arg, first } => write!(
+         f,
+-        "recipe attribute for argument `{arg}` first used on line {} is duplicated on line {}",
++        "attribute for argument `{arg}` first used on line {} is duplicated on line {}",
+         first.ordinal(),
+         self.token.line.ordinal(),
+       ),
+       DuplicateAttribute { attribute, first } => write!(
+         f,
+-        "recipe attribute `{attribute}` first used on line {} is duplicated on line {}",
++        "attribute `{attribute}` first used on line {} is duplicated on line {}",
+         first.ordinal(),
+         self.token.line.ordinal(),
+       ),
+@@ -162,6 +162,12 @@ impl Display for CompileError<'_> {
+           "function `{function}` has duplicate parameter `{parameter}`"
+         )
+       }
++      DuplicateGroupAttribute { group, first } => write!(
++        f,
++        "`[group({group})]` attribute first used on line {} is duplicated on line {}",
++        first.ordinal(),
++        self.token.line.ordinal(),
++      ),
+       DuplicateOption { recipe, option } => {
+         write!(
+           f,
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index 8bf28bff..62ffd42c 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -75,6 +75,10 @@ pub(crate) enum CompileErrorKind<'src> {
+     function: &'src str,
+     parameter: &'src str,
+   },
++  DuplicateGroupAttribute {
++    first: usize,
++    group: StringLiteral<'src>,
++  },
+   DuplicateOption {
+     recipe: &'src str,
+     option: Switch,
+diff --git a/src/parser.rs b/src/parser.rs
+index b9ea6266..a185e3ce 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -1743,6 +1743,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+   /// Item attributes, i.e., `[macos]` or `[confirm: "warning!"]`
+   fn parse_attributes(&mut self) -> CompileResult<'src, Option<(Token<'src>, AttributeSet<'src>)>> {
+     let mut arg_attributes = BTreeMap::new();
++    let mut group_attributes = BTreeMap::new();
+     let mut attributes = Vec::new();
+     let mut kinds = BTreeMap::new();
+ 
+@@ -1842,6 +1843,17 @@ impl<'run, 'src> Parser<'run, 'src> {
+           arg_attributes.insert(arg.cooked.clone(), name.line);
+         }
+ 
++        if let Attribute::Group(group) = &attribute {
++          if let Some(&first) = group_attributes.get(&group.cooked) {
++            return Err(name.error(CompileErrorKind::DuplicateGroupAttribute {
++              group: group.clone(),
++              first,
++            }));
++          }
++
++          group_attributes.insert(group.cooked.clone(), name.line);
++        }
++
+         kinds.insert(attribute.kind(), name.line);
+ 
+         attributes.push((attribute, name));

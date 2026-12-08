@@ -1,0 +1,18 @@
+{
+  "id": "just-71e518e89d",
+  "repo": "casey/just",
+  "commit": "71e518e89d111c5cb95bd8603e0dd7c5b746e3a3",
+  "parent": "f81da9e657445d8f0dc1d510700ebf580d9cb172",
+  "date": "2026-06-11",
+  "title": "Propagate `is_dependency` to defined function evaluators",
+  "pr": 3365,
+  "src_files": [
+    "src/evaluator.rs"
+  ],
+  "test_files": [
+    "tests/function_definitions.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

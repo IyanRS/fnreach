@@ -1,0 +1,231 @@
+diff --git a/README.md b/README.md
+index 6a3e37cf..64e5c72f 100644
+--- a/README.md
++++ b/README.md
+@@ -1531,6 +1531,8 @@ Available recipes:
+     test
+ ```
+ 
++The value of `[doc]` may be a const expression<sup>master</sup>.
++
+ ### Groups
+ 
+ Recipes and modules may be annotated with one or more group names:
+@@ -4689,7 +4691,7 @@ change their behavior.
+ | `[confirm]`<sup>1.17.0</sup> | recipe | Require confirmation prior to executing recipe. |
+ | `[continue(SIGNALS)]`<sup>1.54.0</sup> | recipe | Continue execution normally if a command is interrupted by any of `SIGNALS` and exits successfully. Defaults to `SIGINT`. |
+ | `[default]`<sup>1.43.0</sup> | recipe | Use recipe as module's default recipe. |
+-| `[doc(DOC)]`<sup>1.27.0</sup> | module, recipe | Set recipe or module's [documentation comment](#documentation-comments) to `DOC`. |
++| `[doc(DOC)]`<sup>1.27.0</sup> | module, recipe | Set recipe or module's [documentation comment](#documentation-comments) to `DOC`. May be a const expression<sup>master</sup>. |
+ | `[dragonfly]`<sup>1.47.0</sup> | any<sup>master</sup> | Enable item on DragonFly BSD. |
+ | `[env(NAME, VALUE)]` <sup>1.47.0</sup> | recipe | Set environment variable `NAME` to `VALUE` for recipe. `NAME` and `VALUE` may be expressions<sup>1.51.0</sup>. |
+ | `[extension(EXT)]`<sup>1.32.0</sup> | recipe | Set shebang recipe script's file extension to `EXT`. `EXT` should include a period if one is desired. |
+diff --git a/src/analyzer.rs b/src/analyzer.rs
+index a7f26f8c..d8778c56 100644
+--- a/src/analyzer.rs
++++ b/src/analyzer.rs
+@@ -47,6 +47,7 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+     let mut definitions = HashMap::new();
+     let mut imports = HashSet::new();
+     let mut list_features = Vec::new();
++    let mut module_docs: Vec<(&str, &Expression)> = Vec::new();
+     let mut unstable_features = BTreeSet::new();
+ 
+     let mut stack = Vec::new();
+@@ -104,6 +105,9 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+                 attributes.private(),
+                 absolute,
+               )?);
++              if let Some(Attribute::Doc(Some(expression))) = attributes.get(AttributeKind::Doc) {
++                module_docs.push((name.lexeme(), expression));
++              }
+             } else if *optional {
+               absent_modules.insert(name.lexeme().to_string());
+             }
+@@ -218,23 +222,27 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+             .iter()
+             .flat_map(|recipe| &recipe.attributes)
+             .flat_map(|attribute| {
+-              let (help, pattern) = if let Attribute::Arg {
+-                help_property,
+-                pattern_property,
+-                ..
+-              } = attribute
+-              {
+-                (help_property.as_ref(), pattern_property.as_ref())
+-              } else {
+-                (None, None)
+-              };
+-
+-              help
+-                .into_iter()
+-                .chain(pattern)
+-                .map(|(_, expression)| expression)
++              let mut expressions = Vec::new();
++              match attribute {
++                Attribute::Arg {
++                  help_property,
++                  pattern_property,
++                  ..
++                } => {
++                  if let Some((_, expression)) = help_property {
++                    expressions.push(expression);
++                  }
++                  if let Some((_, expression)) = pattern_property {
++                    expressions.push(expression);
++                  }
++                }
++                Attribute::Doc(Some(expression)) => expressions.push(expression),
++                _ => {}
++              }
++              expressions
+             }),
+         )
++        .chain(module_docs.iter().map(|(_, expression)| *expression))
+         .flat_map(|expression| expression.references())
+         .filter_map(|reference| {
+           if let Reference::Variable(variable) = reference {
+@@ -266,6 +274,15 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+       }
+     }
+ 
++    for (name, expression) in module_docs {
++      let value = evaluator.evaluate_value_const(expression)?;
++      self.modules.get_mut(name).unwrap().doc = if value.is_empty() {
++        None
++      } else {
++        Some(value.join())
++      };
++    }
++
+     let mut deduplicated_recipes = Table::<'src, UnresolvedRecipe<'src>>::default();
+     for recipe in self.recipes {
+       Self::define(
+diff --git a/src/attribute.rs b/src/attribute.rs
+index 9200c131..a7c48f0f 100644
+--- a/src/attribute.rs
++++ b/src/attribute.rs
+@@ -39,7 +39,7 @@ pub(crate) enum Attribute<'src> {
+   Confirm(Option<Expression<'src>>),
+   Continue(BTreeSet<Signal>),
+   Default,
+-  Doc(Option<StringLiteral<'src>>),
++  Doc(Option<Expression<'src>>),
+   Dragonfly,
+   Env(Expression<'src>, Expression<'src>),
+   ExitMessage,
+@@ -66,7 +66,10 @@ pub(crate) enum Attribute<'src> {
+ 
+ impl AttributeKind {
+   fn accepts_expressions(self) -> bool {
+-    matches!(self, Self::Confirm | Self::Env | Self::WorkingDirectory)
++    matches!(
++      self,
++      Self::Confirm | Self::Doc | Self::Env | Self::WorkingDirectory
++    )
+   }
+ 
+   pub(crate) fn accepts_keyword_arguments(self) -> bool {
+@@ -173,6 +176,9 @@ impl<'src> Attribute<'src> {
+         AttributeKind::Confirm => Ok(Self::Confirm(
+           arguments.into_iter().next().map(|(_, expr)| expr),
+         )),
++        AttributeKind::Doc => Ok(Self::Doc(
++          arguments.into_iter().next().map(|(_, expr)| expr),
++        )),
+         AttributeKind::Env => {
+           let mut arguments = arguments.into_iter();
+           let (_, key) = arguments.next().unwrap();
+@@ -330,11 +336,13 @@ impl<'src> Attribute<'src> {
+           })
+           .collect::<CompileResult<BTreeSet<Signal>>>()?,
+       ),
+-      AttributeKind::Confirm | AttributeKind::Env | AttributeKind::WorkingDirectory => {
++      AttributeKind::Confirm
++      | AttributeKind::Doc
++      | AttributeKind::Env
++      | AttributeKind::WorkingDirectory => {
+         unreachable!()
+       }
+       AttributeKind::Default => Self::Default,
+-      AttributeKind::Doc => Self::Doc(arguments.into_iter().next()),
+       AttributeKind::Dragonfly => Self::Dragonfly,
+       AttributeKind::ExitMessage => Self::ExitMessage,
+       AttributeKind::Extension => Self::Extension(arguments.into_iter().next().unwrap()),
+@@ -512,10 +520,12 @@ impl Display for Attribute<'_> {
+           write!(f, "({})", arguments.join(", "))?;
+         }
+       }
+-      Self::Confirm(Some(argument)) | Self::WorkingDirectory(argument) => {
++      Self::Confirm(Some(argument))
++      | Self::Doc(Some(argument))
++      | Self::WorkingDirectory(argument) => {
+         write!(f, "({argument})")?;
+       }
+-      Self::Doc(Some(argument)) | Self::Extension(argument) | Self::Group(argument) => {
++      Self::Extension(argument) | Self::Group(argument) => {
+         write!(f, "({argument})")?;
+       }
+       Self::Continue(signals) => {
+diff --git a/src/parser.rs b/src/parser.rs
+index 765c75f9..b154a877 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -418,10 +418,8 @@ impl<'run, 'src> Parser<'run, 'src> {
+   }
+ 
+   fn take_doc_comment(&mut self, attributes: &AttributeSet<'src>) -> Option<String> {
+-    for attribute in attributes {
+-      if let Attribute::Doc(doc) = attribute {
+-        return doc.as_ref().map(|doc| doc.cooked.clone());
+-      }
++    if attributes.contains(AttributeKind::Doc) {
++      return None;
+     }
+ 
+     let mut items = self.items.iter().rev();
+diff --git a/src/table.rs b/src/table.rs
+index cc7c18e7..b4250cba 100644
+--- a/src/table.rs
++++ b/src/table.rs
+@@ -25,6 +25,10 @@ impl<'key, V: Keyed<'key>> Table<'key, V> {
+     self.map.get(key)
+   }
+ 
++  pub(crate) fn get_mut(&mut self, key: &str) -> Option<&mut V> {
++    self.map.get_mut(key)
++  }
++
+   pub(crate) fn into_values(self) -> btree_map::IntoValues<&'key str, V> {
+     self.map.into_values()
+   }
+diff --git a/src/unresolved_recipe.rs b/src/unresolved_recipe.rs
+index 047f47e6..e89a0476 100644
+--- a/src/unresolved_recipe.rs
++++ b/src/unresolved_recipe.rs
+@@ -79,6 +79,9 @@ impl<'src> UnresolvedRecipe<'src> {
+         Attribute::Confirm(Some(expression)) | Attribute::WorkingDirectory(expression) => {
+           resolve_expression(expression, &self.parameters)?;
+         }
++        Attribute::Doc(Some(expression)) => {
++          resolve_expression(expression, &[])?;
++        }
+         Attribute::Arg {
+           help_property,
+           pattern_property,
+@@ -103,6 +106,15 @@ impl<'src> UnresolvedRecipe<'src> {
+       .attributes
+       .into_items()
+       .map(|(mut attribute, name)| {
++        if let Attribute::Doc(Some(expression)) = &attribute {
++          let value = evaluator.evaluate_value_const(expression)?;
++          self.doc = if value.is_empty() {
++            None
++          } else {
++            Some(value.join())
++          };
++        }
++
+         if let Attribute::Arg {
+           help,
+           help_property: Some((_key, expression)),

@@ -1,0 +1,18 @@
+{
+  "id": "just-aa620896e2",
+  "repo": "casey/just",
+  "commit": "aa620896e2b1006a7f8f28eb0d4a073ea1182d30",
+  "parent": "927a8da38ed272ff68db0d2dd077b716d42b2381",
+  "date": "2026-07-07",
+  "title": "Preserve CRLF when unindenting blank lines",
+  "pr": 3563,
+  "src_files": [
+    "src/unindent.rs"
+  ],
+  "test_files": [
+    "tests/string.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

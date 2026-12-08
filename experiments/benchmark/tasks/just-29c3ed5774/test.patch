@@ -1,0 +1,38 @@
+diff --git a/tests/show.rs b/tests/show.rs
+index ff6bf830..037c50ba 100644
+--- a/tests/show.rs
++++ b/tests/show.rs
+@@ -1,5 +1,14 @@
+ use super::*;
+ 
++#[test]
++fn search_directory_without_recipe() {
++  Test::new()
++    .justfile("foo:")
++    .args(["--show", "."])
++    .stderr("error: `--show` requires recipe\n")
++    .failure();
++}
++
+ #[test]
+ fn show() {
+   Test::new()
+diff --git a/tests/usage.rs b/tests/usage.rs
+index 8168057e..d00c51e5 100644
+--- a/tests/usage.rs
++++ b/tests/usage.rs
+@@ -1,5 +1,14 @@
+ use super::*;
+ 
++#[test]
++fn search_directory_without_recipe() {
++  Test::new()
++    .justfile("foo:")
++    .args(["--usage", "."])
++    .stderr("error: `--usage` requires recipe\n")
++    .failure();
++}
++
+ #[test]
+ fn usage_recipe_in_search_directory() {
+   Test::new()

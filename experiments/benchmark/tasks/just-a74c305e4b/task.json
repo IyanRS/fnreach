@@ -1,0 +1,20 @@
+{
+  "id": "just-a74c305e4b",
+  "repo": "casey/just",
+  "commit": "a74c305e4bc70cd5b974a958c860e4fdb8b6ae72",
+  "parent": "3712e096d2670d9ee70625fb9750c57d56ba340b",
+  "date": "2026-07-06",
+  "title": "Make `set ignore-comments` only apply to shell recipes",
+  "pr": 3544,
+  "src_files": [
+    "src/unresolved_recipe.rs"
+  ],
+  "test_files": [
+    "tests/ignore_comments.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "1",
+  "status": "candidate"
+}

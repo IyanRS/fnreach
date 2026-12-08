@@ -1,0 +1,21 @@
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index fe4b9892..7eb562a0 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -919,6 +919,16 @@ impl Subcommand {
+       println!("{alias}");
+     }
+ 
++    if !recipe.attributes.contains(AttributeKind::Doc)
++      && let Some(doc) = &recipe.doc
++    {
++      println!("# {doc}");
++    }
++
++    for attribute in &recipe.attributes {
++      println!("[{attribute}]");
++    }
++
+     println!("{}", recipe.color_display(config.color.stdout()));
+ 
+     Ok(())

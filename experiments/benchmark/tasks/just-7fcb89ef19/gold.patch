@@ -1,0 +1,31 @@
+diff --git a/src/justfile.rs b/src/justfile.rs
+index f79e9e16..0e4c28f7 100644
+--- a/src/justfile.rs
++++ b/src/justfile.rs
+@@ -328,7 +328,10 @@ impl<'src> Justfile<'src> {
+         if let Some(variable) = variable {
+           print!("{}", scope.value(variable).unwrap().join());
+         } else {
+-          let width = scope.names().fold(0, |max, name| name.len().max(max));
++          let width = scope
++            .bindings()
++            .filter(|binding| !binding.private)
++            .fold(0, |max, binding| binding.name.lexeme().len().max(max));
+ 
+           for binding in scope.bindings() {
+             if !binding.private {
+diff --git a/src/scope.rs b/src/scope.rs
+index 1522c3f6..c7db3950 100644
+--- a/src/scope.rs
++++ b/src/scope.rs
+@@ -67,10 +67,6 @@ impl<'src, 'run> Scope<'src, 'run> {
+     self.bindings.values()
+   }
+ 
+-  pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+-    self.bindings.keys().copied()
+-  }
+-
+   pub(crate) fn parent(&self) -> Option<&'run Self> {
+     self.parent
+   }

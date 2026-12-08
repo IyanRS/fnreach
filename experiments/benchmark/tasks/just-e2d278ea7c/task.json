@@ -1,0 +1,18 @@
+{
+  "id": "just-e2d278ea7c",
+  "repo": "casey/just",
+  "commit": "e2d278ea7cfc30083b3962897f9e0f6454cb124e",
+  "parent": "4b21162cf94ef8e363b445201f292ceaae00cdec",
+  "date": "2026-07-06",
+  "title": "Don't use shebangs as doc comments",
+  "pr": 3553,
+  "src_files": [
+    "src/parser.rs"
+  ],
+  "test_files": [
+    "tests/format.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

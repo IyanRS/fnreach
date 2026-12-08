@@ -1,0 +1,573 @@
+diff --git a/README.md b/README.md
+index 7dcb8d88..a40e6a3b 100644
+--- a/README.md
++++ b/README.md
+@@ -933,18 +933,20 @@ test +FLAGS='-q':
+ ```
+ 
+ The number of arguments a variadic parameter accepts may be limited with the
+-`[arg(ARG, max=MAX)]` attribute<sup>master</sup>, which requires lists to be
+-enabled:
++`[arg(ARG, min=MIN)]` and `[arg(ARG, max=MAX)]` attributes<sup>master</sup>,
++which require lists to be enabled:
+ 
+ ```just
+ set unstable
+ set lists
+ 
+-[arg('FILES', max='2')]
++[arg('FILES', min='2', max='4')]
+ backup +FILES:
+   scp {{FILES}} me@server.com:
+ ```
+ 
++`min` and `max` also apply to default values.
++
+ `{{…}}` substitutions may need to be quoted if they contain spaces. For
+ example, if you have the following recipe:
+ 
+@@ -2210,8 +2212,8 @@ once, assigning the list of passed values to the parameter. When combined with
+ `flag` or `value=VALUE`, `"true"` or `VALUE`, respectively, are repeated for
+ each occurance of the flag.
+ 
+-The `[arg(max=MAX)]` attribute<sup>master</sup> can be used to limit the number
+-of times an option or flag may be passed.
++The `[arg(min=MIN)]` and `[arg(max=MAX)]` attributes<sup>master</sup> can be
++used to limit the number of times an option or flag may be passed.
+ 
+ The value of `[arg(help)]` may be a list, in which case the help string is the
+ elements of the list joined with spaces. If the list is empty, the argument has
+@@ -4700,6 +4702,7 @@ change their behavior.
+ | `[arg(ARG, help="HELP")]`<sup>1.46.0</sup> | recipe | Print help string `HELP` for `ARG` in usage messages. May be a const expression<sup>1.55.0</sup>. |
+ | `[arg(ARG, long="LONG")]`<sup>1.46.0</sup> | recipe | Require values of argument `ARG` to be passed as `--LONG` option. If the parameter is variadic, the option is repeatable<sup>1.55.0master</sup>. |
+ | `[arg(ARG, max="MAX")]`<sup>master</sup> | recipe | Allow at most `MAX` values to be passed to argument `ARG`. Requires `multiple` or a variadic parameter. |
++| `[arg(ARG, min="MIN")]`<sup>master</sup> | recipe | Require at least `MIN` values to be passed to argument `ARG`. Requires `multiple` or a variadic parameter. |
+ | `[arg(ARG, pattern="PATTERN")]`<sup>1.45.0</sup> | recipe | Require values of argument `ARG` to match regular expression `PATTERN`. May be a const expression<sup>1.55.0</sup>. |
+ | `[arg(ARG, short="S")]`<sup>1.46.0</sup> | recipe | Require values of argument `ARG` to be passed as short `-S` option. If the parameter is variadic, the option is repeatable<sup>1.55.0</sup>. |
+ | `[arg(ARG, value=VALUE)]`<sup>1.46.0</sup> | recipe | Makes option `ARG` a flag which does not take a value. |
+diff --git a/src/arg_attribute.rs b/src/arg_attribute.rs
+index 4a966c7d..30e288cd 100644
+--- a/src/arg_attribute.rs
++++ b/src/arg_attribute.rs
+@@ -4,6 +4,7 @@ pub(crate) struct ArgAttribute<'src> {
+   pub(crate) flag: bool,
+   pub(crate) long: Option<String>,
+   pub(crate) max: Option<(Name<'src>, u64)>,
++  pub(crate) min: Option<(Name<'src>, u64)>,
+   pub(crate) multiple: bool,
+   pub(crate) name: Token<'src>,
+   pub(crate) short: Option<char>,
+diff --git a/src/attribute.rs b/src/attribute.rs
+index 76842d99..1eab7ec0 100644
+--- a/src/attribute.rs
++++ b/src/attribute.rs
+@@ -23,6 +23,9 @@ pub(crate) enum Attribute<'src> {
+     max: Option<u64>,
+     #[serde(skip)]
+     max_key: Option<Name<'src>>,
++    min: Option<u64>,
++    #[serde(skip)]
++    min_key: Option<Name<'src>>,
+     #[serde(skip)]
+     multiple: Option<Token<'src>>,
+     name: StringLiteral<'src>,
+@@ -199,9 +202,9 @@ impl<'src> Attribute<'src> {
+       .into_iter()
+       .map(|(token, argument)| {
+         let Expression::StringLiteral { string_literal } = argument else {
+-          return Err(token.error(CompileErrorKind::AttributeArgumentExpression {
+-            attribute: name.lexeme(),
+-          }));
++          return Err(
++            token.error(CompileErrorKind::AttributeArgumentExpression { attribute: name }),
++          );
+         };
+         Ok(string_literal)
+       })
+@@ -209,6 +212,8 @@ impl<'src> Attribute<'src> {
+ 
+     let attribute = match kind {
+       AttributeKind::Arg => {
++        static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new("^(0|[1-9][0-9]*)$").unwrap());
++
+         let arg = arguments.into_iter().next().unwrap();
+ 
+         let (long, long_key) = keyword_arguments
+@@ -254,9 +259,7 @@ impl<'src> Attribute<'src> {
+         let value = Self::remove_required(&mut keyword_arguments, "value")?
+           .map(|(key, expression)| {
+             if long.is_none() && short.is_none() {
+-              return Err(
+-                key.error(CompileErrorKind::ArgAttributeRequiresOption { key: key.lexeme() }),
+-              );
++              return Err(key.error(CompileErrorKind::ArgAttributeRequiresOption { key }));
+             }
+             Ok(expression)
+           })
+@@ -271,9 +274,7 @@ impl<'src> Attribute<'src> {
+               }));
+             }
+             if long.is_none() && short.is_none() {
+-              return Err(
+-                key.error(CompileErrorKind::ArgAttributeRequiresOption { key: key.lexeme() }),
+-              );
++              return Err(key.error(CompileErrorKind::ArgAttributeRequiresOption { key }));
+             }
+             if value.is_some() {
+               return Err(key.error(CompileErrorKind::FlagAndValueArgAttribute {
+@@ -288,14 +289,10 @@ impl<'src> Attribute<'src> {
+           .remove("multiple")
+           .map(|(key, expression)| {
+             if expression.is_some() {
+-              return Err(
+-                key.error(CompileErrorKind::AttributeKeyTakesNoValue { key: key.lexeme() }),
+-              );
++              return Err(key.error(CompileErrorKind::AttributeKeyTakesNoValue { key }));
+             }
+             if long.is_none() && short.is_none() {
+-              return Err(
+-                key.error(CompileErrorKind::ArgAttributeRequiresOption { key: key.lexeme() }),
+-              );
++              return Err(key.error(CompileErrorKind::ArgAttributeRequiresOption { key }));
+             }
+             Ok(*key)
+           })
+@@ -303,19 +300,18 @@ impl<'src> Attribute<'src> {
+ 
+         let (max, max_key) = Self::remove_required(&mut keyword_arguments, "max")?
+           .map(|(key, expression)| {
+-            static NUMBER: LazyLock<Regex> =
+-              LazyLock::new(|| Regex::new("^(0|[1-9][0-9]*)$").unwrap());
+-
+             let literal = Self::require_string_literal(name, key, expression)?;
+ 
+             if !NUMBER.is_match(&literal.cooked) {
+-              return Err(literal.token.error(CompileErrorKind::ArgumentMaxValue {
++              return Err(literal.token.error(CompileErrorKind::ArgumentCountValue {
++                key,
+                 value: literal.cooked.clone(),
+               }));
+             }
+ 
+             let max = literal.cooked.parse::<u64>().map_err(|source| {
+-              literal.token.error(CompileErrorKind::ArgumentMaxParse {
++              literal.token.error(CompileErrorKind::ArgumentCountParse {
++                key,
+                 value: literal.cooked.clone(),
+                 source,
+               })
+@@ -326,6 +322,40 @@ impl<'src> Attribute<'src> {
+           .transpose()?
+           .unwrap_or_default();
+ 
++        let (min, min_key) = Self::remove_required(&mut keyword_arguments, "min")?
++          .map(|(key, expression)| {
++            let literal = Self::require_string_literal(name, key, expression)?;
++
++            if !NUMBER.is_match(&literal.cooked) {
++              return Err(literal.token.error(CompileErrorKind::ArgumentCountValue {
++                key,
++                value: literal.cooked.clone(),
++              }));
++            }
++
++            let min = literal.cooked.parse::<u64>().map_err(|source| {
++              literal.token.error(CompileErrorKind::ArgumentCountParse {
++                key,
++                value: literal.cooked.clone(),
++                source,
++              })
++            })?;
++
++            Ok((Some(min), Some(key)))
++          })
++          .transpose()?
++          .unwrap_or_default();
++
++        if let (Some(min), Some(max)) = (min, max)
++          && min > max
++        {
++          return Err(
++            min_key
++              .unwrap()
++              .error(CompileErrorKind::ArgAttributeMinExceedsMax { min, max }),
++          );
++        }
++
+         let help_property = Self::remove_required(&mut keyword_arguments, "help")?;
+ 
+         Self::Arg {
+@@ -336,6 +366,8 @@ impl<'src> Attribute<'src> {
+           long_key,
+           max,
+           max_key,
++          min,
++          min_key,
+           multiple,
+           name: arg,
+           pattern: None,
+@@ -431,9 +463,7 @@ impl<'src> Attribute<'src> {
+     expression: Expression<'src>,
+   ) -> CompileResult<'src, StringLiteral<'src>> {
+     let Expression::StringLiteral { string_literal } = expression else {
+-      return Err(key.error(CompileErrorKind::AttributeArgumentExpression {
+-        attribute: attribute.lexeme(),
+-      }));
++      return Err(key.error(CompileErrorKind::AttributeArgumentExpression { attribute }));
+     };
+ 
+     Ok(string_literal)
+@@ -468,6 +498,8 @@ impl Display for Attribute<'_> {
+         long_key,
+         max,
+         max_key: _,
++        min,
++        min_key: _,
+         multiple,
+         name,
+         pattern: _,
+@@ -506,6 +538,10 @@ impl Display for Attribute<'_> {
+           write!(f, ", multiple")?;
+         }
+ 
++        if let Some(min) = min {
++          write!(f, ", min='{min}'")?;
++        }
++
+         if let Some(max) = max {
+           write!(f, ", max='{max}'")?;
+         }
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index dd37564f..a1279681 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -31,10 +31,13 @@ impl Display for CompileError<'_> {
+     use CompileErrorKind::*;
+ 
+     match &*self.kind {
+-      ArgAttributeMaxRequiresMultipleOrVariadic => {
++      ArgAttributeMinExceedsMax { min, max } => {
++        write!(f, "argument attribute `min` `{min}` exceeds `max` `{max}`")
++      }
++      ArgAttributeRequiresMultipleOrVariadic { key } => {
+         write!(
+           f,
+-          "argument attribute `max` only valid with `multiple` or a variadic parameter"
++          "argument attribute `{key}` only valid with `multiple` or a variadic parameter"
+         )
+       }
+       ArgAttributeRequiresOption { key } => {
+@@ -43,11 +46,11 @@ impl Display for CompileError<'_> {
+           "argument attribute `{key}` only valid with `long` or `short`"
+         )
+       }
+-      ArgumentMaxParse { value, source } => {
+-        write!(f, "invalid `max` value `{value}`: {source}")
++      ArgumentCountParse { key, value, source } => {
++        write!(f, "invalid `{key}` value `{value}`: {source}")
+       }
+-      ArgumentMaxValue { value } => {
+-        write!(f, "invalid `max` value `{value}`")
++      ArgumentCountValue { key, value } => {
++        write!(f, "invalid `{key}` value `{value}`")
+       }
+       ArgumentPatternRegex { .. } => {
+         write!(f, "failed to parse argument pattern")
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index c2d0bae5..041312e2 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -2,15 +2,23 @@ use super::*;
+ 
+ #[derive(Debug, PartialEq)]
+ pub(crate) enum CompileErrorKind<'src> {
+-  ArgAttributeMaxRequiresMultipleOrVariadic,
++  ArgAttributeMinExceedsMax {
++    min: u64,
++    max: u64,
++  },
++  ArgAttributeRequiresMultipleOrVariadic {
++    key: Name<'src>,
++  },
+   ArgAttributeRequiresOption {
+-    key: &'src str,
++    key: Name<'src>,
+   },
+-  ArgumentMaxParse {
++  ArgumentCountParse {
++    key: Name<'src>,
+     value: String,
+     source: ParseIntError,
+   },
+-  ArgumentMaxValue {
++  ArgumentCountValue {
++    key: Name<'src>,
+     value: String,
+   },
+   ArgumentPatternRegex {
+@@ -23,13 +31,13 @@ pub(crate) enum CompileErrorKind<'src> {
+     max: usize,
+   },
+   AttributeArgumentExpression {
+-    attribute: &'src str,
++    attribute: Name<'src>,
+   },
+   AttributeKeyMissingValue {
+     key: Name<'src>,
+   },
+   AttributeKeyTakesNoValue {
+-    key: &'src str,
++    key: Name<'src>,
+   },
+   AttributePositionalFollowsKeyword,
+   BacktickShebang,
+@@ -53,7 +61,7 @@ pub(crate) enum CompileErrorKind<'src> {
+     first: usize,
+   },
+   DuplicateAttribute {
+-    attribute: &'src str,
++    attribute: Name<'src>,
+     first: usize,
+   },
+   DuplicateAttributeKey {
+diff --git a/src/error.rs b/src/error.rs
+index 72681e8a..f84abde1 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -16,6 +16,12 @@ pub(crate) enum Error<'src> {
+     pattern: Box<Pattern>,
+     recipe: &'src str,
+   },
++  ArgumentTooFewValues {
++    recipe: &'src str,
++    parameter: &'src str,
++    found: usize,
++    min: u64,
++  },
+   ArgumentTooManyValues {
+     recipe: &'src str,
+     parameter: &'src str,
+@@ -512,6 +518,18 @@ impl ColorDisplay for Error<'_> {
+           List::or_ticked(pattern.originals()),
+         )?;
+       }
++      ArgumentTooFewValues {
++        recipe,
++        parameter,
++        found,
++        min,
++      } => {
++        write!(
++          f,
++          "recipe `{recipe}` parameter `{parameter}` got {} but takes at least {min}",
++          Count::numbered("value", found),
++        )?;
++      }
+       ArgumentTooManyValues {
+         recipe,
+         parameter,
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index 48e44ad3..73c69c2f 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -769,8 +769,6 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+     }
+ 
+     for (parameter, argument) in parameters.iter().zip(arguments) {
+-      parameter.check_value_count(recipe, argument)?;
+-
+       let value = if argument.elements().is_empty() {
+         if let Some(default) = &parameter.default {
+           evaluator.evaluate_value(default)?
+@@ -796,6 +794,8 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+         argument.clone()
+       };
+ 
++      parameter.check_value_count(recipe, &value)?;
++
+       for element in &value {
+         parameter.check_pattern_match(recipe, element)?;
+       }
+diff --git a/src/invocation_parser.rs b/src/invocation_parser.rs
+index e636754d..9cfd92a4 100644
+--- a/src/invocation_parser.rs
++++ b/src/invocation_parser.rs
+@@ -206,12 +206,14 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+     }
+ 
+     for (group, parameter) in arguments.iter().zip(&recipe.parameters) {
+-      parameter.check_value_count(recipe, group)?;
+-
+       if parameter.value.is_some() {
+         continue;
+       }
+ 
++      if !group.is_empty() {
++        parameter.check_value_count(recipe, group)?;
++      }
++
+       for element in group {
+         parameter.check_pattern_match(recipe, element)?;
+       }
+diff --git a/src/list_feature.rs b/src/list_feature.rs
+index 7cac7ff7..e277ca05 100644
+--- a/src/list_feature.rs
++++ b/src/list_feature.rs
+@@ -3,6 +3,7 @@ use super::*;
+ #[derive(Copy, Clone, Debug, PartialEq)]
+ pub(crate) enum ListFeature {
+   ArgMax,
++  ArgMin,
+   BoolFunction,
+   ComparisonOperator,
+   Flag,
+@@ -28,6 +29,7 @@ impl ListFeature {
+       | Self::SplitFunction
+       | Self::WhichFunction => true,
+       Self::ArgMax
++      | Self::ArgMin
+       | Self::ComparisonOperator
+       | Self::Flag
+       | Self::IfWithoutElse
+@@ -45,6 +47,7 @@ impl Display for ListFeature {
+   fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+     match self {
+       Self::ArgMax => write!(f, "`[arg(max)]` requires `set lists`"),
++      Self::ArgMin => write!(f, "`[arg(min)]` requires `set lists`"),
+       Self::BoolFunction => write!(f, "the `bool()` function requires `set lists`"),
+       Self::ComparisonOperator => write!(f, "comparison operators require `set lists`"),
+       Self::Flag => write!(f, "`flag` arguments require `set lists`"),
+diff --git a/src/parameter.rs b/src/parameter.rs
+index a233926f..fcb31939 100644
+--- a/src/parameter.rs
++++ b/src/parameter.rs
+@@ -9,6 +9,7 @@ pub(crate) struct Parameter<'src> {
+   pub(crate) kind: ParameterKind,
+   pub(crate) long: Option<String>,
+   pub(crate) max: Option<u64>,
++  pub(crate) min: Option<u64>,
+   #[serde(skip)]
+   pub(crate) multiple: bool,
+   pub(crate) name: Name<'src>,
+@@ -33,20 +34,31 @@ impl<'src> Parameter<'src> {
+     recipe: &Recipe<'src>,
+     value: &Value,
+   ) -> Result<(), Error<'src>> {
+-    let Some(max) = self.max else {
+-      return Ok(());
+-    };
++    let found = value.elements().len();
+ 
+-    if u64::try_from(value.elements().len()).unwrap() <= max {
+-      return Ok(());
++    if let Some(min) = self.min
++      && u64::try_from(found).unwrap() < min
++    {
++      return Err(Error::ArgumentTooFewValues {
++        recipe: recipe.name(),
++        parameter: self.name.lexeme(),
++        found,
++        min,
++      });
+     }
+ 
+-    Err(Error::ArgumentTooManyValues {
+-      recipe: recipe.name(),
+-      parameter: self.name.lexeme(),
+-      found: value.elements().len(),
+-      max,
+-    })
++    if let Some(max) = self.max
++      && u64::try_from(found).unwrap() > max
++    {
++      return Err(Error::ArgumentTooManyValues {
++        recipe: recipe.name(),
++        parameter: self.name.lexeme(),
++        found,
++        max,
++      });
++    }
++
++    Ok(())
+   }
+ 
+   pub(crate) fn check_pattern_match(
+diff --git a/src/parser.rs b/src/parser.rs
+index 245734f1..eb695760 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -1248,6 +1248,8 @@ impl<'run, 'src> Parser<'run, 'src> {
+         long_key,
+         max,
+         max_key,
++        min,
++        min_key,
+         multiple,
+         name: arg,
+         pattern: _,
+@@ -1272,6 +1274,10 @@ impl<'run, 'src> Parser<'run, 'src> {
+         self.list_feature(ListFeature::ArgMax, **token);
+       }
+ 
++      if let Some(token) = min_key {
++        self.list_feature(ListFeature::ArgMin, **token);
++      }
++
+       if let Some(option) = long
+         && !longs.insert(&option.cooked)
+       {
+@@ -1302,6 +1308,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+           name: arg.token,
+           long: long.as_ref().map(|long| long.cooked.clone()),
+           max: max_key.map(|key| (key, max.unwrap())),
++          min: min_key.map(|key| (key, min.unwrap())),
+           multiple: multiple.is_some(),
+           short: short.as_ref().and_then(|short| short.cooked.chars().next()),
+           value: value.clone(),
+@@ -1442,6 +1449,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+     let help = None;
+     let mut long = None;
+     let mut max = None;
++    let mut min = None;
+     let mut multiple = false;
+     let pattern = None;
+     let mut short = None;
+@@ -1451,6 +1459,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+       flag = arg.flag;
+       long = arg.long;
+       max = arg.max;
++      min = arg.min;
+       multiple = arg.multiple;
+       short = arg.short;
+       value = arg.value;
+@@ -1462,11 +1471,11 @@ impl<'run, 'src> Parser<'run, 'src> {
+       }));
+     }
+ 
+-    if let Some((key, _max)) = max
++    if let Some((key, _)) = max.or(min)
+       && !multiple
+       && !kind.is_variadic()
+     {
+-      return Err(key.error(CompileErrorKind::ArgAttributeMaxRequiresMultipleOrVariadic));
++      return Err(key.error(CompileErrorKind::ArgAttributeRequiresMultipleOrVariadic { key }));
+     }
+ 
+     Ok(Parameter {
+@@ -1477,6 +1486,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+       kind,
+       long,
+       max: max.map(|(_key, max)| max),
++      min: min.map(|(_key, min)| min),
+       multiple,
+       name,
+       number: self.numerator.next(),
+@@ -1765,7 +1775,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+ 
+         if let Some(&first) = first {
+           return Err(name.error(CompileErrorKind::DuplicateAttribute {
+-            attribute: name.lexeme(),
++            attribute: name,
+             first,
+           }));
+         }

@@ -1,0 +1,18 @@
+{
+  "id": "just-7abfd69564",
+  "repo": "casey/just",
+  "commit": "7abfd69564b148943b1356597d44ce0392af35e9",
+  "parent": "f071b09b803960569c942ad6d3bc33495c516658",
+  "date": "2026-07-11",
+  "title": "Allow defaulted option before required positional parameter",
+  "pr": 3609,
+  "src_files": [
+    "src/analyzer.rs"
+  ],
+  "test_files": [
+    "tests/options.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

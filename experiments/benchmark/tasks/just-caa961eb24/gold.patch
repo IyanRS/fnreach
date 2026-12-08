@@ -1,0 +1,35 @@
+diff --git a/src/error.rs b/src/error.rs
+index 6a12feb8..2e37278b 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -84,6 +84,9 @@ pub(crate) enum Error<'src> {
+   Const {
+     const_error: ConstError<'src>,
+   },
++  CurrentDirectory {
++    source: io::Error,
++  },
+   Cygpath {
+     recipe: &'src str,
+     output_error: OutputError,
+@@ -577,6 +580,7 @@ impl ColorDisplay for Error<'_> {
+       Compile { compile_error } => Display::fmt(compile_error, f)?,
+       Config { config_error } => Display::fmt(config_error, f)?,
+       Const { const_error } => write!(f, "{const_error}")?,
++      CurrentDirectory { source } => write!(f, "failed to get current directory: {source}")?,
+       Cygpath {
+         recipe,
+         output_error,
+diff --git a/src/recipe.rs b/src/recipe.rs
+index 76e1f727..23bc4ab6 100644
+--- a/src/recipe.rs
++++ b/src/recipe.rs
+@@ -573,7 +573,7 @@ impl<'src> Recipe<'src> {
+ 
+       let working_directory = match &working_directory {
+         Some(working_directory) => working_directory.to_owned(),
+-        None => context.working_directory(),
++        None => env::current_dir().map_err(|source| Error::CurrentDirectory { source })?,
+       };
+ 
+       let inputs = inputs

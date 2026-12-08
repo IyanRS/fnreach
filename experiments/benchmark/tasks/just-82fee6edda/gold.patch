@@ -1,0 +1,367 @@
+diff --git a/src/arguments.rs b/src/arguments.rs
+index 82cfcb4d..6f12fd72 100644
+--- a/src/arguments.rs
++++ b/src/arguments.rs
+@@ -356,11 +356,14 @@ pub(crate) struct Subcommand {
+   )]
+   pub(crate) choose: bool,
+   #[arg(
+-    help = "Clear the recipe cache",
++    conflicts_with = "arguments",
++    help = "Clear recipe cache, optionally restricted to recipes whose path begins with <PATH>",
+     help_heading = Self::HEADING,
+     long,
++    num_args = 0..,
++    value_name = "PATH",
+   )]
+-  pub(crate) clean: bool,
++  pub(crate) clean: Option<Vec<String>>,
+   #[arg(
+     allow_hyphen_values = true,
+     help = "Run an arbitrary command with the working directory, `.env`, overrides, and exports \
+diff --git a/src/cache_entry.rs b/src/cache_entry.rs
+new file mode 100644
+index 00000000..26d239f0
+--- /dev/null
++++ b/src/cache_entry.rs
+@@ -0,0 +1,6 @@
++use super::*;
++
++#[derive(Deserialize, Serialize)]
++pub(crate) struct CacheEntry {
++  pub(crate) recipe: Modulepath,
++}
+diff --git a/src/cache_lock.rs b/src/cache_lock.rs
+index a9ded7b4..c22ecb11 100644
+--- a/src/cache_lock.rs
++++ b/src/cache_lock.rs
+@@ -8,12 +8,7 @@ pub(crate) struct CacheLock {
+ 
+ impl CacheLock {
+   pub(crate) fn save(mut self) -> RunResult<'static> {
+-    #[derive(Serialize)]
+-    struct Entry {
+-      recipe: Modulepath,
+-    }
+-
+-    let entry = Entry {
++    let entry = CacheEntry {
+       recipe: self.recipe,
+     };
+ 
+diff --git a/src/config.rs b/src/config.rs
+index fdad61d8..4eb7414f 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -169,8 +169,14 @@ impl Config {
+       Ok(Subcommand::Choose {
+         chooser: arguments.chooser.clone(),
+       })
+-    } else if arguments.subcommand.clean {
+-      Ok(Subcommand::Clean)
++    } else if arguments.subcommand.clean.is_some() {
++      Ok(Subcommand::Clean {
++        path: if positional.arguments.is_empty() {
++          None
++        } else {
++          Some(Self::parse_modulepath(&positional.arguments)?)
++        },
++      })
+     } else if let Some(mut command) = arguments.subcommand.command.clone() {
+       Ok(Subcommand::Command {
+         binary: command.remove(0),
+@@ -258,6 +264,7 @@ impl Config {
+         .subcommand
+         .list
+         .as_deref()
++        .or(arguments.subcommand.clean.as_deref())
+         .or(arguments.subcommand.show.as_deref())
+         .or(arguments.subcommand.usage.as_deref())
+         .unwrap_or(arguments.arguments.as_slice())
+diff --git a/src/count.rs b/src/count.rs
+index 416c44e7..b1e15f7c 100644
+--- a/src/count.rs
++++ b/src/count.rs
+@@ -2,6 +2,7 @@ use super::*;
+ 
+ pub(crate) struct Count<T: Display> {
+   count: usize,
++  irregular: Option<T>,
+   noun: T,
+   numbered: bool,
+ }
+@@ -10,6 +11,16 @@ impl<T: Display> Count<T> {
+   pub(crate) fn numbered(noun: T, count: impl Borrow<usize>) -> Self {
+     Self {
+       count: *count.borrow(),
++      irregular: None,
++      noun,
++      numbered: true,
++    }
++  }
++
++  pub(crate) fn numbered_irregular(noun: T, irregular: T, count: impl Borrow<usize>) -> Self {
++    Self {
++      count: *count.borrow(),
++      irregular: Some(irregular),
+       noun,
+       numbered: true,
+     }
+@@ -18,6 +29,7 @@ impl<T: Display> Count<T> {
+   pub(crate) fn unnumbered(noun: T, count: impl Borrow<usize>) -> Self {
+     Self {
+       count: *count.borrow(),
++      irregular: None,
+       noun,
+       numbered: false,
+     }
+@@ -29,10 +41,20 @@ impl<T: Display> Display for Count<T> {
+     if self.numbered {
+       write!(f, "{} ", self.count)?;
+     }
+-    write!(f, "{}", self.noun)?;
+-    if self.count != 1 {
+-      write!(f, "s")?;
++
++    if let Some(irregular) = &self.irregular {
++      if self.count == 1 {
++        write!(f, "{}", self.noun)?;
++      } else {
++        write!(f, "{irregular}")?;
++      }
++    } else {
++      write!(f, "{}", self.noun)?;
++      if self.count != 1 {
++        write!(f, "s")?;
++      }
+     }
++
+     Ok(())
+   }
+ }
+@@ -43,11 +65,23 @@ mod tests {
+ 
+   #[test]
+   fn count() {
+-    assert_eq!(Count::unnumbered("dog", 0).to_string(), "dogs");
+-    assert_eq!(Count::unnumbered("dog", 1).to_string(), "dog");
+-    assert_eq!(Count::unnumbered("dog", 2).to_string(), "dogs");
+     assert_eq!(Count::numbered("dog", 0).to_string(), "0 dogs");
+     assert_eq!(Count::numbered("dog", 1).to_string(), "1 dog");
+     assert_eq!(Count::numbered("dog", 2).to_string(), "2 dogs");
++    assert_eq!(
++      Count::numbered_irregular("foot", "feet", 0).to_string(),
++      "0 feet"
++    );
++    assert_eq!(
++      Count::numbered_irregular("foot", "feet", 1).to_string(),
++      "1 foot"
++    );
++    assert_eq!(
++      Count::numbered_irregular("foot", "feet", 2).to_string(),
++      "2 feet"
++    );
++    assert_eq!(Count::unnumbered("dog", 0).to_string(), "dogs");
++    assert_eq!(Count::unnumbered("dog", 1).to_string(), "dog");
++    assert_eq!(Count::unnumbered("dog", 2).to_string(), "dogs");
+   }
+ }
+diff --git a/src/error.rs b/src/error.rs
+index 40160c2e..8facf726 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -24,6 +24,10 @@ pub(crate) enum Error<'src> {
+     token: Token<'src>,
+     output_error: OutputError,
+   },
++  CacheEntryRead {
++    path: PathBuf,
++    source: serde_json::Error,
++  },
+   CacheEntryWrite {
+     path: PathBuf,
+     source: serde_json::Error,
+@@ -505,6 +509,11 @@ impl ColorDisplay for Error<'_> {
+           "backtick succeeded but stdout was not utf8: {utf8_error}",
+         )?,
+       },
++      CacheEntryRead { path, source } => write!(
++        f,
++        "failed to read cache entry at `{}`: {source}",
++        path.display(),
++      )?,
+       CacheEntryWrite { path, source } => write!(
+         f,
+         "failed to write cache entry at `{}`: {source}",
+diff --git a/src/lib.rs b/src/lib.rs
+index 7f237bcd..069c2e3f 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -17,6 +17,7 @@ pub(crate) use {
+     attribute_set::AttributeSet,
+     binding::Binding,
+     cache::Cache,
++    cache_entry::CacheEntry,
+     cache_key::CacheKey,
+     cache_lock::CacheLock,
+     cache_status::CacheStatus,
+@@ -137,7 +138,7 @@ pub(crate) use {
+   rand::seq::IndexedRandom,
+   regex::Regex,
+   serde::{
+-    Deserialize, Serialize, Serializer,
++    Deserialize, Deserializer, Serialize, Serializer,
+     ser::{SerializeMap, SerializeSeq, SerializeStruct},
+   },
+   snafu::{ResultExt, Snafu},
+@@ -218,6 +219,7 @@ mod attribute;
+ mod attribute_set;
+ mod binding;
+ mod cache;
++mod cache_entry;
+ mod cache_key;
+ mod cache_lock;
+ mod cache_status;
+diff --git a/src/modulepath.rs b/src/modulepath.rs
+index 79930ee5..5c21ca44 100644
+--- a/src/modulepath.rs
++++ b/src/modulepath.rs
+@@ -37,6 +37,17 @@ impl Serialize for Modulepath {
+   }
+ }
+ 
++impl<'de> Deserialize<'de> for Modulepath {
++  fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
++  where
++    D: Deserializer<'de>,
++  {
++    let string = String::deserialize(deserializer)?;
++    Modulepath::from_argument(&string)
++      .map_err(|()| serde::de::Error::custom(format!("invalid module path: `{string}`")))
++  }
++}
++
+ impl From<&Namepath<'_>> for Modulepath {
+   fn from(namepath: &Namepath) -> Self {
+     Self {
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index e430dee9..8e415f6e 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -18,7 +18,9 @@ pub(crate) enum Subcommand {
+   Choose {
+     chooser: Option<PathBuf>,
+   },
+-  Clean,
++  Clean {
++    path: Option<Modulepath>,
++  },
+   Command {
+     arguments: Vec<OsString>,
+     binary: OsString,
+@@ -110,7 +112,7 @@ impl Subcommand {
+       Command { .. } | Evaluate { .. } => {
+         justfile.run(config, &search, &[], &compilation.overrides)?;
+       }
+-      Clean => Self::clean(search)?,
++      Clean { path } => Self::clean(config, &search, path.as_ref())?,
+       Dump { format } => Self::dump(config, compilation, *format)?,
+       Groups => Self::groups(config, justfile),
+       List { path } => Self::list(config, justfile, path)?,
+@@ -344,10 +346,10 @@ impl Subcommand {
+     Ok(())
+   }
+ 
+-  fn clean(search: Search) -> RunResult<'static> {
++  fn clean(config: &Config, search: &Search, prefix: Option<&Modulepath>) -> RunResult<'static> {
+     let entry_re = Regex::new(r"^[0-9a-f]{64}\.json$").unwrap();
+ 
+-    let path = Cache::dir(&search);
++    let path = Cache::dir(search);
+ 
+     let context = |source| Error::FilesystemIo {
+       source,
+@@ -355,17 +357,49 @@ impl Subcommand {
+     };
+ 
+     let dir = match fs::read_dir(&path) {
+-      Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
++      Err(err) if err.kind() == io::ErrorKind::NotFound => {
++        if config.verbosity.loud() {
++          eprintln!("recipe cache not found");
++        }
++        return Ok(());
++      }
+       result => result.map_err(context)?,
+     };
+ 
++    let mut removed = 0;
++
+     for entry in dir {
+       let entry = entry.map_err(context)?;
+ 
+-      if entry_re.is_match(&entry.file_name().to_string_lossy()) {
+-        let path = entry.path();
+-        fs::remove_file(&path).map_err(|source| Error::FilesystemIo { source, path })?;
++      if !entry_re.is_match(&entry.file_name().to_string_lossy()) {
++        continue;
++      }
++
++      let path = entry.path();
++
++      if let Some(prefix) = prefix {
++        let json = fs::read_to_string(&path).map_err(|source| Error::FilesystemIo {
++          source,
++          path: path.clone(),
++        })?;
++
++        let entry =
++          serde_json::from_str::<CacheEntry>(&json).map_err(|source| Error::CacheEntryRead {
++            source,
++            path: path.clone(),
++          })?;
++
++        if !entry.recipe.starts_with(prefix) {
++          continue;
++        }
+       }
++
++      fs::remove_file(&path).map_err(|source| Error::FilesystemIo {
++        source,
++        path: path.clone(),
++      })?;
++
++      removed += 1;
+     }
+ 
+     if let Err(err) = fs::remove_dir(&path)
+@@ -374,6 +408,13 @@ impl Subcommand {
+       return Err(context(err));
+     }
+ 
++    if config.verbosity.loud() {
++      eprintln!(
++        "removed {}",
++        Count::numbered_irregular("cache entry", "cache entries", removed)
++      );
++    }
++
+     Ok(())
+   }
+ 
+@@ -881,7 +922,6 @@ impl Subcommand {
+   pub(crate) fn takes_arguments(&self) -> bool {
+     match self {
+       Self::Changelog
+-      | Self::Clean
+       | Self::Dump { .. }
+       | Self::Edit
+       | Self::Format
+@@ -890,6 +930,7 @@ impl Subcommand {
+       | Self::Summary
+       | Self::Variables => false,
+       Self::Choose { .. }
++      | Self::Clean { .. }
+       | Self::Command { .. }
+       | Self::Completions { .. }
+       | Self::Evaluate { .. }

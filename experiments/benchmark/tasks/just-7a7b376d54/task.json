@@ -1,0 +1,18 @@
+{
+  "id": "just-7a7b376d54",
+  "repo": "casey/just",
+  "commit": "7a7b376d54e1378492d2104df3ce4fb770ca10d4",
+  "parent": "b3788096aed2a86e1da7f68d4ffe44986c309733",
+  "date": "2026-07-07",
+  "title": "Fix `is_dependency()` in `[confirm]` expressions",
+  "pr": 3558,
+  "src_files": [
+    "src/justfile.rs"
+  ],
+  "test_files": [
+    "tests/confirm.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

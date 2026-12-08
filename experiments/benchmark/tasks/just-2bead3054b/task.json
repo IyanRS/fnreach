@@ -1,0 +1,22 @@
+{
+  "id": "just-2bead3054b",
+  "repo": "casey/just",
+  "commit": "2bead3054b6f706a220c65a7aa6aa0253241d0da",
+  "parent": "c066d60965f38e0f0f50a3cbd6efce34f8963e1b",
+  "date": "2026-06-15",
+  "title": "Join lists in `assert()` and `[confirm]` messages",
+  "pr": 3408,
+  "src_files": [
+    "src/evaluator.rs",
+    "src/recipe.rs",
+    "src/string_context.rs"
+  ],
+  "test_files": [
+    "tests/lists.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

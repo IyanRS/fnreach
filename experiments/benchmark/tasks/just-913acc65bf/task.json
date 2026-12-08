@@ -1,0 +1,29 @@
+{
+  "id": "just-913acc65bf",
+  "repo": "casey/just",
+  "commit": "913acc65bf020cb4a02601ba68998e69e1574fb1",
+  "parent": "8caeffae090043ad125cb52c672e6aa4019a74ab",
+  "date": "2026-06-14",
+  "title": "`if` without `else` evalutes to `[]` when false",
+  "pr": 3401,
+  "src_files": [
+    "src/evaluator.rs",
+    "src/expression.rs",
+    "src/list_feature.rs",
+    "src/node.rs",
+    "src/parser.rs",
+    "src/references.rs"
+  ],
+  "test_files": [
+    "tests/conditional.rs",
+    "tests/error_messages.rs",
+    "tests/format.rs",
+    "tests/imports.rs"
+  ],
+  "other_files": [
+    "GRAMMAR.md",
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

@@ -1,0 +1,28 @@
+{
+  "id": "just-d7c2000b47",
+  "repo": "casey/just",
+  "commit": "d7c2000b47223ffa5d2709a147f13dfb9b6cfe95",
+  "parent": "ef6a4b011cbe678d2cbdcbb765832707ebd0aee3",
+  "date": "2026-06-23",
+  "title": "Add module aliases",
+  "pr": 3472,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/invocation_parser.rs",
+    "src/justfile.rs",
+    "src/lib.rs",
+    "src/module_alias.rs",
+    "src/recipe_resolver.rs",
+    "src/resolution.rs",
+    "src/subcommand.rs",
+    "src/table.rs"
+  ],
+  "test_files": [
+    "tests/alias.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

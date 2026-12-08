@@ -1,0 +1,22 @@
+{
+  "id": "just-4b21162cf9",
+  "repo": "casey/just",
+  "commit": "4b21162cf94ef8e363b445201f292ceaae00cdec",
+  "parent": "0bd02b83863027667f40fa306a9d910e23673aef",
+  "date": "2026-07-06",
+  "title": "Don't deduplicate ASTs",
+  "pr": 3552,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/compilation.rs",
+    "src/compiler.rs",
+    "src/modulepath.rs",
+    "src/testing.rs"
+  ],
+  "test_files": [
+    "tests/overrides.rs"
+  ],
+  "other_files": [],
+  "stratum": "5+",
+  "status": "candidate"
+}

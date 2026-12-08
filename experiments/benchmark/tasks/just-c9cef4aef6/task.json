@@ -1,0 +1,18 @@
+{
+  "id": "just-c9cef4aef6",
+  "repo": "casey/just",
+  "commit": "c9cef4aef69c720d227cd1033354ce0db6856c17",
+  "parent": "585ae59ddf0a6c960c8d8438348e03323589cdc8",
+  "date": "2026-07-11",
+  "title": "Report disabled recipes and aliases in `--show` and `--usage`",
+  "pr": 3632,
+  "src_files": [
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/show.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

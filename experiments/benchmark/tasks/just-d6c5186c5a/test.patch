@@ -1,0 +1,24 @@
+diff --git a/tests/lazy.rs b/tests/lazy.rs
+index 2d0e177d..363d5c4b 100644
+--- a/tests/lazy.rs
++++ b/tests/lazy.rs
+@@ -336,3 +336,19 @@ fn eager_assignments_are_evaluated() {
+     )
+     .failure();
+ }
++
++#[test]
++fn eager_assignment_dump() {
++  assert_dump(
++    "
++      set lazy
++
++      eager foo := 'bar'
++    ",
++    "
++      set lazy
++
++      eager foo := 'bar'
++    ",
++  );
++}

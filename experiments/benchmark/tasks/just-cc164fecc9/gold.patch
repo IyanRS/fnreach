@@ -1,0 +1,274 @@
+diff --git a/README.md b/README.md
+index b8a62413..66562457 100644
+--- a/README.md
++++ b/README.md
+@@ -2647,9 +2647,9 @@ change their behavior.
+ 
+ | Name | Type | Description |
+ |------|------|-------------|
+-| `[arg(ARG, help="HELP")]`<sup>1.46.0</sup> | recipe | Print help string `HELP` for `ARG` in usage messages. |
++| `[arg(ARG, help="HELP")]`<sup>1.46.0</sup> | recipe | Print help string `HELP` for `ARG` in usage messages. May be a const expression<sup>master</sup>. |
+ | `[arg(ARG, long="LONG")]`<sup>1.46.0</sup> | recipe | Require values of argument `ARG` to be passed as `--LONG` option. |
+-| `[arg(ARG, pattern="PATTERN")]`<sup>1.45.0</sup> | recipe | Require values of argument `ARG` to match regular expression `PATTERN`. |
++| `[arg(ARG, pattern="PATTERN")]`<sup>1.45.0</sup> | recipe | Require values of argument `ARG` to match regular expression `PATTERN`. May be a const expression<sup>master</sup>. |
+ | `[arg(ARG, short="S")]`<sup>1.46.0</sup> | recipe | Require values of argument `ARG` to be passed as short `-S` option. |
+ | `[arg(ARG, value=VALUE)]`<sup>1.46.0</sup> | recipe | Makes option `ARG` a flag which does not take a value. |
+ | `[cache]`<sup>1.54.0</sup> | recipe | Skip recipe invocations when a matching entry exists in the cache. See [cached recipes](#cached-recipes) for details. Currently unstable. |
+@@ -3293,7 +3293,7 @@ foo $bar:
+ ```
+ 
+ Parameters may be constrained to match regular expression patterns using the
+-`[arg("name", pattern="pattern")]` attribute<sup>1.45.0</sup>:
++`[arg("name", pattern=PATTERN)]` attribute<sup>1.45.0</sup>:
+ 
+ ```just
+ [arg('n', pattern='\d+')]
+@@ -3301,6 +3301,8 @@ double n:
+   echo $(({{n}} * 2))
+ ```
+ 
++The value of `pattern` may be a const expression<sup>master</sup>.
++
+ A leading `^` and trailing `$` are added to the pattern, so it must match the
+ entire argument value.
+ 
+@@ -3336,6 +3338,8 @@ Help strings may be added to arguments using the `[arg(ARG, help=HELP)]` attribu
+ foo bar:
+ ```
+ 
++The value `help` may be a const expression<sup>master</sup>.
++
+ ```console
+ $ just --usage foo
+ Usage: just foo bar
+diff --git a/src/analyzer.rs b/src/analyzer.rs
+index 22163d08..a555d0e8 100644
+--- a/src/analyzer.rs
++++ b/src/analyzer.rs
+@@ -216,16 +216,22 @@ impl<'run, 'src> Analyzer<'run, 'src> {
+             .recipes
+             .iter()
+             .flat_map(|recipe| &recipe.attributes)
+-            .filter_map(|attribute| {
+-              if let Attribute::Arg {
+-                pattern_property: Some((_, expression)),
++            .flat_map(|attribute| {
++              let (help, pattern) = if let Attribute::Arg {
++                help_property,
++                pattern_property,
+                 ..
+               } = attribute
+               {
+-                Some(expression)
++                (help_property.as_ref(), pattern_property.as_ref())
+               } else {
+-                None
+-              }
++                (None, None)
++              };
++
++              help
++                .into_iter()
++                .chain(pattern)
++                .map(|(_, expression)| expression)
+             }),
+         )
+         .flat_map(|expression| expression.references())
+diff --git a/src/arg_attribute.rs b/src/arg_attribute.rs
+index 6d3800d5..dda53ceb 100644
+--- a/src/arg_attribute.rs
++++ b/src/arg_attribute.rs
+@@ -2,10 +2,8 @@ use super::*;
+ 
+ pub(crate) struct ArgAttribute<'src> {
+   pub(crate) flag: bool,
+-  pub(crate) help: Option<String>,
+   pub(crate) long: Option<String>,
+   pub(crate) name: Token<'src>,
+-  pub(crate) pattern: Option<Pattern>,
+   pub(crate) short: Option<char>,
+   pub(crate) value: Option<Expression<'src>>,
+ }
+diff --git a/src/attribute.rs b/src/attribute.rs
+index 6491c4bc..a718bd37 100644
+--- a/src/attribute.rs
++++ b/src/attribute.rs
+@@ -14,7 +14,9 @@ pub(crate) enum Attribute<'src> {
+   Arg {
+     #[serde(skip)]
+     flag: Option<Token<'src>>,
+-    help: Option<StringLiteral<'src>>,
++    help: Option<String>,
++    #[serde(skip)]
++    help_property: Option<(Name<'src>, Expression<'src>)>,
+     long: Option<StringLiteral<'src>>,
+     #[serde(skip)]
+     long_key: Option<Name<'src>>,
+@@ -248,13 +250,12 @@ impl<'src> Attribute<'src> {
+           })
+           .transpose()?;
+ 
+-        let help = Self::remove_required(&mut keyword_arguments, "help")?
+-          .map(|(key, expression)| Self::require_string_literal(name, key, expression))
+-          .transpose()?;
++        let help_property = Self::remove_required(&mut keyword_arguments, "help")?;
+ 
+         Self::Arg {
+           flag,
+-          help,
++          help: None,
++          help_property,
+           long,
+           long_key,
+           name: arg,
+@@ -379,7 +380,8 @@ impl Display for Attribute<'_> {
+     match self {
+       Self::Arg {
+         flag,
+-        help,
++        help: _,
++        help_property,
+         long,
+         long_key,
+         name,
+@@ -412,7 +414,7 @@ impl Display for Attribute<'_> {
+           write!(f, ", flag")?;
+         }
+ 
+-        if let Some(help) = help {
++        if let Some((_key, help)) = help_property {
+           write!(f, ", help={help}")?;
+         }
+ 
+diff --git a/src/evaluator.rs b/src/evaluator.rs
+index 0251f2f0..adc9ec21 100644
+--- a/src/evaluator.rs
++++ b/src/evaluator.rs
+@@ -446,7 +446,10 @@ impl<'src, 'run> Evaluator<'src, 'run> {
+     Ok(value.join())
+   }
+ 
+-  fn evaluate_value_const(&mut self, expression: &Expression<'src>) -> CompileResult<'src, Value> {
++  pub(crate) fn evaluate_value_const(
++    &mut self,
++    expression: &Expression<'src>,
++  ) -> CompileResult<'src, Value> {
+     assert!(self.context.is_none());
+     self
+       .evaluate_value(expression)
+diff --git a/src/parser.rs b/src/parser.rs
+index cdcd3a60..1ea899f5 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -1248,11 +1248,12 @@ impl<'run, 'src> Parser<'run, 'src> {
+     for attribute in &attributes {
+       let Attribute::Arg {
+         flag,
+-        help,
++        help: _,
++        help_property: _,
+         long,
+         long_key,
+         name: arg,
+-        pattern,
++        pattern: _,
+         pattern_property: _,
+         short,
+         value,
+@@ -1289,9 +1290,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+         arg.cooked.clone(),
+         ArgAttribute {
+           flag: flag.is_some(),
+-          help: help.as_ref().map(|literal| literal.cooked.clone()),
+           name: arg.token,
+-          pattern: pattern.clone(),
+           long: long.as_ref().map(|long| long.cooked.clone()),
+           short: short
+             .as_ref()
+@@ -1431,17 +1430,15 @@ impl<'run, 'src> Parser<'run, 'src> {
+     };
+ 
+     let mut flag = false;
+-    let mut help = None;
++    let help = None;
+     let mut long = None;
+-    let mut pattern = None;
++    let pattern = None;
+     let mut short = None;
+     let mut value = None;
+ 
+     if let Some(arg) = arg_attributes.remove(name.lexeme()) {
+       flag = arg.flag;
+-      help = arg.help;
+       long = arg.long;
+-      pattern = arg.pattern;
+       short = arg.short;
+       value = arg.value;
+     }
+diff --git a/src/unresolved_recipe.rs b/src/unresolved_recipe.rs
+index 3dbe70d1..3412c8e1 100644
+--- a/src/unresolved_recipe.rs
++++ b/src/unresolved_recipe.rs
+@@ -80,10 +80,16 @@ impl<'src> UnresolvedRecipe<'src> {
+           resolve_expression(expression, &self.parameters)?;
+         }
+         Attribute::Arg {
+-          pattern_property: Some((_, expression)),
++          help_property,
++          pattern_property,
+           ..
+         } => {
+-          resolve_expression(expression, &[])?;
++          if let Some((_key, expression)) = help_property {
++            resolve_expression(expression, &[])?;
++          }
++          if let Some((_key, expression)) = pattern_property {
++            resolve_expression(expression, &[])?;
++          }
+         }
+         Attribute::Env(key, value) => {
+           resolve_expression(key, &[])?;
+@@ -97,6 +103,26 @@ impl<'src> UnresolvedRecipe<'src> {
+       .attributes
+       .into_items()
+       .map(|(mut attribute, name)| {
++        if let Attribute::Arg {
++          help,
++          help_property: Some((_key, expression)),
++          name: arg,
++          ..
++        } = &mut attribute
++        {
++          let value = evaluator.evaluate_value_const(expression)?;
++          if !value.is_empty() {
++            let value = value.join();
++            self
++              .parameters
++              .iter_mut()
++              .find(|parameter| parameter.name.lexeme() == arg.cooked)
++              .unwrap()
++              .help = Some(value.clone());
++            *help = Some(value);
++          }
++        }
++
+         if let Attribute::Arg {
+           name: arg,
+           pattern,
+@@ -107,13 +133,12 @@ impl<'src> UnresolvedRecipe<'src> {
+           let value =
+             evaluator.evaluate_string_const(expression, StringContext::ArgPattern(*key))?;
+           let compiled = Pattern::new(&value, *key)?;
+-          if let Some(parameter) = self
++          self
+             .parameters
+             .iter_mut()
+             .find(|parameter| parameter.name.lexeme() == arg.cooked)
+-          {
+-            parameter.pattern = Some(compiled.clone());
+-          }
++            .unwrap()
++            .pattern = Some(compiled.clone());
+           *pattern = Some(compiled);
+         }
+         Ok((attribute, name))

@@ -1,0 +1,12 @@
+diff --git a/src/parameter.rs b/src/parameter.rs
+index fcb31939..1b6cbbeb 100644
+--- a/src/parameter.rs
++++ b/src/parameter.rs
+@@ -10,7 +10,6 @@ pub(crate) struct Parameter<'src> {
+   pub(crate) long: Option<String>,
+   pub(crate) max: Option<u64>,
+   pub(crate) min: Option<u64>,
+-  #[serde(skip)]
+   pub(crate) multiple: bool,
+   pub(crate) name: Name<'src>,
+   #[serde(skip)]

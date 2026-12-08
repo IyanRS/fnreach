@@ -1,0 +1,18 @@
+{
+  "id": "just-3e866cb09a",
+  "repo": "casey/just",
+  "commit": "3e866cb09a2fc87cbe6c05a90c5b58e08f8bb663",
+  "parent": "044a01c9609a4ac1a8be8b556445706f5b084b51",
+  "date": "2026-07-11",
+  "title": "Ignore disabled indentation settings",
+  "pr": 3618,
+  "src_files": [
+    "src/ast.rs"
+  ],
+  "test_files": [
+    "tests/format.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

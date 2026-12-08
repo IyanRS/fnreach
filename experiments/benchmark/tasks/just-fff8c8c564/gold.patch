@@ -1,0 +1,110 @@
+diff --git a/src/attribute.rs b/src/attribute.rs
+index 215d3c69..92b30f8a 100644
+--- a/src/attribute.rs
++++ b/src/attribute.rs
+@@ -138,10 +138,10 @@ impl<'src> Attribute<'src> {
+     }
+ 
+     if discriminant.accepts_expressions() {
+-      if let Some((_name, (keyword, _literal))) = keyword_arguments.pop_first() {
+-        return Err(keyword.error(CompileErrorKind::UnknownAttributeKeyword {
++      if let Some((_name, (key, _literal))) = keyword_arguments.pop_first() {
++        return Err(key.error(CompileErrorKind::UnknownAttributeKey {
+           attribute: name.lexeme(),
+-          keyword: keyword.lexeme(),
++          key: key.lexeme(),
+         }));
+       }
+ 
+@@ -316,13 +316,11 @@ impl<'src> Attribute<'src> {
+       AttributeDiscriminant::Windows => Self::Windows,
+     };
+ 
+-    if let Some((_name, (keyword_name, _literal))) = keyword_arguments.pop_first() {
+-      return Err(
+-        keyword_name.error(CompileErrorKind::UnknownAttributeKeyword {
+-          attribute: name.lexeme(),
+-          keyword: keyword_name.lexeme(),
+-        }),
+-      );
++    if let Some((_name, (key, _literal))) = keyword_arguments.pop_first() {
++      return Err(key.error(CompileErrorKind::UnknownAttributeKey {
++        attribute: name.lexeme(),
++        key: key.lexeme(),
++      }));
+     }
+ 
+     Ok(attribute)
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index 44c15153..ead9c43a 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -127,6 +127,9 @@ impl Display for CompileError<'_> {
+         first.ordinal(),
+         self.token.line.ordinal(),
+       ),
++      DuplicateAttributeKey { attribute, key } => {
++        write!(f, "duplicate key `{key}` for `{attribute}` attribute")
++      }
+       DuplicateDefault { recipe } => write!(
+         f,
+         "recipe `{recipe}` has duplicate `[default]` attribute, which may only appear once per module",
+@@ -390,8 +393,8 @@ impl Display for CompileError<'_> {
+       AttributeKeyMissingValue { key } => {
+         write!(f, "attribute key `{key}` requires value")
+       }
+-      UnknownAttributeKeyword { attribute, keyword } => {
+-        write!(f, "unknown keyword `{keyword}` for `{attribute}` attribute")
++      UnknownAttributeKey { attribute, key } => {
++        write!(f, "unknown key `{key}` for `{attribute}` attribute")
+       }
+       UnknownAttribute { attribute } => write!(f, "unknown attribute `{attribute}`"),
+       UnknownDependency { recipe, unknown } => {
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index 4753444e..39695dd1 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -44,6 +44,10 @@ pub(crate) enum CompileErrorKind<'src> {
+     attribute: &'src str,
+     first: usize,
+   },
++  DuplicateAttributeKey {
++    attribute: &'src str,
++    key: &'src str,
++  },
+   DuplicateDefault {
+     recipe: &'src str,
+   },
+@@ -205,9 +209,9 @@ pub(crate) enum CompileErrorKind<'src> {
+   UnknownAttribute {
+     attribute: &'src str,
+   },
+-  UnknownAttributeKeyword {
++  UnknownAttributeKey {
+     attribute: &'src str,
+-    keyword: &'src str,
++    key: &'src str,
+   },
+   UnknownDependency {
+     recipe: &'src str,
+diff --git a/src/parser.rs b/src/parser.rs
+index dec843b6..a3e4e149 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -1679,7 +1679,15 @@ impl<'run, 'src> Parser<'run, 'src> {
+                   .then(|| self.parse_expression())
+                   .transpose()?;
+ 
+-                keyword_arguments.insert(key.lexeme(), (key, value));
++                if keyword_arguments
++                  .insert(key.lexeme(), (key, value))
++                  .is_some()
++                {
++                  return Err(key.error(CompileErrorKind::DuplicateAttributeKey {
++                    attribute: name.lexeme(),
++                    key: key.lexeme(),
++                  }));
++                }
+               } else {
+                 let token = self.next()?;
+                 let expression = self.parse_expression()?;

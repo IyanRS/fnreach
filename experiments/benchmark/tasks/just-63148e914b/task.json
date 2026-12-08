@@ -1,0 +1,28 @@
+{
+  "id": "just-63148e914b",
+  "repo": "casey/just",
+  "commit": "63148e914b8883f730fb34d0b934dea84dce204f",
+  "parent": "e1528d167f4b9a178216aee47f24fc64aba9563a",
+  "date": "2026-06-15",
+  "title": "Make `which()` require `set lists`",
+  "pr": 3418,
+  "src_files": [
+    "src/analyzer.rs",
+    "src/ast.rs",
+    "src/function.rs",
+    "src/lib.rs",
+    "src/list_feature.rs",
+    "src/parser.rs",
+    "src/restricted_function.rs",
+    "src/unstable_feature.rs"
+  ],
+  "test_files": [
+    "tests/comparison.rs",
+    "tests/which_function.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

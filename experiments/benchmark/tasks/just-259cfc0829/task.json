@@ -1,0 +1,18 @@
+{
+  "id": "just-259cfc0829",
+  "repo": "casey/just",
+  "commit": "259cfc08294b6d16f9797ed825587bf399413691",
+  "parent": "a866d58884c70b6ef2d5c55b56a11eb81a32414f",
+  "date": "2026-07-11",
+  "title": "Trim non-cycle prefix from circular variable dependency errors",
+  "pr": 3634,
+  "src_files": [
+    "src/variable_resolver.rs"
+  ],
+  "test_files": [
+    "tests/misc.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

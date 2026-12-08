@@ -1,0 +1,266 @@
+diff --git a/README.md b/README.md
+index 4963af72..4b839a8b 100644
+--- a/README.md
++++ b/README.md
+@@ -4590,6 +4590,15 @@ However, they are not preserved by the formatter. To prevent comments from being
+ silently dropped, the formatter will return an error if the justfile has
+ comments which it cannot preserve.
+ 
++Files other than the current justfile can be formatted by passing them as
++arguments to `--fmt-files`<sup>master</sup>:
++
++```console
++$ just --fmt-files foo bar
++wrote justfile to `foo`
++wrote justfile to `bar`
++```
++
+ Cached Recipes
+ --------------
+ 
+diff --git a/src/arguments.rs b/src/arguments.rs
+index b5db30c2..555bf00e 100644
+--- a/src/arguments.rs
++++ b/src/arguments.rs
+@@ -56,10 +56,10 @@ pub struct Arguments {
+   )]
+   pub(crate) ceiling: Option<Utf8PathBuf>,
+   #[arg(
+-    help = "Run `--fmt` in 'check' mode. Exits with 0 if justfile is formatted correctly. \
+-            Exits with 1 and prints a diff if formatting is required.",
++    help = "Run `--fmt` or `--fmt-files` in 'check' mode. Exits with 0 if justfile is formatted \
++            correctly. Exits with 1 and prints a diff if formatting is required.",
+     long,
+-    requires = "fmt"
++    requires = "format"
+   )]
+   pub(crate) check: bool,
+   #[arg(
+@@ -425,11 +425,24 @@ pub(crate) struct Subcommand {
+   pub(crate) evaluate: bool,
+   #[arg(
+     alias = "format",
++    group = "format",
+     help = "Format and overwrite justfile",
+     help_heading = Self::HEADING,
+     long,
+   )]
+   pub(crate) fmt: bool,
++  #[arg(
++    add = ArgValueCompleter::new(PathCompleter::file()),
++    alias = "format-files",
++    conflicts_with_all = ["arguments", "set"],
++    group = "format",
++    help = "Format and overwrite <FILE>",
++    help_heading = Self::HEADING,
++    long,
++    num_args = 1..,
++    value_name = "FILE",
++  )]
++  pub(crate) fmt_files: Option<Vec<Utf8PathBuf>>,
+   #[arg(
+     help = "List recipe groups",
+     help_heading = Self::HEADING,
+diff --git a/src/config.rs b/src/config.rs
+index 8980cd70..8281ab21 100644
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -116,8 +116,6 @@ impl Config {
+   }
+ 
+   fn search_config(arguments: &Arguments, positional: &Positional) -> ConfigResult<SearchConfig> {
+-    const STANDARD_INPUT_ARGUMENT: &str = "-";
+-
+     let justfile = arguments.justfile.clone();
+ 
+     let working_directory = arguments.working_directory.clone();
+@@ -133,7 +131,7 @@ impl Config {
+       match (justfile, working_directory) {
+         (None, None) => Ok(SearchConfig::FromInvocationDirectory),
+         (Some(justfile), working_directory) => {
+-          if justfile == Utf8Path::new(STANDARD_INPUT_ARGUMENT) {
++          if justfile == Utf8Path::new("-") {
+             Ok(SearchConfig::FromStandardInput { working_directory })
+           } else if let Some(working_directory) = working_directory {
+             Ok(SearchConfig::WithJustfileAndWorkingDirectory {
+@@ -206,6 +204,10 @@ impl Config {
+       })
+     } else if arguments.subcommand.fmt {
+       Ok(Subcommand::Format)
++    } else if let Some(files) = &arguments.subcommand.fmt_files {
++      Ok(Subcommand::FormatFiles {
++        files: files.clone(),
++      })
+     } else if arguments.subcommand.groups {
+       Ok(Subcommand::Groups)
+     } else if arguments.subcommand.init {
+@@ -1283,6 +1285,42 @@ mod tests {
+     },
+   }
+ 
++  error! {
++    name: fmt_files_conflicts_with_arguments,
++    args: ["--fmt-files", "foo", "--check", "bar"],
++  }
++
++  error! {
++    name: fmt_files_conflicts_with_set,
++    args: ["--set", "foo", "bar", "--fmt-files", "baz"],
++  }
++
++  test! {
++    name: fmt_files,
++    args: ["--fmt-files", "foo", "bar"],
++    subcommand: Subcommand::FormatFiles {
++      files: vec!["foo".into(), "bar".into()],
++    },
++  }
++
++  test! {
++    name: fmt_files_alias,
++    args: ["--format-files", "foo"],
++    subcommand: Subcommand::FormatFiles {
++      files: vec!["foo".into()],
++    },
++  }
++
++  error! {
++    name: fmt_overrides,
++    args: ["--set", "foo", "bar", "--fmt"],
++    error: ConfigError::SubcommandOverrides { subcommand, overrides },
++    check: {
++      assert_eq!(subcommand, "FORMAT");
++      assert_eq!(overrides, vec!["foo=bar"]);
++    },
++  }
++
+   error! {
+     name: init_arguments,
+     args: ["--init", "bar"],
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index 56e389ac..98ef6aba 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -37,6 +37,9 @@ pub(crate) enum Subcommand {
+     path: Modulepath,
+   },
+   Format,
++  FormatFiles {
++    files: Vec<Utf8PathBuf>,
++  },
+   Groups,
+   Init,
+   List {
+@@ -74,6 +77,7 @@ impl Subcommand {
+     match self {
+       Changelog => return Self::changelog(),
+       Completions { shell } => return Self::completions(*shell),
++      FormatFiles { files } => return Self::format_files(config, files, loader),
+       Init => return Self::init(config),
+       Man => return Self::man(),
+       Request { request } => return Self::request(request),
+@@ -87,7 +91,7 @@ impl Subcommand {
+     }
+ 
+     if matches!(self, Format) {
+-      return Self::format(config, loader, &search);
++      return Self::format_file(config, &search.justfile, loader, search.tempdir.is_some());
+     }
+ 
+     let compilation = Self::compile(config, loader, &search)?;
+@@ -113,7 +117,14 @@ impl Subcommand {
+       Summary => Self::summary(config, justfile),
+       Usage { path } => Self::usage(config, justfile, path),
+       Variables => Self::variables(justfile),
+-      Changelog | Completions { .. } | Edit | Format | Init | Man | Request { .. } => {
++      Changelog
++      | Completions { .. }
++      | Edit
++      | Format
++      | FormatFiles { .. }
++      | Init
++      | Man
++      | Request { .. } => {
+         unreachable!()
+       }
+     }
+@@ -488,15 +499,27 @@ impl Subcommand {
+     Ok(())
+   }
+ 
+-  fn format<'src>(config: &Config, loader: &'src Loader, search: &Search) -> RunResult<'src> {
+-    let (path, src) = loader.load(&search.justfile, &search.justfile)?;
++  fn format_files<'src>(
++    config: &Config,
++    files: &[Utf8PathBuf],
++    loader: &'src Loader,
++  ) -> RunResult<'src> {
++    for file in files {
++      Self::format_file(config, file, loader, false)?;
++    }
++
++    Ok(())
++  }
++
++  fn format_file<'src>(
++    config: &Config,
++    file: &Utf8Path,
++    loader: &'src Loader,
++    tempdir: bool,
++  ) -> RunResult<'src> {
++    let (path, src) = loader.load(file, file)?;
+ 
+-    let ast = Parser::parse_source(
+-      &mut Numerator::new(),
+-      path,
+-      &Source::root(&search.justfile),
+-      src,
+-    )?;
++    let ast = Parser::parse_source(&mut Numerator::new(), path, &Source::root(file), src)?;
+ 
+     if let Some(token) = ast.dropped_comment {
+       return Err(Error::FormatDroppedComment { token });
+@@ -536,24 +559,21 @@ impl Subcommand {
+         }
+       }
+ 
+-      Err(Error::FormatCheckFoundDiff)
+-    } else if search.tempdir.is_some() {
++      return Err(Error::FormatCheckFoundDiff);
++    } else if tempdir {
+       print!("{formatted}");
+-      Ok(())
+-    } else {
+-      if formatted != src {
+-        fs::write(&search.justfile, formatted).map_err(|io_error| Error::WriteJustfile {
+-          justfile: search.justfile.clone(),
+-          io_error,
+-        })?;
++    } else if formatted != src {
++      fs::write(file, formatted).map_err(|io_error| Error::WriteJustfile {
++        justfile: file.to_owned(),
++        io_error,
++      })?;
+ 
+-        if config.verbosity.loud() {
+-          eprintln!("wrote justfile to `{}`", search.justfile);
+-        }
++      if config.verbosity.loud() {
++        eprintln!("wrote justfile to `{file}`");
+       }
+-
+-      Ok(())
+     }
++
++    Ok(())
+   }
+ 
+   fn init(config: &Config) -> RunResult<'static> {
+@@ -1007,6 +1027,7 @@ impl Subcommand {
+       | Self::Dump { .. }
+       | Self::Edit
+       | Self::Format
++      | Self::FormatFiles { .. }
+       | Self::Groups
+       | Self::Init
+       | Self::Man

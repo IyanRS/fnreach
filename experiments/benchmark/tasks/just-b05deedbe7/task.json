@@ -1,0 +1,24 @@
+{
+  "id": "just-b05deedbe7",
+  "repo": "casey/just",
+  "commit": "b05deedbe72dc346d664bada472166e84c02cae4",
+  "parent": "388ec88f7afcfd76d1c31d494e0ba83b380c98b9",
+  "date": "2026-07-06",
+  "title": "Avoid exponential blowup when traversing dependencies",
+  "pr": 3546,
+  "src_files": [
+    "src/justfile.rs",
+    "src/numerator.rs",
+    "src/parser.rs",
+    "src/recipe.rs",
+    "src/unresolved_recipe.rs"
+  ],
+  "test_files": [
+    "tests/run.rs"
+  ],
+  "other_files": [
+    "Cargo.toml"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

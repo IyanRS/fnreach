@@ -1,0 +1,31 @@
+{
+  "id": "just-94f3231055",
+  "repo": "casey/just",
+  "commit": "94f3231055c9e8f98048888bb915ff035d0d9786",
+  "parent": "50c334793f103f0a16b8deff9cfbdb5688c0780e",
+  "date": "2026-06-30",
+  "title": "Consolidate attribute display",
+  "pr": 3514,
+  "src_files": [
+    "src/alias.rs",
+    "src/analyzer.rs",
+    "src/assignment.rs",
+    "src/attribute_set.rs",
+    "src/binding.rs",
+    "src/compiler.rs",
+    "src/evaluator.rs",
+    "src/function_definition.rs",
+    "src/item.rs",
+    "src/node.rs",
+    "src/parser.rs",
+    "src/recipe.rs",
+    "src/scope.rs",
+    "src/set.rs"
+  ],
+  "test_files": [
+    "tests/format.rs"
+  ],
+  "other_files": [],
+  "stratum": "5+",
+  "status": "candidate"
+}

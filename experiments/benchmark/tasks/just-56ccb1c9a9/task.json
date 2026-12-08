@@ -1,0 +1,38 @@
+{
+  "id": "just-56ccb1c9a9",
+  "repo": "casey/just",
+  "commit": "56ccb1c9a9f42421079c787c904bfef2fbe4bc8b",
+  "parent": "c613447527aa4ab82ba3601ab059c61a25e5c434",
+  "date": "2026-07-03",
+  "title": "Add `indentation` setting",
+  "pr": 3530,
+  "src_files": [
+    "src/arguments.rs",
+    "src/ast.rs",
+    "src/color.rs",
+    "src/compile_error.rs",
+    "src/compile_error_kind.rs",
+    "src/config.rs",
+    "src/evaluator.rs",
+    "src/indentation.rs",
+    "src/keyword.rs",
+    "src/node.rs",
+    "src/parser.rs",
+    "src/setting.rs",
+    "src/settings.rs",
+    "src/subcommand.rs"
+  ],
+  "test_files": [
+    "tests/ceiling.rs",
+    "tests/format.rs",
+    "tests/init.rs",
+    "tests/json.rs",
+    "tests/unstable.rs"
+  ],
+  "other_files": [
+    "GRAMMAR.md",
+    "README.md"
+  ],
+  "stratum": "5+",
+  "status": "candidate"
+}

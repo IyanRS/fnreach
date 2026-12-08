@@ -1,0 +1,22 @@
+{
+  "id": "just-967c05ae8b",
+  "repo": "casey/just",
+  "commit": "967c05ae8b8d7a42a2cd8be23d736394c8fe4dbd",
+  "parent": "f2813ffb053aa8224f6cbc83140cc6c015927ab4",
+  "date": "2026-06-15",
+  "title": "Flatten interpreter settings",
+  "pr": 3410,
+  "src_files": [
+    "src/error.rs",
+    "src/evaluator.rs",
+    "src/string_context.rs"
+  ],
+  "test_files": [
+    "tests/lists.rs"
+  ],
+  "other_files": [
+    "README.md"
+  ],
+  "stratum": "2-4",
+  "status": "candidate"
+}

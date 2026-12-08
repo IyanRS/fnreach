@@ -1,0 +1,18 @@
+{
+  "id": "just-9156625a0e",
+  "repo": "casey/just",
+  "commit": "9156625a0ee21d31e395d5fdbe5c1c89fd6098e2",
+  "parent": "45694375d199a95a959d33710f6de3d0d24a5ecf",
+  "date": "2026-07-11",
+  "title": "Resolve module aliases in `--evaluate` paths",
+  "pr": 3613,
+  "src_files": [
+    "src/justfile.rs"
+  ],
+  "test_files": [
+    "tests/evaluate.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

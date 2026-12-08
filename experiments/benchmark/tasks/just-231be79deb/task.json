@@ -1,0 +1,18 @@
+{
+  "id": "just-231be79deb",
+  "repo": "casey/just",
+  "commit": "231be79debffae1e3f2b4d24e43c9aca534e9aa3",
+  "parent": "c63bd072689161a7e4eb0a95ac000770c9a1b534",
+  "date": "2026-07-07",
+  "title": "Don't unindent format strings twice",
+  "pr": 3579,
+  "src_files": [
+    "src/parser.rs"
+  ],
+  "test_files": [
+    "tests/format_string.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

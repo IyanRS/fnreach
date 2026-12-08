@@ -1,0 +1,18 @@
+{
+  "id": "just-3d0964eb53",
+  "repo": "casey/just",
+  "commit": "3d0964eb53440a2c2179ca5c97e51cad6c625d27",
+  "parent": "d6c5186c5a2bca98eba6e7401cbd2cb58b77a814",
+  "date": "2026-07-07",
+  "title": "Report mixed leading whitespace in recipe bodies",
+  "pr": 3567,
+  "src_files": [
+    "src/lexer.rs"
+  ],
+  "test_files": [
+    "tests/misc.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

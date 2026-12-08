@@ -1,0 +1,18 @@
+{
+  "id": "just-fb81a2006f",
+  "repo": "casey/just",
+  "commit": "fb81a2006fe2a54b784bec45d7c840328286d46f",
+  "parent": "efe8c101dc99466616433a45cf81597e6723038a",
+  "date": "2026-07-11",
+  "title": "Avoid panic when passed parentless justfile path",
+  "pr": 3624,
+  "src_files": [
+    "src/search.rs"
+  ],
+  "test_files": [
+    "tests/search.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}

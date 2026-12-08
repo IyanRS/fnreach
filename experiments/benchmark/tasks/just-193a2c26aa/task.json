@@ -1,0 +1,18 @@
+{
+  "id": "just-193a2c26aa",
+  "repo": "casey/just",
+  "commit": "193a2c26aa9dcb3b6c78cb56a7b1b60af9032e08",
+  "parent": "4263d7e8b15f39b7f8d8f1b1c5ffa02d937e5503",
+  "date": "2026-07-07",
+  "title": "Reject shell-expanded string identifier in format string interpolation",
+  "pr": 3575,
+  "src_files": [
+    "src/parser.rs"
+  ],
+  "test_files": [
+    "tests/format_string.rs"
+  ],
+  "other_files": [],
+  "stratum": "1",
+  "status": "candidate"
+}
