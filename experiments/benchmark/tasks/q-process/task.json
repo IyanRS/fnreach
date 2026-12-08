@@ -1,0 +1,27 @@
+{
+  "id": "q-process",
+  "kind": "question",
+  "repo": "casey/just",
+  "commit": "3af006f7758d7fe43d5048f0ad593b583fb50519",
+  "parent": "3af006f7758d7fe43d5048f0ad593b583fb50519",
+  "date": "2026-12-06",
+  "title": "Which functions can start a child process?",
+  "src_files": [],
+  "test_files": [],
+  "other_files": [],
+  "stratum": "question",
+  "status": "question",
+  "answers": {
+    "Subcommand::edit": true,
+    "Subcommand::choose": true,
+    "Compiler::compile": false,
+    "Config::command_color_stderr": false,
+    "Executor::command": true,
+    "Completer::complete_recipe": false,
+    "Subcommand::clean": false,
+    "Subcommand::format_file": false,
+    "Justfile::run": true,
+    "load_dotenv": true
+  },
+  "note": "Answers checked by hand against the code at `parent` (see DESIGN notes in README)."
+}

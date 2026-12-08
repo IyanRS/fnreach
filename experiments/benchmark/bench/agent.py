@@ -23,7 +23,32 @@ cargo. Implement the change the user describes so that the acceptance tests pass
 breaking other tests. You work alone: nobody will answer questions. When the change is \
 complete, reply with a short summary and stop calling tools."""
 
+SYSTEM_QUESTION = """\
+You are a software engineer working in a checkout of the `just` command runner, a Rust project. \
+The repository root is your working directory; use the tools to explore it (you may also run \
+cargo). Answer the user's question about the code accurately. You work alone: nobody will \
+answer questions. When you are done, reply with your answer in the requested format and stop \
+calling tools."""
+
 BUDGET = {"max_turns": 80, "max_input_tokens": 3_000_000, "max_seconds": 45 * 60}
+
+
+def grade_answer(task: dict, text: str) -> dict:
+    """Question tasks: the last ```json block of the final reply, scored item by item."""
+    import re
+    expected = task["answers"]
+    blocks = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S)
+    try:
+        given = json.loads(blocks[-1]) if blocks else None
+    except json.JSONDecodeError:
+        given = None
+    if not isinstance(given, dict):
+        return {"resolved": False, "score": 0.0, "answers": None, "wrong": sorted(expected),
+                "grade_error": "no parsable JSON answer"}
+    given = {k.strip().strip("`"): v for k, v in given.items()}
+    wrong = sorted(k for k, v in expected.items() if given.get(k) is not v)
+    return {"resolved": not wrong, "score": round(1 - len(wrong) / len(expected), 3), "answers": given,
+            "wrong": wrong, "grade_error": None}
 
 
 def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, worker: int = 0,
@@ -37,13 +62,14 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
     kill_agent_processes()
     ws = make_workspace(task["parent"], WORK / f"ws-{worker}")
     target = WORK / f"target-{worker}"
+    question = task.get("kind") == "question"
     # The untouched checkout must build before the model sees it. If it does not, the environment
     # is broken (most often dependencies missing from the offline cache: run `prefetch`); grading
     # would score that as an unresolved run with every test failing, so stop instead and record
     # nothing. The build also warms the target dir, so the agent's first cargo call is not slower.
-    pre_build = run_code([CARGO, "test", "--test", "integration", "--no-run", "--quiet"], cwd=ws,
-                         env=cargo_env(target), timeout=1800)
-    if pre_build.returncode != 0:
+    pre_build = None if question else run_code(
+        [CARGO, "test", "--test", "integration", "--no-run", "--quiet"], cwd=ws, env=cargo_env(target), timeout=1800)
+    if pre_build is not None and pre_build.returncode != 0:
         raise EnvironmentError(f"{task_id}: the task's parent does not build, so the environment is "
                                f"broken (try `python -m bench prefetch`):\n"
                                + pre_build.stderr.decode(errors="replace")[-2000:])
@@ -51,7 +77,7 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
     model = make_model(ws, task_dir, arm)
 
     pre = preload_text(ws, arm)
-    system = SYSTEM + ("\n\n" + pre if pre else "")
+    system = (SYSTEM_QUESTION if question else SYSTEM) + ("\n\n" + pre if pre else "")
     tools = ARMS[arm]["tools"]
     statement = (task_dir / "statement.md").read_text(encoding="utf-8")
     messages: list = [{"role": "user", "content": statement}]
@@ -124,7 +150,11 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
     patch = agent_patch(ws)
     (out_dir / "patches").mkdir(parents=True, exist_ok=True)
     (out_dir / "patches" / f"{run_id}.patch").write_text(patch, encoding="utf-8", newline="\n")
-    g = grade(ws, task_dir, target)
+    if question:
+        final = "".join(b.get("text", "") for b in turn.blocks if b.get("type") == "text") if turns else ""
+        g = {**grade_answer(task, final), "grade_seconds": 0, "changed": []}
+    else:
+        g = grade(ws, task_dir, target)
     edited_src = {f for f in g.get("changed", []) if not f.startswith("tests/")}
     hit = edited_src & gold
     result = {
@@ -143,6 +173,8 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
         "first_gold_read_turn": first_gold_read,
         "grade_error": g.get("grade_error"),
     }
+    if question:
+        result.update(score=g["score"], answers=g["answers"], wrong=g["wrong"])
     log.write(json.dumps({"kind": "result", **result}) + "\n")
     log.close()
     with (out_dir / "results.jsonl").open("a", encoding="utf-8", newline="\n") as f:

@@ -5,7 +5,9 @@
 > that machine. Instead the model's builds and tests run as a separate standard Windows account
 > with no network access; see [winagent/README.md](winagent/README.md). The Linux validation
 > results were lost in the crashes; `tasks/` holds the Windows validation only. First results:
-> `runs/pilot-sonnet55` (Sonnet 5.5, arms A/B/C, $3.38).
+> `runs/pilot-sonnet55` (Sonnet 5.5, arms A/B/C, $3.38). Effect questions (`tasks/q-*`,
+> `kind: "question"`: true/false per function, graded against `answers` in `task.json`, no
+> build): `runs/effects-sonnet55` (arms A/B, A 6/6 perfect, B 5/6, $1.04).
 
 [DESIGN.md](DESIGN.md) has the method and its reasons. This page covers how to run the
 phase 0 pieces.
