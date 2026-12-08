@@ -1,0 +1,5 @@
+# lod uses edition 2024, and the benchmark's SCIP indexes need rust-analyzer and the std source.
+# This pins the repo (and the workspaces under it) to stable without changing the machine default.
+[toolchain]
+channel = "stable"
+components = ["rust-src", "rust-analyzer", "rustfmt", "clippy"]

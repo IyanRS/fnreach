@@ -8,6 +8,8 @@
   run       --out NAME --model M [--arms A,B,C,R] [--samples N] [--ids ID.. | --limit N]
             [--effort high] [--seed 0] [--keep]
             M: claude-opus-5-5 | claude-sonnet-5-5 | claude-haiku-5-5 | scripted-oracle | scripted-noop
+               | local:<id>  (a model on an OpenAI-compatible server at BENCH_LOCAL_URL,
+                              default LM Studio's http://127.0.0.1:1234/v1)
   summary   --out NAME                         per-arm table from runs/NAME/results.jsonl
   scip      --repo R --commit SHA --out NAME   rust-analyzer index of repos/R at SHA, at work/NAME/index.scip
                                                (a task uses it with "scip": "NAME/index.scip")
@@ -89,7 +91,7 @@ def main(argv=None) -> int:
 
 def run(a) -> int:
     from .agent import run_one
-    from .models import AnthropicModel, ScriptedModel, noop_steps, oracle_steps
+    from .models import AnthropicModel, LocalModel, ScriptedModel, noop_steps, oracle_steps
 
     if not a.out or not a.model:
         print("run needs --out and --model", file=sys.stderr)
@@ -112,7 +114,8 @@ def run(a) -> int:
             print("refusing to run a real model outside a sandbox; set BENCH_SANDBOXED=1 inside one, "
                   "or on Windows set BENCH_RUN_AS=lodagent (see winagent/README.md)", file=sys.stderr)
             return 2
-        m = AnthropicModel(a.model, a.effort)
+        # A local model runs the same tools as an API model, so the same sandbox rule applies.
+        m = LocalModel(a.model) if a.model.startswith("local:") else AnthropicModel(a.model, a.effort)
         make = lambda ws, td, arm: m
     ids = a.ids if a.ids is not None else [t["id"] for t in all_tasks("valid")][: a.limit]
     arms = a.arms.split(",")

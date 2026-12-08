@@ -38,6 +38,8 @@ class Usage:
 
 
 def cost(model: str, u: Usage) -> float:
+    if model.startswith("local:"):     # served on this machine: tokens are recorded, dollars are 0
+        return 0.0
     pin, pout, pread = PRICES[model]
     if model == "claude-haiku-5-5" and u.total_input() > 100_000:
         pin, pout, pread = 0.50, 2.50, 0.05
@@ -99,6 +101,133 @@ class AnthropicModel:
         raw = {"id": msg.id, "model": msg.model, "stop_reason": msg.stop_reason,
                "stop_details": msg.stop_details.model_dump() if getattr(msg, "stop_details", None) else None}
         return Turn(msg.content, blocks, msg.stop_reason, usage, raw)
+
+
+class ContextLimit(Exception):
+    """The request no longer fits the model's context window. The run ends there: the harness
+    keeps history append-only (no compaction), so running out of context is part of the result."""
+
+
+class LocalModel:
+    """A model served locally through an OpenAI-compatible chat API (LM Studio, llama.cpp's
+    `llama-server`, Ollama). `--model local:<id>` picks it; the id is what the server calls the
+    loaded model. The server is at `BENCH_LOCAL_URL` (default LM Studio's
+    http://127.0.0.1:1234/v1).
+
+    History stays in the Messages API's shape, as for `AnthropicModel`, and is converted on every
+    request. Reasoning is logged as a thinking block but not sent back, as the chat templates of
+    open reasoning models drop it from earlier turns anyway. Tokens are counted from the server's
+    `usage`; the cost is 0."""
+
+    def __init__(self, model: str, max_tokens: int = 8192):
+        import os
+        self.model = model                         # "local:<id>", as recorded in results
+        self.server_model = model.removeprefix("local:")
+        self.url = os.environ.get("BENCH_LOCAL_URL", "http://127.0.0.1:1234/v1").rstrip("/")
+        self.max_tokens = max_tokens
+        self.effort = None
+        self.context_tokens = self._context_length()
+
+    def _context_length(self) -> int | None:
+        """The loaded context length, if the server says (LM Studio's REST API does)."""
+        import urllib.request
+        base = self.url.removesuffix("/v1")
+        try:
+            with urllib.request.urlopen(f"{base}/api/v0/models/{self.server_model}", timeout=10) as r:
+                info = json.loads(r.read())
+            return info.get("loaded_context_length") or info.get("max_context_length")
+        except Exception:
+            return None
+
+    @staticmethod
+    def convert(system: str, tools: list[dict], messages: list) -> tuple[list[dict], list[dict]]:
+        """Messages API history and tools -> OpenAI chat messages and tools."""
+        out: list[dict] = [{"role": "system", "content": system}]
+        for m in messages:
+            content = m["content"]
+            if isinstance(content, str):
+                out.append({"role": m["role"], "content": content})
+                continue
+            blocks = [b if isinstance(b, dict) else b.model_dump() for b in content]
+            if m["role"] == "assistant":
+                text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+                calls = [{"id": b["id"], "type": "function",
+                          "function": {"name": b["name"],
+                                       "arguments": b["input"] if isinstance(b["input"], str)
+                                       else json.dumps(b["input"])}}
+                         for b in blocks if b.get("type") == "tool_use"]
+                out.append({"role": "assistant", "content": text, **({"tool_calls": calls} if calls else {})})
+            else:
+                for b in blocks:
+                    if b.get("type") == "tool_result":
+                        out.append({"role": "tool", "tool_call_id": b["tool_use_id"], "content": b["content"]})
+                    elif b.get("type") == "text":
+                        out.append({"role": "user", "content": b["text"]})
+        fns = [{"type": "function", "function": {"name": t["name"], "description": t["description"],
+                                                 "parameters": t["input_schema"]}} for t in tools]
+        return out, fns
+
+    def turn(self, system: str, tools: list[dict], messages: list) -> Turn:
+        import re
+        import time
+        import urllib.error
+        import urllib.request
+        msgs, fns = self.convert(system, tools, messages)
+        body = json.dumps({"model": self.server_model, "messages": msgs, "tools": fns,
+                           "max_tokens": self.max_tokens}).encode()
+        req = urllib.request.Request(f"{self.url}/chat/completions", data=body,
+                                     headers={"Content-Type": "application/json"})
+        for attempt in range(4):
+            try:
+                with urllib.request.urlopen(req, timeout=1800) as r:
+                    d = json.loads(r.read())
+                break
+            except urllib.error.HTTPError as e:
+                text = e.read().decode(errors="replace")
+                if re.search(r"context|too long|exceed|n_ctx|overflow", text, re.I):
+                    raise ContextLimit(text[:500]) from e
+                if e.code < 500 or attempt == 3:
+                    raise RuntimeError(f"local model server: HTTP {e.code}: {text[:500]}") from e
+            except urllib.error.URLError:
+                if attempt == 3:
+                    raise
+            time.sleep(5 * (attempt + 1))
+        if "error" in d and "choices" not in d:   # some servers report errors with status 200
+            err = json.dumps(d["error"])
+            if re.search(r"context|too long|exceed|n_ctx|overflow", err, re.I):
+                raise ContextLimit(err[:500])
+            raise RuntimeError(f"local model server: {err[:500]}")
+        choice = d["choices"][0]
+        msg = choice["message"]
+        text = msg.get("content") or ""
+        reasoning = msg.get("reasoning_content") or msg.get("reasoning") or ""
+        m = re.match(r"\s*<think>(.*?)</think>\s*", text, re.S)   # reasoning left inline
+        if m:
+            reasoning, text = reasoning + m.group(1), text[m.end():]
+        blocks: list[dict] = []
+        if reasoning:
+            blocks.append({"type": "thinking", "thinking": reasoning})
+        if text.strip():
+            blocks.append({"type": "text", "text": text})
+        for k, c in enumerate(msg.get("tool_calls") or []):
+            args = c["function"].get("arguments") or "{}"
+            try:
+                inp = json.loads(args) if isinstance(args, str) else args
+            except json.JSONDecodeError:
+                inp = args   # the tool validator answers "tool input must be a JSON object"
+            blocks.append({"type": "tool_use", "id": c.get("id") or f"call_{k}",
+                           "name": c["function"]["name"], "input": inp})
+        has_calls = any(b["type"] == "tool_use" for b in blocks)
+        finish = choice.get("finish_reason")
+        stop = "tool_use" if has_calls else "max_tokens" if finish == "length" else "end_turn"
+        u = d.get("usage") or {}
+        cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+        usage = Usage(max(0, (u.get("prompt_tokens") or 0) - cached), 0, cached, u.get("completion_tokens") or 0)
+        # Only what the model said goes back into the history; the thinking block is for the log.
+        content = [b for b in blocks if b["type"] != "thinking"]
+        raw = {"id": d.get("id"), "model": d.get("model"), "finish_reason": finish,
+               "prompt_tokens": u.get("prompt_tokens"), "context_tokens": self.context_tokens}
+        return Turn(content, blocks, stop, usage, raw)
 
 
 class ScriptedModel:

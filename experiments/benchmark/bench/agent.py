@@ -14,7 +14,7 @@ from pathlib import Path
 from .common import (CARGO, WORK, cargo_env, kill_agent_processes, load_json, make_workspace, rmtree,
                      run_code, save_json)
 from .grade import agent_patch, grade
-from .models import Usage, cost
+from .models import ContextLimit, Usage, cost
 from .tools import ARMS, Toolbox, arm_tools, preload_text
 
 SYSTEM = """\
@@ -130,6 +130,7 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
     gold = set(task["src_files"])
     t0 = time.time()
     outcome = "turn_limit"
+    turn = None
     turns = 0
     for turns in range(1, budget["max_turns"] + 1):
         if total.total_input() > budget["max_input_tokens"]:
@@ -139,7 +140,13 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
             outcome = "time_limit"
             break
         tt = time.time()
-        turn = model.turn(system, tools, messages)
+        try:
+            turn = model.turn(system, tools, messages)
+        except ContextLimit as e:
+            # a local model's context window is full; the history is never compacted
+            log.write(json.dumps({"kind": "context_limit", "turn": turns, "error": str(e)}) + "\n")
+            outcome = "context_limit"
+            break
         total.add(turn.usage)
         messages.append({"role": "assistant", "content": turn.content})
         entry = {"kind": "turn", "turn": turns, "seconds": round(time.time() - tt, 2),
@@ -185,7 +192,7 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
     (out_dir / "patches").mkdir(parents=True, exist_ok=True)
     (out_dir / "patches" / f"{run_id}.patch").write_text(patch, encoding="utf-8", newline="\n")
     if question:
-        final = "".join(b.get("text", "") for b in turn.blocks if b.get("type") == "text") if turns else ""
+        final = "".join(b.get("text", "") for b in turn.blocks if b.get("type") == "text") if turn else ""
         g = {**(grade_files(task, final) if task["kind"] == "localize" else
                 {**grade_answer(task, final), "changed": []}), "grade_seconds": 0}
     else:
@@ -194,7 +201,8 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
     hit = edited_src & gold
     result = {
         "run": run_id, "task": task_id, "arm": arm, "sample": sample, "model": model.model,
-        "effort": getattr(model, "effort", None), "stratum": task["stratum"],
+        "effort": getattr(model, "effort", None), "context_tokens": getattr(model, "context_tokens", None),
+        "stratum": task["stratum"],
         "outcome": outcome, "resolved": g["resolved"], "built": g.get("built"),
         "f2p_passed": g.get("f2p_passed"), "f2p_total": g.get("f2p_total"), "p2p_failed": g.get("p2p_failed"),
         "p2p_failed_names": g.get("p2p_failed_names", []),

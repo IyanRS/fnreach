@@ -112,6 +112,31 @@ start unless `BENCH_SANDBOXED=1` is set. The agent's `cargo` calls compile and r
 `lod` process runs as `agent`, which has no network, no sudo and no access to the API key
 (`BENCH_RUN_AS`). Credentials come from `ant auth login` or `ANTHROPIC_API_KEY`, as `bench`.
 
+### Local models
+
+`--model local:<id>` runs a model served on an OpenAI-compatible chat API: LM Studio,
+llama.cpp's `llama-server` or Ollama. `<id>` is the name the server gives the loaded model. The
+server is at `BENCH_LOCAL_URL`, which defaults to LM Studio's `http://127.0.0.1:1234/v1`. Local
+models use the same tools as API models, so the same sandbox rule applies. For example, with LM
+Studio:
+
+```
+lms server start
+lms load qwen3.5-uncensored --context-length 32768 --identifier qwen3.5-9b -y
+python -m bench run --out q-local --model local:qwen3.5-9b --arms A,B --ids q-cargo-net --samples 3
+```
+
+- **Tokens and cost.** Tokens are counted from the server's `usage`, and the cost is 0.
+  `context_tokens` in each result is the loaded context length, when the server reports it
+  (LM Studio does).
+- **Context limit.** History is never compacted. When a request no longer fits the model's
+  context, the run ends with the outcome `context_limit` and counts as unresolved. This outcome
+  is the measure of whether `lod` lets a small-context model finish what plain reading can't.
+- **Output limits.** Tool results are capped at the same sizes as for API models (30,000
+  characters, 800 lines a read), in both arms. At 32k tokens, one long read takes about a quarter
+  of the context.
+- **Reasoning.** It is logged as a thinking block but not sent back in later turns.
+
 A run resumes where it stopped: runs already in `results.jsonl` are skipped. The plan is shuffled
 with `--seed`, so the arms are interleaved.
 
