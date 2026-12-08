@@ -1,0 +1,335 @@
+//! Queries over the call graph that the tree does not answer: who calls a function
+//! (what a change to it affects), and how one function reaches another.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+
+use crate::model::*;
+
+/// Most lines a query prints before it stops (the rest is summarized).
+const MAX_LINES: usize = 150;
+
+const SCOPE_NOTE: &str = "test code and other crates of the workspace are not included";
+
+/// A node by its full path, or by a unique tail of it (`Note::new` for `crate::model::Note::new`).
+pub fn find_node(k: &Crate, name: &str) -> Result<String, String> {
+    let name = name.trim().trim_start_matches("::");
+    if k.exists(name) {
+        return Ok(name.to_string());
+    }
+    let full = format!("crate::{name}");
+    if k.exists(&full) {
+        return Ok(full);
+    }
+    // `cargo::ops::x` for `crate::ops::x`: the crate's own name in place of `crate`.
+    if let Some((_, rest)) = name.split_once("::") {
+        let full = format!("crate::{rest}");
+        if k.exists(&full) {
+            return Ok(full);
+        }
+    }
+    let tail = format!("::{name}");
+    let mut hits: Vec<&String> = k.modules.keys().chain(k.fns.keys()).filter(|id| id.ends_with(&tail)).collect();
+    hits.sort();
+    match hits.len() {
+        0 => Err(format!("no node `{name}`")),
+        1 => Ok(hits[0].clone()),
+        n => {
+            let shown: Vec<&str> = hits.iter().take(12).map(|s| s.as_str()).collect();
+            let more = if n > 12 { format!(", and {} more", n - 12) } else { String::new() };
+            Err(format!("`{name}` matches {n} nodes: {}{more}; give the full path", shown.join(", ")))
+        }
+    }
+}
+
+/// The functions a node stands for: itself, or every function in a module's subtree.
+fn members(k: &Crate, id: &str) -> Vec<String> {
+    if k.fns.contains_key(id) {
+        vec![id.to_string()]
+    } else {
+        k.fns.keys().filter(|f| k.is_descendant(&k.fns[*f].module, id)).cloned().collect()
+    }
+}
+
+fn hop_note(hop: Hop) -> String {
+    match hop {
+        Hop::Call => String::new(),
+        Hop::OneOf(n) => format!("  [dynamic call: one of {n} possible targets]"),
+        Hop::Drop => "  [drop of a returned value]".into(),
+    }
+}
+
+type Edge<'a> = (&'a str, usize, Hop);
+
+/// Callers of each function: (caller, line of the call site in the caller, hop), one per caller.
+fn reverse(k: &Crate) -> HashMap<&str, Vec<Edge<'_>>> {
+    let mut rev: HashMap<&str, Vec<Edge>> = HashMap::new();
+    for f in k.fns.values() {
+        for (t, line, hop) in &f.calls {
+            let v = rev.entry(t.as_str()).or_default();
+            match v.iter_mut().find(|(c, _, _)| *c == f.id) {
+                // Keep one edge per caller: the most certain one, then the first.
+                Some(e) if rank(*hop) < rank(e.2) => *e = (f.id.as_str(), *line, *hop),
+                Some(_) => {}
+                None => v.push((f.id.as_str(), *line, *hop)),
+            }
+        }
+    }
+    for v in rev.values_mut() {
+        v.sort_by(|a, b| a.0.cmp(b.0));
+    }
+    rev
+}
+
+fn rank(h: Hop) -> u8 {
+    match h {
+        Hop::Call => 0,
+        Hop::OneOf(_) => 1,
+        Hop::Drop => 2,
+    }
+}
+
+fn site(k: &Crate, caller: &str, line: usize) -> String {
+    k.fns.get(caller).map(|f| format!("{}:{line}", k.rel(&f.file))).unwrap_or_default()
+}
+
+/// `lod callers NODE`: the functions that call NODE, as a tree upward to `depth` levels,
+/// then every transitive caller summed up by module. For a module, the calls into it
+/// from outside it.
+pub fn callers(k: &Crate, id: &str, depth: usize) -> Result<String, String> {
+    let id = find_node(k, id)?;
+    let rev = reverse(k);
+    let inside: BTreeSet<String> = members(k, &id).into_iter().collect();
+    let is_mod = k.modules.contains_key(&id);
+    let mut out = String::new();
+    let mut lines = 0;
+    let mut cut = false;
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+
+    fn up<'a>(
+        k: &'a Crate,
+        rev: &HashMap<&str, Vec<Edge<'a>>>,
+        id: &str,
+        d: usize,
+        depth: usize,
+        skip: &BTreeSet<String>,
+        seen: &mut BTreeSet<&'a str>,
+        out: &mut String,
+        lines: &mut usize,
+        cut: &mut bool,
+    ) {
+        for &(c, line, hop) in rev.get(id).into_iter().flatten() {
+            if skip.contains(c) {
+                continue;
+            }
+            if *lines >= MAX_LINES {
+                *cut = true;
+                return;
+            }
+            let ind = "  ".repeat(d);
+            let mut l = format!("{ind}<- {c}  (call at {}){}", site(k, c, line), hop_note(hop));
+            let n_up = rev.get(c).map_or(0, |v| v.iter().filter(|e| !skip.contains(e.0)).count());
+            let expand = d + 1 < depth;
+            let again = seen.contains(c);
+            if again && n_up > 0 {
+                l.push_str("  (its callers are listed above)");
+            } else if !expand && n_up > 0 {
+                l.push_str(&format!("  (+{n_up} caller{})", if n_up == 1 { "" } else { "s" }));
+            }
+            out.push_str(&l);
+            out.push('\n');
+            *lines += 1;
+            if !again && expand {
+                seen.insert(c);
+                up(k, rev, c, d + 1, depth, skip, seen, out, lines, cut);
+            }
+        }
+    }
+
+    if is_mod {
+        out.push_str(&format!("calls into module {id} from outside it:\n"));
+        for f in &inside {
+            let n = rev.get(f.as_str()).map_or(0, |v| v.iter().filter(|e| !inside.contains(e.0)).count());
+            if n == 0 {
+                continue;
+            }
+            if lines >= MAX_LINES {
+                cut = true;
+                break;
+            }
+            out.push_str(&format!("{f}\n"));
+            lines += 1;
+            up(k, &rev, f, 1, depth, &inside, &mut seen, &mut out, &mut lines, &mut cut);
+        }
+    } else {
+        let f = &k.fns[&id];
+        out.push_str(&format!("{id}  ({}:{})\n", k.rel(&f.file), f.line));
+        seen.insert(&f.id);
+        up(k, &rev, &id, 1, depth, &inside, &mut seen, &mut out, &mut lines, &mut cut);
+    }
+    if cut {
+        out.push_str(&format!("... more not shown (output is capped at {MAX_LINES} lines; use a smaller depth, or ask for one caller)\n"));
+    }
+
+    // Every transitive caller, by module, nearest first.
+    let mut dist: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut q: VecDeque<(&str, usize)> = inside.iter().map(|s| (s.as_str(), 0)).collect();
+    while let Some((cur, d)) = q.pop_front() {
+        for &(c, _, _) in rev.get(cur).into_iter().flatten() {
+            if !inside.contains(c) && !dist.contains_key(c) {
+                dist.insert(c, d + 1);
+                q.push_back((c, d + 1));
+            }
+        }
+    }
+    if dist.is_empty() {
+        out.push_str(&format!("no callers ({SCOPE_NOTE})\n"));
+        return Ok(out);
+    }
+    // The same, through plain calls only (no dynamic calls or drops).
+    let mut certain: BTreeSet<&str> = BTreeSet::new();
+    let mut q: VecDeque<&str> = inside.iter().map(String::as_str).collect();
+    while let Some(cur) = q.pop_front() {
+        for &(c, _, _) in rev.get(cur).into_iter().flatten() {
+            let plain = k.fns[c].calls.iter().any(|(t, _, h)| t == cur && *h == Hop::Call);
+            if plain && !inside.contains(c) && certain.insert(c) {
+                q.push_back(c);
+            }
+        }
+    }
+    let mut by_mod: BTreeMap<&str, usize> = BTreeMap::new();
+    for c in dist.keys() {
+        *by_mod.entry(k.fns[*c].module.as_str()).or_default() += 1;
+    }
+    let mut mods: Vec<(&str, usize)> = by_mod.into_iter().collect();
+    mods.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let shown: Vec<String> = mods.iter().take(20).map(|(m, n)| format!("{m} ({n})")).collect();
+    let more = if mods.len() > 20 { format!(", and {} more modules", mods.len() - 20) } else { String::new() };
+    let how = if certain.len() == dist.len() {
+        "all through plain calls".to_string()
+    } else {
+        format!(
+            "{} through plain calls only; the other {} have a dynamic call or a drop on the way",
+            certain.len(),
+            dist.len() - certain.len()
+        )
+    };
+    out.push_str(&format!(
+        "\nall transitive callers: {} functions ({how}), in {} modules: {}{more}\n",
+        dist.len(),
+        mods.len(),
+        shown.join(", ")
+    ));
+    let mut public: Vec<(&str, usize)> =
+        dist.iter().filter(|(c, _)| k.fns[**c].is_pub && k.fns[**c].trait_impl.is_none()).map(|(c, d)| (*c, *d)).collect();
+    public.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(b.0)));
+    if !public.is_empty() {
+        let shown: Vec<&str> = public.iter().take(15).map(|(c, _)| *c).collect();
+        let more = if public.len() > 15 { format!(", and {} more", public.len() - 15) } else { String::new() };
+        out.push_str(&format!("public functions among them ({}, nearest first): {}{more}\n", public.len(), shown.join(", ")));
+    }
+    out.push_str(&format!("({SCOPE_NOTE})\n"));
+    Ok(out)
+}
+
+/// `lod path FROM TO`: a shortest call chain from FROM to TO, with the call site of each
+/// hop. Either end may be a module, meaning any function in it.
+pub fn path(k: &Crate, from: &str, to: &str) -> Result<String, String> {
+    let from = find_node(k, from)?;
+    let to = find_node(k, to)?;
+    let src = members(k, &from);
+    let dst: BTreeSet<String> = members(k, &to).into_iter().collect();
+    if src.is_empty() || dst.is_empty() {
+        return Err(format!("`{}` has no functions", if src.is_empty() { &from } else { &to }));
+    }
+    let found = bfs(k, &src, &dst);
+    let mut out = String::new();
+    match found {
+        Some(chain) => {
+            let first = &k.fns[&chain[0].0];
+            out.push_str(&format!("{}  ({}:{})\n", first.id, k.rel(&first.file), first.line));
+            for w in chain.windows(2) {
+                let (prev, _, _) = &w[0];
+                let (cur, line, hop) = &w[1];
+                out.push_str(&format!("  -> {cur}  (call at {}){}\n", site(k, prev, *line), hop_note(*hop)));
+            }
+            let n = chain.len() - 1;
+            out.push_str(&format!("{n} call{} (a shortest chain; there may be others)\n", if n == 1 { "" } else { "s" }));
+        }
+        None => {
+            out.push_str(&format!("no call path from {from} to {to}"));
+            let back: BTreeSet<String> = src.iter().cloned().collect();
+            if bfs(k, &dst.iter().cloned().collect::<Vec<_>>(), &back).is_some() {
+                out.push_str(&format!(" (but {to} reaches {from}; ask for that path)"));
+            }
+            out.push_str(&format!("\n({SCOPE_NOTE}; calls through closures stored in fields are not followed)\n"));
+        }
+    }
+    Ok(out)
+}
+
+/// Shortest chain of (function, line of the call that reached it, hop) from any of `src`
+/// to any of `dst`. Certain calls are preferred: `Drop` edges are only used when there is
+/// no chain without them.
+fn bfs(k: &Crate, src: &[String], dst: &BTreeSet<String>) -> Option<Vec<(String, usize, Hop)>> {
+    if let Some(s) = src.iter().find(|s| dst.contains(*s)) {
+        return Some(vec![(s.clone(), 0, Hop::Call)]);
+    }
+    for allow_drop in [false, true] {
+        let mut prev: HashMap<&str, (&str, usize, Hop)> = HashMap::new();
+        let mut q: VecDeque<&str> = src.iter().map(String::as_str).collect();
+        let starts: BTreeSet<&str> = src.iter().map(String::as_str).collect();
+        while let Some(cur) = q.pop_front() {
+            for (t, line, hop) in &k.fns[cur].calls {
+                if (*hop == Hop::Drop && !allow_drop) || starts.contains(t.as_str()) || prev.contains_key(t.as_str()) {
+                    continue;
+                }
+                prev.insert(t, (cur, *line, *hop));
+                if dst.contains(t) {
+                    let mut chain = vec![];
+                    let mut at: &str = t;
+                    while let Some(&(p, line, hop)) = prev.get(at) {
+                        chain.push((at.to_string(), line, hop));
+                        at = p;
+                    }
+                    chain.push((at.to_string(), 0, Hop::Call));
+                    chain.reverse();
+                    return Some(chain);
+                }
+                q.push_back(t);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
+    fn demo() -> Crate {
+        let mut k = crate::parse::load_crate(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../demo/notes")).unwrap();
+        crate::analyze::analyze(&mut k, &BTreeMap::new(), None, &Default::default());
+        k
+    }
+
+    #[test]
+    fn names_resolve_by_tail_and_crate_name() {
+        let k = demo();
+        assert_eq!(find_node(&k, "storage::append").unwrap(), "crate::storage::append");
+        assert_eq!(find_node(&k, "notes::storage::append").unwrap(), "crate::storage::append");
+        assert!(find_node(&k, "no_such_fn").is_err());
+    }
+
+    #[test]
+    fn callers_and_path() {
+        let k = demo();
+        let c = callers(&k, "storage::append", 3).unwrap();
+        assert!(c.contains("<- crate::cli::run  (call at src/cli.rs:"), "{c}");
+        assert!(c.contains("    <- crate::main"), "{c}");
+        let p = path(&k, "crate::main", "storage::append").unwrap();
+        assert!(p.contains("-> crate::cli::run") && p.contains("-> crate::storage::append"), "{p}");
+        assert!(path(&k, "storage::append", "crate::main").unwrap().starts_with("no call path"));
+    }
+}

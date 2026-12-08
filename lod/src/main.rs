@@ -13,6 +13,7 @@ mod hash;
 mod lock;
 mod model;
 mod parse;
+mod query;
 mod render;
 mod replay;
 mod scaffold;
@@ -33,6 +34,10 @@ commands:
   tree [--from MOD] [--depth N] [--all] [--json]
                      zoomable summary tree (pub items only unless --all)
   show NODE          one node in detail: effects with witness chains, callers, issues
+  callers NODE [--depth N]
+                     who calls NODE, as a tree upward (default 3 levels), then every
+                     transitive caller by module: what a change to NODE can affect
+  path FROM TO       a shortest call chain from FROM to TO, with each call site
   check              spec vs code, stale reviews, stale docs (exit 1 on errors)
   diff               which summaries changed since the last snapshot, and where
                      propagation stopped
@@ -44,7 +49,8 @@ commands:
                      re-derive the tree at every first-parent commit of a git
                      repo and measure how summaries change (no LLM involved)
 
-NODE is a path like crate::storage or crate::model::Note::new.
+NODE is a path like crate::storage or crate::model::Note::new, or a unique tail
+of one (Note::new). For callers and path, a module stands for all its functions.
 DIR is the crate root (with Cargo.toml, src/ and lod.toml); default: current dir.
 FILE is a SCIP index of the crate (`rust-analyzer scip DIR`). With it, calls are
 resolved by rust-analyzer instead of by name, so effects and callers are exact
@@ -154,8 +160,20 @@ fn run() -> Result<ExitCode, String> {
             }
         }
         "show" => {
-            let id = positional.first().ok_or("show needs a NODE")?;
-            print!("{}", render::show(&k, &spec, &issues, id)?);
+            let id = query::find_node(&k, positional.first().ok_or("show needs a NODE")?)?;
+            print!("{}", render::show(&k, &spec, &issues, &id)?);
+        }
+        "callers" => {
+            let id = positional.first().ok_or("callers needs a NODE")?;
+            let depth = match opt("--depth") {
+                Some(d) => d.parse().map_err(|_| "--depth needs a number")?,
+                None => 3,
+            };
+            print!("{}", query::callers(&k, id, depth)?);
+        }
+        "path" => {
+            let [from, to] = positional[..] else { return Err("path needs FROM and TO".into()) };
+            print!("{}", query::path(&k, from, to)?);
         }
         "check" => {
             if lock.is_none() {

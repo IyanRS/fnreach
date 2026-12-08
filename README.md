@@ -27,11 +27,13 @@ $lod = ".\target\debug\lod.exe"
 & $lod --root demo/notes tree --depth 1     # zoomed out: modules, intents, contracts, derived effects
 & $lod --root demo/notes tree --from crate::storage --all
 & $lod --root demo/notes show crate::cli::run   # effects with witness chains, callers/callees
+& $lod --root demo/notes callers storage::append  # who calls it, up to 3 levels, then all transitive callers
+& $lod --root demo/notes path crate::cli crate::storage   # a shortest call chain, with call sites
 & $lod --root demo/notes check
 & $lod --root demo/notes tree --json        # same tree for tools
 ```
 
-Commands: `tree`, `show`, `check`, `diff`, `snapshot`, `ack NODE.. [-r]`, `scaffold`. Run `lod` with no arguments
+Commands: `tree`, `show`, `callers`, `path`, `check`, `diff`, `snapshot`, `ack NODE.. [-r]`, `scaffold`. Run `lod` with no arguments
 for help.
 
 ## What the walkthrough showed (real output from building the demo)
@@ -83,6 +85,7 @@ doesn't) is an error before any code is written.
 | Exact resolution (optional) | `scip.rs`, `analyze.rs` | With `--scip FILE`, calls in functions the index covers resolve through rust-analyzer's own name resolution and type inference, including method calls on std types. `process` then means a child process is started (`Command::spawn`/`output`/`status`), not "uses `std::process`". Functions the index doesn't cover (cfg'd out for the indexed target) fall back to resolution by name |
 | Workspace crates | `deps.rs` | Path dependencies (helper crates of the same workspace, such as cargo's `cargo-util`) are read and analysed the same way, with the same index, so a call into one carries the effects of what it does, with the witness chain through it. Registry dependencies are not read; the effect rules name what matters in those |
 | Possible effects | `analyze.rs`, `render.rs` | An effect is marked `?` (possible, not certain) when every witness of it goes through a call that can run one of several functions (a trait method, or a name match) and not all of them have it, or through the `Drop` impl of a value the function gets from a call and may drop. Literal `true`/`false` arguments prune effects in the callee that only happen under an `if` on that parameter (`open(path, false)` doesn't get what `open` does only `if create`) |
+| Graph queries | `query.rs` | The tree shows what code does further down; `callers` and `path` go the other ways over the same call edges. `callers NODE` prints the callers as a tree upward with each call site, then every transitive caller counted by module, how many of them reach NODE through plain calls only (no dynamic call or drop on the way), and the public functions among them: what a change to NODE can affect. `path FROM TO` prints a shortest call chain, avoiding `Drop` edges when it can. Either end may be a module; a unique tail of a path (`Note::new`) is accepted anywhere a node is |
 | Summary + early cutoff | `model.rs` (`Facts`), `lock.rs` | Summary = interface + effects + errors. Body hash is kept separately and is not part of the summary. Signatures and bodies are compared as token streams, so formatting and comments don't count |
 | Spec, contracts | `spec.rs`, `check.rs` | Effects are transitive; `fs` covers `fs.read`/`fs.write`; `[]` means pure |
 | Staleness | `lock.rs`, `check.rs` | Each node records the hash of its parent's spec when reviewed. Old spec versions are kept in the lock while referenced so the diff can be shown. Added interface items / newly allowed effects are compatible; intent changes, removals, signature changes and narrowed effects aren't |

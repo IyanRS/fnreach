@@ -327,6 +327,10 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         srcs.get_mut(id).unwrap().extend((n..n + drops.len()).map(|i| (vec![], Src::Site(i))));
         sites.get_mut(id).unwrap().extend(drops);
     }
+    for id in &ids {
+        k.fns.get_mut(id).unwrap().calls =
+            sites[id].iter().flat_map(|(t, line, hop, _)| t.iter().map(move |x| (x.clone(), *line, *hop))).collect();
+    }
 
     // Propagate effects along the call graph until nothing changes: first the certain ones
     // (through calls with one target, and calls where every target has the effect), then

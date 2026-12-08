@@ -69,6 +69,18 @@ LOD_TOOLS = [
         "Show one module or function in detail: signature, file and line, effects with the call "
         "chain that causes each, error types, callers and callees."),
      "input_schema": _s("", node=_p("string", "Path like `crate::parser` or `crate::parser::Parser::parse_recipe`."))},
+    {"name": "lod_callers", "description": (
+        "Who calls a function, as a tree upward with the file and line of each call, then every "
+        "function that reaches it through any chain of calls, counted by module, and the public "
+        "functions among them: what a change to it can affect. For a module: the calls into it "
+        "from outside it."),
+     "input_schema": _s("", node=_p("string", "Function or module path; a unique tail such as `Parser::parse_recipe` is enough."),
+                        depth=_p("integer", "Levels of the upward tree. Default 3.", True))},
+    {"name": "lod_path", "description": (
+        "A shortest chain of calls from one function to another, with the file and line of each "
+        "call: how `from` ends up running `to`. Either end may be a module (any function in it)."),
+     "input_schema": _s("", **{"from": _p("string", "Function or module the chain starts at.")},
+                        to=_p("string", "Function or module the chain ends at."))},
 ]
 
 EXACT_NOTE = (" Calls are resolved by rust-analyzer with type information (not by name), so callers, "
@@ -233,7 +245,8 @@ class Toolbox:
         r = run_lod(self.ws, *args, scip=self.scip)
         out = r.stdout.decode(errors="replace")
         if r.returncode not in (0, 1):
-            raise ToolError((r.stderr.decode(errors="replace") or out).strip()[:2000])
+            err = "\n".join(l for l in r.stderr.decode(errors="replace").splitlines() if not l.startswith("lod: warning"))
+            raise ToolError((err or out).strip()[:2000])
         return out
 
     def t_lod_tree(self, depth: int | None = None, all: bool = False, **kw) -> str:
@@ -246,6 +259,12 @@ class Toolbox:
 
     def t_lod_show(self, node: str) -> str:
         return self._lod("show", node)
+
+    def t_lod_callers(self, node: str, depth: int | None = None) -> str:
+        return self._lod("callers", node, *(["--depth", str(depth)] if depth is not None else []))
+
+    def t_lod_path(self, to: str, **kw) -> str:
+        return self._lod("path", kw["from"], to)
 
 
 def run_lod(ws: Path, *args: str, scip: Path | None = None):

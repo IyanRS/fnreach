@@ -267,6 +267,7 @@ fn make_fn(
         guards: v.guards,
         const_args: v.const_args,
         callees: BTreeMap::new(),
+        calls: vec![],
         effects: BTreeMap::new(),
         unsure: BTreeSet::new(),
     }

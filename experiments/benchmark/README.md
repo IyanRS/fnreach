@@ -44,6 +44,11 @@
 > $0.081 and 7.6 turns a run; B 9/9, $0.051 and 4.1 turns, 1.6x cheaper and 3.6x less source
 > read. B answered the item lod misses correctly in all 3 runs (it recognized the boxed
 > closure as the unit of work that runs rustc).
+> Arms B and C now also have `lod_callers` (who calls a function, upward with call sites, then
+> every transitive caller by module) and `lod_path` (a shortest call chain between two
+> functions or modules). The runs above predate them; the binary they used is kept as
+> `C:\lodbench\bin\lod-06a4893.exe` (same `tree` and `show` output, apart from `show`
+> accepting a unique tail of a path).
 
 [DESIGN.md](DESIGN.md) has the method and its reasons. This page covers how to run the
 phase 0 pieces.

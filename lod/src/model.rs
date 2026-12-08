@@ -114,6 +114,9 @@ pub struct Func {
     pub const_args: BTreeMap<(usize, usize), (Vec<(usize, bool)>, bool)>,
     // derived
     pub callees: BTreeMap<String, usize>,
+    /// Every call edge: (target, line of the call site, how it was found). Includes `Drop`
+    /// edges; a call with several possible targets gives one edge per target.
+    pub calls: Vec<(String, usize, Hop)>,
     pub effects: EffectMap,
     /// Effects every witness of which is uncertain (see `Hop`).
     pub unsure: BTreeSet<String>,
