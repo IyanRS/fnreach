@@ -7,7 +7,8 @@
 > results were lost in the crashes; `tasks/` holds the Windows validation only. First results:
 > `runs/pilot-sonnet55` (Sonnet 5.5, arms A/B/C, $3.38). Effect questions (`tasks/q-*`,
 > `kind: "question"`: true/false per function, graded against `answers` in `task.json`, no
-> build): `runs/effects-sonnet55` (arms A/B, A 6/6 perfect, B 5/6, $1.04).
+> build): `runs/effects-sonnet55` (arms A/B, A 6/6 perfect, B 5/6, $1.04) and
+> `runs/effects-haiku55` (A 9/10, B 10/10, $1.10). Neither shows a gain from `lod`.
 
 [DESIGN.md](DESIGN.md) has the method and its reasons. This page covers how to run the
 phase 0 pieces.
