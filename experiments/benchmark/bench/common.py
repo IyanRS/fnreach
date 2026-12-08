@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -181,7 +182,10 @@ def rmtree(p: Path) -> None:
     def onerr(func, path, _exc):
         os.chmod(path, 0o700)
         func(path)
-    shutil.rmtree(p, onexc=onerr)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(p, onexc=onerr)
+    else:   # Python 3.11 has only the older, deprecated keyword
+        shutil.rmtree(p, onerror=onerr)
 
 
 # --- running the integration suite ------------------------------------------------------------

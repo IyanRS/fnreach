@@ -132,12 +132,18 @@ def prefetch(log=print) -> int:
     """Download the dependencies of every task's parent into the cargo cache, once per distinct
     Cargo.lock, so that the offline builds in validation and runs find them."""
     seen: set[str] = set()
+    skipped: set[str] = set()
     ws = WORK / "prefetch"
     env = cargo_env(WORK / "target-prefetch")
     env.pop("CARGO_NET_OFFLINE")
     for p in sorted(TASKS.glob("*/task.json")):
         task = load_json(p)
         parent, repo = task["parent"], task.get("repo", "casey/just").split("/")[-1]
+        if not (REPO.parent / repo).exists():
+            if repo not in skipped:
+                log(f"skipped the {repo} tasks: {REPO.parent / repo} is not cloned")
+            skipped.add(repo)
+            continue
         lock = git("show", f"{parent}:Cargo.lock", cwd=REPO.parent / repo)
         h = hashlib.sha1(lock.encode()).hexdigest()
         if h in seen:

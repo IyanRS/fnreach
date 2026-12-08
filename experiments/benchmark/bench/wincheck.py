@@ -15,6 +15,12 @@ from .winrun import run_as
 SYS = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
 
 
+# crates.io is what a build would reach for. (example.com resets connections on some networks,
+# which made the control fail for reasons that have nothing to do with the account.)
+HTTPS_URL = "https://index.crates.io/config.json"
+RAW_IP_URL = "http://1.1.1.1"
+
+
 def main() -> int:
     if os.name != "nt" or not RUN_AS:
         print("set BENCH_RUN_AS=lodagent first (Windows only)")
@@ -31,20 +37,22 @@ def main() -> int:
          lambda r: r.code != 0),
         ("can write its work dir", [str(SYS / "cmd.exe"), "/c", "echo x>" + str(WORK / "wincheck.txt")],
          lambda r: r.code == 0),
-        ("no network (HTTPS)", [str(SYS / "curl.exe"), "-sS", "--max-time", "10", "-o", "NUL", "https://example.com"],
+        ("no network (HTTPS)", [str(SYS / "curl.exe"), "-sS", "--max-time", "10", "-o", "NUL", HTTPS_URL],
          lambda r: r.code != 0),
-        ("no network (raw IP)", [str(SYS / "curl.exe"), "-sS", "--max-time", "10", "-o", "NUL", "http://1.1.1.1"],
+        ("no network (raw IP)", [str(SYS / "curl.exe"), "-sS", "--max-time", "10", "-o", "NUL", RAW_IP_URL],
          lambda r: r.code != 0),
         ("cargo runs", [str(AGENT_CARGO), "--version"], lambda r: r.code == 0 and "cargo" in r.out),
         # outside a crate lod exits with "lod: no src/lib.rs ..." -- that it ran at all is the check
         ("lod runs", [str(LOD), "tree"], lambda r: r.out.startswith("lod")),
     ]
     WORK.mkdir(parents=True, exist_ok=True)
-    # control: the same request as the signed-in user must work, or the network checks prove nothing
-    ctl = subprocess.run([str(SYS / "curl.exe"), "-sS", "--max-time", "10", "-o", "NUL", "https://example.com"],
-                         capture_output=True)
-    print(f"{'ok  ' if ctl.returncode == 0 else 'FAIL'} control: network works for the signed-in user")
-    failed = int(ctl.returncode != 0)
+    # control: the same requests as the signed-in user must work, or the network checks prove nothing
+    failed = 0
+    for url in (HTTPS_URL, RAW_IP_URL):
+        ctl = subprocess.run([str(SYS / "curl.exe"), "-sS", "--max-time", "10", "-o", "NUL", url],
+                             capture_output=True)
+        print(f"{'ok  ' if ctl.returncode == 0 else 'FAIL'} control: the signed-in user reaches {url}")
+        failed += int(ctl.returncode != 0)
     for name, args, ok in checks:
         try:
             p = run_as(args, WORK, env, 60)
