@@ -1,0 +1,190 @@
+diff --git a/src/error.rs b/src/error.rs
+index 348dc8b..15324d4 100644
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -227,6 +227,9 @@ pub(crate) enum Error<'src> {
+   ModuleAbsent {
+     module: Modulepath,
+   },
++  ModuleHelp {
++    module: Modulepath,
++  },
+   NoChoosableRecipes,
+   NoDefaultRecipe,
+   NoRecipes,
+@@ -927,6 +930,9 @@ impl ColorDisplay for Error<'_> {
+       ModuleAbsent { module } => {
+         write!(f, "optional module `{module}` is absent")?;
+       }
++      ModuleHelp { module } => {
++        write!(f, "help requested for module `{module}`")?;
++      }
+       NoChoosableRecipes => write!(f, "justfile contains no choosable recipes")?,
+       NoDefaultRecipe => write!(f, "justfile contains no default recipe")?,
+       NoRecipes => write!(f, "justfile contains no recipes")?,
+diff --git a/src/invocation_parser.rs b/src/invocation_parser.rs
+index aa45065..4d7a0dc 100644
+--- a/src/invocation_parser.rs
++++ b/src/invocation_parser.rs
+@@ -59,16 +59,18 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+           recipe: next.into(),
+           suggestion: None,
+         })?;
+-        let (recipe, _) = self.resolve_recipe(true, &modulepath.components)?;
++        let module_help =
++          self.next + 2 == self.arguments.len() && Self::is_help(self.arguments[self.next + 1]);
++        let (recipe, _) = self.resolve_recipe(true, module_help, &modulepath.components)?;
+         self.next += 1;
+         recipe
+       } else {
+-        let (recipe, consumed) = self.resolve_recipe(false, self.rest())?;
++        let (recipe, consumed) = self.resolve_recipe(false, false, self.rest())?;
+         self.next += consumed;
+         recipe
+       }
+     } else {
+-      let (recipe, consumed) = self.resolve_recipe(false, self.rest())?;
++      let (recipe, consumed) = self.resolve_recipe(false, false, self.rest())?;
+       assert_eq!(consumed, 0);
+       recipe
+     };
+@@ -233,6 +235,7 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+   fn resolve_recipe(
+     &self,
+     modulepath: bool,
++    module_help: bool,
+     args: &[impl AsRef<str>],
+   ) -> RunResult<'src, (&'run Recipe<'src>, usize)> {
+     let mut current = self.root;
+@@ -241,6 +244,12 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+     for (i, arg) in args.iter().enumerate() {
+       let arg = arg.as_ref();
+ 
++      if !modulepath && i > 0 && i + 1 == args.len() && Self::is_help(arg) {
++        return Err(Error::ModuleHelp {
++          module: current.module_path.clone(),
++        });
++      }
++
+       path.push(arg.to_string());
+ 
+       if let Some(module) = current.modules.get(arg) {
+@@ -293,6 +302,12 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+       }
+     }
+ 
++    if module_help && !args.is_empty() {
++      return Err(Error::ModuleHelp {
++        module: current.module_path.clone(),
++      });
++    }
++
+     if let Some(recipe) = &current.default {
+       recipe.check_can_be_default_recipe()?;
+       Ok((recipe, args.len()))
+@@ -303,6 +318,10 @@ impl<'src: 'run, 'run> InvocationParser<'src, 'run> {
+     }
+   }
+ 
++  fn is_help(argument: &str) -> bool {
++    argument == "--help" || argument == "-h"
++  }
++
+   fn next(&self) -> Option<&'run str> {
+     self.arguments.get(self.next).copied()
+   }
+diff --git a/src/justfile.rs b/src/justfile.rs
+index 850f863..65abed5 100644
+--- a/src/justfile.rs
++++ b/src/justfile.rs
+@@ -207,7 +207,10 @@ impl<'src> Justfile<'src> {
+       Subcommand::Choose { .. } | Subcommand::Run { .. } => {
+         let arguments = arguments.iter().map(String::as_str).collect::<Vec<&str>>();
+ 
+-        let invocations = InvocationParser::parse_invocations(self, &arguments)?;
++        let invocations = match InvocationParser::parse_invocations(self, &arguments) {
++          Err(Error::ModuleHelp { module }) => return Subcommand::usage(config, self, &module),
++          result => result?,
++        };
+ 
+         if config.one && invocations.len() > 1 {
+           return Err(Error::ExcessInvocations {
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index 4f6010c..6c2180e 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -1012,7 +1012,7 @@ impl Subcommand {
+     }
+   }
+ 
+-  fn usage<'src>(config: &Config, root: &Justfile<'src>, path: &Modulepath) -> RunResult<'src> {
++  pub(crate) fn usage<'src>(config: &Config, root: &Justfile<'src>, path: &Modulepath) -> RunResult<'src> {
+     if let Some(module) = root.submodule(path) {
+       let recipes = module.public_recipes(config);
+ 
+diff --git a/tests/help.rs b/tests/help.rs
+index ede0942..925cf58 100644
+--- a/tests/help.rs
++++ b/tests/help.rs
+@@ -227,3 +227,61 @@ fn help_is_printed_when_quiet() {
+     )
+     .success();
+ }
++
++#[test]
++fn help_for_module() {
++  Test::new()
++    .justfile("mod foo")
++    .write("foo.just", "bar baz:")
++    .args(["foo", "--help"])
++    .stdout(
++      "
++        Usage:
++            just foo bar baz
++              baz
++      ",
++    )
++    .success();
++}
++
++#[test]
++fn short_help_for_module() {
++  Test::new()
++    .justfile("mod foo")
++    .write("foo.just", "bar baz:")
++    .args(["foo", "-h"])
++    .stdout(
++      "
++        Usage:
++            just foo bar baz
++              baz
++      ",
++    )
++    .success();
++}
++
++#[test]
++fn help_for_nested_module_path() {
++  Test::new()
++    .justfile("mod foo")
++    .write("foo.just", "mod bar")
++    .write("bar.just", "baz:")
++    .args(["foo::bar", "--help"])
++    .stdout(
++      "
++        Usage:
++            just foo bar baz
++      ",
++    )
++    .success();
++}
++
++#[test]
++fn help_for_module_with_trailing_arguments_is_an_error() {
++  Test::new()
++    .justfile("mod foo")
++    .write("foo.just", "bar:")
++    .args(["foo", "--help", "bar"])
++    .stderr("error: justfile does not contain recipe `foo --help`\n")
++    .failure();
++}

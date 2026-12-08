@@ -1,0 +1,141 @@
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index 734c7d5..0ece0bd 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -212,6 +212,7 @@ impl Display for CompileError<'_> {
+         write!(f, "variable {variable} is both exported and unexported")
+       }
+       ExtraLeadingWhitespace => write!(f, "recipe line has extra leading whitespace"),
++      FormatDropsComment => write!(f, "formatting would drop comment"),
+       ExtraneousAttributes { count } => {
+         write!(f, "extraneous {}", Count::unnumbered("attribute", count))
+       }
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index 7767234..501ea87 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -109,6 +109,7 @@ pub(crate) enum CompileErrorKind<'src> {
+     variable: &'src str,
+   },
+   ExtraLeadingWhitespace,
++  FormatDropsComment,
+   ExtraneousAttributes {
+     count: usize,
+   },
+diff --git a/src/lexer.rs b/src/lexer.rs
+index 6f8b182..30c29e5 100644
+--- a/src/lexer.rs
++++ b/src/lexer.rs
+@@ -811,7 +811,12 @@ impl<'src> Lexer<'src> {
+       self.advance()?;
+     }
+ 
+-    self.token(Comment);
++    // Comments inside delimiters or interpolations are treated as whitespace
++    if self.open_delimiters_or_interpolation() {
++      self.token(Whitespace);
++    } else {
++      self.token(Comment);
++    }
+ 
+     Ok(())
+   }
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index d5aa5ba..72a0e35 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -489,9 +489,7 @@ impl Subcommand {
+   }
+ 
+   fn format<'src>(config: &Config, loader: &'src Loader, search: &Search) -> RunResult<'src> {
+-    let root = search.justfile_parent();
+-
+-    let (path, src) = loader.load(root, &search.justfile)?;
++    let (path, src) = loader.load(&search.justfile, &search.justfile)?;
+ 
+     let ast = Parser::parse_source(
+       &mut Numerator::new(),
+@@ -500,6 +498,14 @@ impl Subcommand {
+       src,
+     )?;
+ 
++    // Comments inside delimiters are lexed as whitespace and are not
++    // preserved by the formatter, so refuse to drop them.
++    for token in Lexer::lex(path, src)? {
++      if token.kind == TokenKind::Whitespace && token.lexeme().starts_with('#') {
++        return Err(token.error(CompileErrorKind::FormatDropsComment).into());
++      }
++    }
++
+     let formatted = ast
+       .color_display(
+         config
+diff --git a/tests/format.rs b/tests/format.rs
+index 5655e4d..8006335 100644
+--- a/tests/format.rs
++++ b/tests/format.rs
+@@ -94,6 +94,30 @@ fn check_found_diff() {
+     .failure();
+ }
+ 
++#[test]
++fn comment_in_delimiter_error() {
++  Test::new()
++    .arg("--fmt")
++    .justfile(
++      "
++        x := (
++          # foo
++          'bar'
++        )
++      ",
++    )
++    .stderr(
++      "
++        error: formatting would drop comment
++         ——▶ justfile:2:3
++          │
++        2 │   # foo
++          │   ^^^^^
++      ",
++    )
++    .failure();
++}
++
+ #[test]
+ fn check_found_diff_quiet() {
+   Test::new()
+diff --git a/tests/interpolation.rs b/tests/interpolation.rs
+index 57bca46..2234d76 100644
+--- a/tests/interpolation.rs
++++ b/tests/interpolation.rs
+@@ -46,29 +46,6 @@ fn eol_without_continuation_in_interpolation() {
+     .success();
+ }
+ 
+-#[test]
+-fn comment_in_interopolation() {
+-  Test::new()
+-    .justfile(
+-      "
+-        foo:
+-          echo {{ # hello
+-            'a'
+-          }}
+-      ",
+-    )
+-    .stderr(
+-      "
+-        error: expected backtick, '!', '[', identifier, '(', '/', or string, but found comment
+-         ——▶ justfile:2:11
+-          │
+-        2 │   echo {{ # hello
+-          │           ^^^^^^^
+-      ",
+-    )
+-    .failure();
+-}
+-
+ #[test]
+ fn indent_and_dedent_are_ignored_in_interpolation() {
+   Test::new()

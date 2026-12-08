@@ -1,0 +1,156 @@
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index 734c7d5..70a65a7 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -215,6 +215,7 @@ impl Display for CompileError<'_> {
+       ExtraneousAttributes { count } => {
+         write!(f, "extraneous {}", Count::unnumbered("attribute", count))
+       }
++      FormattingWouldDropComment => write!(f, "formatting would drop comment"),
+       FlagAndPatternArgAttribute { parameter } => {
+         write!(
+           f,
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index 7767234..09b0cf1 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -124,6 +124,7 @@ pub(crate) enum CompileErrorKind<'src> {
+   FlagWithDefault {
+     parameter: String,
+   },
++  FormattingWouldDropComment,
+   FunctionArgumentCountMismatch {
+     arguments: usize,
+     expected: RangeInclusive<usize>,
+diff --git a/src/lexer.rs b/src/lexer.rs
+index 6f8b182..557cdd4 100644
+--- a/src/lexer.rs
++++ b/src/lexer.rs
+@@ -811,7 +811,13 @@ impl<'src> Lexer<'src> {
+       self.advance()?;
+     }
+ 
+-    self.token(Comment);
++    // Comments inside delimiters or interpolations are ignored, so emit them
++    // as whitespace. The lexeme still begins with `#`.
++    if self.open_delimiters_or_interpolation() {
++      self.token(Whitespace);
++    } else {
++      self.token(Comment);
++    }
+ 
+     Ok(())
+   }
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index d5aa5ba..b6d8718 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -489,9 +489,17 @@ impl Subcommand {
+   }
+ 
+   fn format<'src>(config: &Config, loader: &'src Loader, search: &Search) -> RunResult<'src> {
+-    let root = search.justfile_parent();
+-
+-    let (path, src) = loader.load(root, &search.justfile)?;
++    let (path, src) = loader.load(&search.justfile, &search.justfile)?;
++
++    for token in Lexer::lex(path, src)? {
++      if token.kind == TokenKind::Whitespace && token.lexeme().starts_with('#') {
++        return Err(
++          token
++            .error(CompileErrorKind::FormattingWouldDropComment)
++            .into(),
++        );
++      }
++    }
+ 
+     let ast = Parser::parse_source(
+       &mut Numerator::new(),
+diff --git a/tests/delimiters.rs b/tests/delimiters.rs
+index 143af50..fa9cd07 100644
+--- a/tests/delimiters.rs
++++ b/tests/delimiters.rs
+@@ -124,3 +124,14 @@ fn interpolation_continuation() {
+     .stdout("ab\n")
+     .success();
+ }
++
++#[test]
++fn comments_in_delimiters_are_ignored() {
++  assert_eval(
++    "(
++      # foo
++      'bar'
++    )",
++    "bar",
++  );
++}
+diff --git a/tests/format.rs b/tests/format.rs
+index 5655e4d..8006335 100644
+--- a/tests/format.rs
++++ b/tests/format.rs
+@@ -94,6 +94,30 @@ fn check_found_diff() {
+     .failure();
+ }
+ 
++#[test]
++fn comment_in_delimiter_error() {
++  Test::new()
++    .arg("--fmt")
++    .justfile(
++      "
++        x := (
++          # foo
++          'bar'
++        )
++      ",
++    )
++    .stderr(
++      "
++        error: formatting would drop comment
++         ——▶ justfile:2:3
++          │
++        2 │   # foo
++          │   ^^^^^
++      ",
++    )
++    .failure();
++}
++
+ #[test]
+ fn check_found_diff_quiet() {
+   Test::new()
+diff --git a/tests/interpolation.rs b/tests/interpolation.rs
+index 57bca46..2234d76 100644
+--- a/tests/interpolation.rs
++++ b/tests/interpolation.rs
+@@ -46,29 +46,6 @@ fn eol_without_continuation_in_interpolation() {
+     .success();
+ }
+ 
+-#[test]
+-fn comment_in_interopolation() {
+-  Test::new()
+-    .justfile(
+-      "
+-        foo:
+-          echo {{ # hello
+-            'a'
+-          }}
+-      ",
+-    )
+-    .stderr(
+-      "
+-        error: expected backtick, '!', '[', identifier, '(', '/', or string, but found comment
+-         ——▶ justfile:2:11
+-          │
+-        2 │   echo {{ # hello
+-          │           ^^^^^^^
+-      ",
+-    )
+-    .failure();
+-}
+-
+ #[test]
+ fn indent_and_dedent_are_ignored_in_interpolation() {
+   Test::new()

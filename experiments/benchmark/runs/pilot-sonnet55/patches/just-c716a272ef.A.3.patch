@@ -1,0 +1,98 @@
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index 734c7d5..c190564 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -212,6 +212,7 @@ impl Display for CompileError<'_> {
+         write!(f, "variable {variable} is both exported and unexported")
+       }
+       ExtraLeadingWhitespace => write!(f, "recipe line has extra leading whitespace"),
++      FormattingWouldDropComment => write!(f, "formatting would drop comment"),
+       ExtraneousAttributes { count } => {
+         write!(f, "extraneous {}", Count::unnumbered("attribute", count))
+       }
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index 7767234..b0ce423 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -109,6 +109,7 @@ pub(crate) enum CompileErrorKind<'src> {
+     variable: &'src str,
+   },
+   ExtraLeadingWhitespace,
++  FormattingWouldDropComment,
+   ExtraneousAttributes {
+     count: usize,
+   },
+diff --git a/src/lexer.rs b/src/lexer.rs
+index 6f8b182..486d9a9 100644
+--- a/src/lexer.rs
++++ b/src/lexer.rs
+@@ -811,7 +811,13 @@ impl<'src> Lexer<'src> {
+       self.advance()?;
+     }
+ 
+-    self.token(Comment);
++    // Comments inside delimiters or interpolations are ignored, so emit
++    // whitespace instead.
++    if self.open_delimiters_or_interpolation() {
++      self.token(Whitespace);
++    } else {
++      self.token(Comment);
++    }
+ 
+     Ok(())
+   }
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index d5aa5ba..9a4e3c2 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -493,6 +493,16 @@ impl Subcommand {
+ 
+     let (path, src) = loader.load(root, &search.justfile)?;
+ 
++    for token in Lexer::lex(path, src)? {
++      if token.kind == TokenKind::Whitespace && token.lexeme().starts_with('#') {
++        return Err(
++          token
++            .error(CompileErrorKind::FormattingWouldDropComment)
++            .into(),
++        );
++      }
++    }
++
+     let ast = Parser::parse_source(
+       &mut Numerator::new(),
+       path,
+diff --git a/tests/interpolation.rs b/tests/interpolation.rs
+index 57bca46..2234d76 100644
+--- a/tests/interpolation.rs
++++ b/tests/interpolation.rs
+@@ -46,29 +46,6 @@ fn eol_without_continuation_in_interpolation() {
+     .success();
+ }
+ 
+-#[test]
+-fn comment_in_interopolation() {
+-  Test::new()
+-    .justfile(
+-      "
+-        foo:
+-          echo {{ # hello
+-            'a'
+-          }}
+-      ",
+-    )
+-    .stderr(
+-      "
+-        error: expected backtick, '!', '[', identifier, '(', '/', or string, but found comment
+-         ——▶ justfile:2:11
+-          │
+-        2 │   echo {{ # hello
+-          │           ^^^^^^^
+-      ",
+-    )
+-    .failure();
+-}
+-
+ #[test]
+ fn indent_and_dedent_are_ignored_in_interpolation() {
+   Test::new()

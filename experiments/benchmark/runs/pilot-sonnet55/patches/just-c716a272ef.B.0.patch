@@ -1,0 +1,164 @@
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index 734c7d5..9345461 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -246,6 +246,7 @@ impl Display for CompileError<'_> {
+         Count::numbered("argument", arguments),
+         expected.display(),
+       ),
++      FormattingWouldDropComment => write!(f, "formatting would drop comment"),
+       GuardAndInfallibleSigil => write!(
+         f,
+         "the guard `?` and infallible `-` sigils may not be used together"
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index 7767234..06828f0 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -112,6 +112,7 @@ pub(crate) enum CompileErrorKind<'src> {
+   ExtraneousAttributes {
+     count: usize,
+   },
++  FormattingWouldDropComment,
+   FlagAndPatternArgAttribute {
+     parameter: String,
+   },
+diff --git a/src/lexer.rs b/src/lexer.rs
+index 6f8b182..10149e4 100644
+--- a/src/lexer.rs
++++ b/src/lexer.rs
+@@ -811,7 +811,11 @@ impl<'src> Lexer<'src> {
+       self.advance()?;
+     }
+ 
+-    self.token(Comment);
++    if self.open_delimiters_or_interpolation() {
++      self.token(DelimitedComment);
++    } else {
++      self.token(Comment);
++    }
+ 
+     Ok(())
+   }
+@@ -1043,8 +1047,8 @@ mod tests {
+       Dedent | Eof => "",
+ 
+       // Variable lexemes
+-      Backtick | Comment | FormatStringContinue | FormatStringEnd | FormatStringStart
+-      | Identifier | StringToken | Text | Unspecified => {
++      Backtick | Comment | DelimitedComment | FormatStringContinue | FormatStringEnd
++      | FormatStringStart | Identifier | StringToken | Text | Unspecified => {
+         panic!("Token {kind:?} has no default lexeme")
+       }
+     }
+diff --git a/src/parser.rs b/src/parser.rs
+index b9bee2d..036777a 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -124,7 +124,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+     self.tokens[self.next_token..]
+       .iter()
+       .copied()
+-      .filter(|token| token.kind != Whitespace)
++      .filter(|token| !matches!(token.kind, Whitespace | DelimitedComment))
+   }
+ 
+   /// The next significant token
+@@ -208,7 +208,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+     for skipped in &self.tokens[self.next_token..] {
+       self.next_token += 1;
+ 
+-      if skipped.kind != Whitespace {
++      if !matches!(skipped.kind, Whitespace | DelimitedComment) {
+         return Ok(*skipped);
+       }
+     }
+@@ -895,7 +895,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+       .tokens
+       .iter()
+       .skip(self.next_token)
+-      .skip_while(|token| token.kind == Whitespace);
++      .skip_while(|token| matches!(token.kind, Whitespace | DelimitedComment));
+ 
+     tokens
+       .next()
+@@ -913,7 +913,7 @@ impl<'run, 'src> Parser<'run, 'src> {
+       .tokens
+       .iter()
+       .skip(self.next_token)
+-      .skip_while(|token| token.kind == Whitespace);
++      .skip_while(|token| matches!(token.kind, Whitespace | DelimitedComment));
+ 
+     tokens
+       .next()
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index d5aa5ba..8512777 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -500,6 +500,13 @@ impl Subcommand {
+       src,
+     )?;
+ 
++    if let Some(token) = Lexer::lex(path, src)?
++      .into_iter()
++      .find(|token| token.kind == TokenKind::DelimitedComment)
++    {
++      return Err(token.error(CompileErrorKind::FormattingWouldDropComment).into());
++    }
++
+     let formatted = ast
+       .color_display(
+         config
+diff --git a/src/token_kind.rs b/src/token_kind.rs
+index 4be7af2..248d6b8 100644
+--- a/src/token_kind.rs
++++ b/src/token_kind.rs
+@@ -21,6 +21,7 @@ pub(crate) enum TokenKind {
+   Comma,
+   Comment,
+   Dedent,
++  DelimitedComment,
+   Dollar,
+   Eof,
+   Eol,
+@@ -72,6 +73,7 @@ impl Display for TokenKind {
+         Comma => "','",
+         Comment => "comment",
+         Dedent => "dedent",
++        DelimitedComment => "comment",
+         Dollar => "'$'",
+         Eof => "end of file",
+         Eol => "end of line",
+diff --git a/tests/interpolation.rs b/tests/interpolation.rs
+index 57bca46..2234d76 100644
+--- a/tests/interpolation.rs
++++ b/tests/interpolation.rs
+@@ -46,29 +46,6 @@ fn eol_without_continuation_in_interpolation() {
+     .success();
+ }
+ 
+-#[test]
+-fn comment_in_interopolation() {
+-  Test::new()
+-    .justfile(
+-      "
+-        foo:
+-          echo {{ # hello
+-            'a'
+-          }}
+-      ",
+-    )
+-    .stderr(
+-      "
+-        error: expected backtick, '!', '[', identifier, '(', '/', or string, but found comment
+-         ——▶ justfile:2:11
+-          │
+-        2 │   echo {{ # hello
+-          │           ^^^^^^^
+-      ",
+-    )
+-    .failure();
+-}
+-
+ #[test]
+ fn indent_and_dedent_are_ignored_in_interpolation() {
+   Test::new()

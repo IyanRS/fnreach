@@ -1,0 +1,100 @@
+diff --git a/src/compile_error.rs b/src/compile_error.rs
+index 734c7d5..55723b0 100644
+--- a/src/compile_error.rs
++++ b/src/compile_error.rs
+@@ -233,6 +233,7 @@ impl Display for CompileError<'_> {
+           "`flag` attribute for argument `{parameter}` takes no value"
+         )
+       }
++      FormattingWouldDropComment => write!(f, "formatting would drop comment"),
+       FlagWithDefault { parameter } => {
+         write!(f, "flag parameter `{parameter}` may not have a default")
+       }
+diff --git a/src/compile_error_kind.rs b/src/compile_error_kind.rs
+index 7767234..09b0cf1 100644
+--- a/src/compile_error_kind.rs
++++ b/src/compile_error_kind.rs
+@@ -124,6 +124,7 @@ pub(crate) enum CompileErrorKind<'src> {
+   FlagWithDefault {
+     parameter: String,
+   },
++  FormattingWouldDropComment,
+   FunctionArgumentCountMismatch {
+     arguments: usize,
+     expected: RangeInclusive<usize>,
+diff --git a/src/lexer.rs b/src/lexer.rs
+index 6f8b182..4c8b21e 100644
+--- a/src/lexer.rs
++++ b/src/lexer.rs
+@@ -811,7 +811,13 @@ impl<'src> Lexer<'src> {
+       self.advance()?;
+     }
+ 
+-    self.token(Comment);
++    // Comments inside delimiters or interpolations are ignored by the parser,
++    // so emit them as whitespace.
++    if self.open_delimiters_or_interpolation() {
++      self.token(Whitespace);
++    } else {
++      self.token(Comment);
++    }
+ 
+     Ok(())
+   }
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index d5aa5ba..854537c 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -500,6 +500,18 @@ impl Subcommand {
+       src,
+     )?;
+ 
++    // Comments inside delimiters are lexed as whitespace and would be dropped
++    // by the formatter.
++    for token in Lexer::lex(path, src)? {
++      if token.kind == TokenKind::Whitespace && token.lexeme().starts_with('#') {
++        return Err(
++          token
++            .error(CompileErrorKind::FormattingWouldDropComment)
++            .into(),
++        );
++      }
++    }
++
+     let formatted = ast
+       .color_display(
+         config
+diff --git a/tests/interpolation.rs b/tests/interpolation.rs
+index 57bca46..2234d76 100644
+--- a/tests/interpolation.rs
++++ b/tests/interpolation.rs
+@@ -46,29 +46,6 @@ fn eol_without_continuation_in_interpolation() {
+     .success();
+ }
+ 
+-#[test]
+-fn comment_in_interopolation() {
+-  Test::new()
+-    .justfile(
+-      "
+-        foo:
+-          echo {{ # hello
+-            'a'
+-          }}
+-      ",
+-    )
+-    .stderr(
+-      "
+-        error: expected backtick, '!', '[', identifier, '(', '/', or string, but found comment
+-         ——▶ justfile:2:11
+-          │
+-        2 │   echo {{ # hello
+-          │           ^^^^^^^
+-      ",
+-    )
+-    .failure();
+-}
+-
+ #[test]
+ fn indent_and_dedent_are_ignored_in_interpolation() {
+   Test::new()

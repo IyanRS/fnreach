@@ -40,8 +40,17 @@ def sh(args: list[str], cwd: Path | None = None, env: dict | None = None, timeou
 # user, which has no sudo, no network and no access to the harness user's files.
 RUN_AS = os.environ.get("BENCH_RUN_AS") or None
 AGENT_CARGO_HOME = os.environ.get("BENCH_AGENT_CARGO_HOME") or None
-if RUN_AS:
+WIN_AGENT = os.name == "nt" and RUN_AS is not None
+if RUN_AS and not WIN_AGENT:
     os.umask(0o002)   # files the harness writes in WORK stay writable for the agent's group
+# Windows agent account (see winagent/README.md): everything it touches lives under one folder
+# outside the signed-in user's profile, which the account cannot read.
+AGENT_ROOT = Path(os.environ.get("BENCH_AGENT_ROOT", r"C:\lodbench"))
+if WIN_AGENT:
+    WORK = Path(os.environ.get("BENCH_WORK") or AGENT_ROOT / "work")
+    LOD = Path(os.environ.get("BENCH_LOD") or AGENT_ROOT / "bin" / "lod.exe")
+    AGENT_CARGO_HOME = AGENT_CARGO_HOME or str(AGENT_ROOT / "cargo")
+AGENT_CARGO = AGENT_ROOT / "toolchain" / "bin" / "cargo.exe"   # a plain toolchain copy, no rustup
 
 
 def run_code(args: list[str], cwd: Path, env: dict, timeout: float, input: bytes | None = None
@@ -50,6 +59,12 @@ def run_code(args: list[str], cwd: Path, env: dict, timeout: float, input: bytes
 
     With one, it runs through sudo as that user, with exactly `env`, umask 002, and coreutils
     `timeout`, which kills the whole process group (sudo would not pass a kill on to it)."""
+    if WIN_AGENT:
+        from .winrun import run_as
+        if args and str(args[0]) == CARGO:   # the agent cannot read the signed-in user's toolchain
+            args = [str(AGENT_CARGO), *args[1:]]
+        return run_as(args, cwd, env if env is not None else cargo_env(WORK / "target-misc"), timeout,
+                      input=input)
     if not RUN_AS:
         if os.name == "nt":   # keep the desktop responsive while builds and tests run
             p = subprocess.run(args, cwd=cwd, env=env, timeout=timeout, input=input, capture_output=True,
@@ -67,7 +82,8 @@ def run_code(args: list[str], cwd: Path, env: dict, timeout: float, input: bytes
 
 def kill_agent_processes() -> None:
     """Leftovers of an earlier run (a test that never exits) must not leak into the next one."""
-    if RUN_AS:
+    # On Windows each run_code call already kills its whole process tree (a job object).
+    if RUN_AS and not WIN_AGENT:
         sh(["sudo", "-n", "-u", RUN_AS, "--", "pkill", "-KILL", "-u", RUN_AS], check=False)
 
 
@@ -96,7 +112,16 @@ def cargo_env(target_dir: Path) -> dict:
     else:
         path = [str(CARGO_HOME_BIN), "/usr/local/bin", "/usr/bin", "/bin"]
     env["PATH"] = os.pathsep.join(path)
-    if RUN_AS:
+    if WIN_AGENT:   # nothing may point into the signed-in user's profile
+        home = AGENT_ROOT / "home"
+        env = {k: v for k, v in env.items() if k.upper() not in
+               {"USERPROFILE", "HOMEDRIVE", "HOMEPATH", "HOME", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP",
+                "USERNAME", "CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN"}}
+        env["PATH"] = os.pathsep.join([str(AGENT_CARGO.parent)] + path[1:])
+        env.update(USERPROFILE=str(home), HOME=str(home), APPDATA=str(home / "AppData" / "Roaming"),
+                   LOCALAPPDATA=str(home / "AppData" / "Local"), TEMP=str(AGENT_ROOT / "tmp"),
+                   TMP=str(AGENT_ROOT / "tmp"), USERNAME=RUN_AS, CARGO_HOME=AGENT_CARGO_HOME)
+    elif RUN_AS:
         env.update(HOME=f"/home/{RUN_AS}", USER=RUN_AS, LOGNAME=RUN_AS, LANG="C.UTF-8",
                    XDG_RUNTIME_DIR=f"/srv/bench/xdg-{RUN_AS}")   # made by sandbox/setup.sh
         if AGENT_CARGO_HOME:
@@ -123,7 +148,7 @@ def make_workspace(commit: str, dest: Path) -> Path:
     data = sh(["git", "archive", "--format=tar", commit], cwd=REPO).stdout
     with tarfile.open(fileobj=io.BytesIO(data)) as t:
         t.extractall(dest, filter="data")
-    if RUN_AS:   # the "data" filter drops group write; the agent's group needs it
+    if RUN_AS and not WIN_AGENT:   # the "data" filter drops group write; the agent's group needs it
         sh(["chmod", "-R", "g+rwX", str(dest)])
     for a in (["init", "-q"], ["add", "-A"],
               ["-c", "user.name=bench", "-c", "user.email=bench@localhost", "commit", "-q", "-m", "base"]):

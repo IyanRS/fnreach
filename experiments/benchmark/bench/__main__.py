@@ -92,9 +92,17 @@ def run(a) -> int:
             else (lambda ws, td, arm: ScriptedModel(noop_steps()))
     else:
         # The agent's cargo commands compile and run code it wrote (build scripts, tests that
-        # execute justfiles). Only do that inside a sandbox: a VM, container or WSL instance.
-        if os.environ.get("BENCH_SANDBOXED") != "1":
-            print("refusing to run a real model outside a sandbox; set BENCH_SANDBOXED=1 inside one", file=sys.stderr)
+        # execute justfiles). Only do that inside a sandbox: a VM, container or WSL instance, or
+        # on Windows as the agent account (winagent/README.md), once its isolation checks pass.
+        from .common import WIN_AGENT
+        if WIN_AGENT:
+            from .wincheck import main as wincheck
+            if wincheck() != 0:
+                print("refusing to run a real model: the agent account's isolation checks failed", file=sys.stderr)
+                return 2
+        elif os.environ.get("BENCH_SANDBOXED") != "1":
+            print("refusing to run a real model outside a sandbox; set BENCH_SANDBOXED=1 inside one, "
+                  "or on Windows set BENCH_RUN_AS=lodagent (see winagent/README.md)", file=sys.stderr)
             return 2
         m = AnthropicModel(a.model, a.effort)
         make = lambda ws, td, arm: m

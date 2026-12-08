@@ -236,7 +236,7 @@ class Toolbox:
 
 
 def run_lod(ws: Path, *args: str):
-    env = {"PATH": "/usr/bin:/bin", "HOME": f"/home/{RUN_AS}"} if RUN_AS else None
+    env = {"PATH": "/usr/bin:/bin", "HOME": f"/home/{RUN_AS}"} if RUN_AS and os.name != "nt" else None
     return run_code([str(LOD), "--root", str(ws), *args], cwd=ws, env=env, timeout=120)
 
 

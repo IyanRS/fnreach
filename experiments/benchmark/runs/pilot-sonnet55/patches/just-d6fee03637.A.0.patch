@@ -1,0 +1,109 @@
+diff --git a/src/subcommand.rs b/src/subcommand.rs
+index 4f6010c..bff06a1 100644
+--- a/src/subcommand.rs
++++ b/src/subcommand.rs
+@@ -136,14 +136,22 @@ impl Subcommand {
+     justfile: &Justfile,
+     arguments: &[String],
+   ) -> Option<Modulepath> {
+-    let path = if arguments.is_empty() {
+-      Modulepath::default()
++    let path = Self::argument_modulepath(arguments)?;
++
++    let submodule = justfile.submodule(&path)?;
++
++    (config.default_list || submodule.settings.default_list).then_some(path)
++  }
++
++  fn argument_modulepath(arguments: &[String]) -> Option<Modulepath> {
++    if arguments.is_empty() {
++      Some(Modulepath::default())
+     } else if arguments[0].contains(':') {
+       if arguments.len() != 1 {
+         return None;
+       }
+ 
+-      Modulepath::from_argument(&arguments[0]).ok()?
++      Modulepath::from_argument(&arguments[0]).ok()
+     } else {
+       Modulepath::try_from(
+         arguments
+@@ -152,12 +160,26 @@ impl Subcommand {
+           .collect::<Vec<&str>>()
+           .as_slice(),
+       )
+-      .ok()?
+-    };
++      .ok()
++    }
++  }
+ 
+-    let submodule = justfile.submodule(&path)?;
++  fn module_help_path(justfile: &Justfile, arguments: &[String]) -> Option<Modulepath> {
++    let (last, rest) = arguments.split_last()?;
+ 
+-    (config.default_list || submodule.settings.default_list).then_some(path)
++    if last != "--help" && last != "-h" {
++      return None;
++    }
++
++    if rest.is_empty() {
++      return None;
++    }
++
++    let path = Self::argument_modulepath(rest)?;
++
++    justfile.submodule(&path)?;
++
++    Some(path)
+   }
+ 
+   fn run<'src>(
+@@ -177,6 +199,10 @@ impl Subcommand {
+           SearchConfig::FromInvocationDirectory | SearchConfig::FromSearchDirectory { .. }
+         );
+ 
++      if let Some(path) = Self::module_help_path(justfile, arguments) {
++        return Self::usage(config, justfile, &path);
++      }
++
+       if let Some(path) = Self::default_list_module(config, justfile, arguments) {
+         return Self::list(config, justfile, &path);
+       }
+diff --git a/tests/help.rs b/tests/help.rs
+index ede0942..6ea4d2a 100644
+--- a/tests/help.rs
++++ b/tests/help.rs
+@@ -207,6 +207,32 @@ fn help_for_recipe_in_module() {
+     .success();
+ }
+ 
++#[test]
++fn help_for_module() {
++  Test::new()
++    .justfile("mod foo")
++    .write("foo.just", "bar baz:")
++    .args(["foo", "--help"])
++    .stdout(
++      "
++        Usage:
++            just foo bar baz
++              baz
++      ",
++    )
++    .success();
++}
++
++#[test]
++fn help_for_module_with_trailing_arguments_is_an_error() {
++  Test::new()
++    .justfile("mod foo")
++    .write("foo.just", "bar:")
++    .args(["foo", "--help", "bar"])
++    .stderr("error: justfile does not contain recipe `foo --help`\n")
++    .failure();
++}
++
+ #[test]
+ fn help_is_printed_when_quiet() {
+   Test::new()

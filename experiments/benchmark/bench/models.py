@@ -60,19 +60,38 @@ class AnthropicModel:
         self.model, self.effort, self.max_tokens = model, effort, max_tokens
 
     def turn(self, system: str, tools: list[dict], messages: list) -> Turn:
-        # Streaming because max_tokens is large; tool inputs stream eagerly and are validated by
-        # the Toolbox before anything runs. No server-side fallbacks: a different model would
+        # Streaming because max_tokens is large. Tool inputs are NOT streamed eagerly: with
+        # eager_input_streaming the API skips validating them, and Sonnet 5.5 produced malformed
+        # JSON (`"start_line": 1, 60`) twice in the pilot, once on all 4 retries. Buffered,
+        # the API validates the input. No server-side fallbacks: a different model would
         # contaminate the arm, so a refusal ends the run instead.
-        with self.client.messages.stream(
-            model=self.model,
-            max_tokens=self.max_tokens,
-            system=system,
-            tools=[{**t, "eager_input_streaming": True} for t in tools],
-            messages=messages,
-            output_config={"effort": self.effort},
-            cache_control={"type": "ephemeral"},
-        ) as stream:
-            msg = stream.get_final_message()
+        # The SDK retries failed connections, but not a stream that drops after it started
+        # (e.g. WinError 10054); nothing has run yet at that point, so sending it again is safe.
+        import time
+        import anthropic
+        for attempt in range(4):
+            try:
+                with self.client.messages.stream(
+                    model=self.model,
+                    max_tokens=self.max_tokens,
+                    system=system,
+                    tools=tools,
+                    messages=messages,
+                    output_config={"effort": self.effort},
+                    cache_control={"type": "ephemeral"},
+                ) as stream:
+                    msg = stream.get_final_message()
+                break
+            except anthropic.APIConnectionError:
+                if attempt == 3:
+                    raise
+                time.sleep(10 * (attempt + 1))
+            except ValueError as e:
+                # Kept as a safety net: the SDK's accumulator raises on malformed tool JSON and
+                # the message is lost, so ask again.
+                if "Unable to parse tool parameter JSON" not in str(e) or attempt == 3:
+                    raise
+                self.retries_bad_json = getattr(self, "retries_bad_json", 0) + 1
         u = msg.usage
         usage = Usage(u.input_tokens or 0, u.cache_creation_input_tokens or 0,
                       u.cache_read_input_tokens or 0, u.output_tokens or 0)
