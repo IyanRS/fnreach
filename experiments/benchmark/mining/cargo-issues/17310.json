@@ -1,0 +1,11 @@
+{
+ "number": 17310,
+ "title": "`cargo clean --doc` only cleans top-level `target/doc`",
+ "body": "### Problem\n\nI would expect `cargo clean --doc` to clean all documentation for the current target (i.e. respect `--target`/`.cargo/config.toml`/the default target). Instead, it only cleans the documentation in the top-level `target`, i.e. `target/doc`. This means that documentation generated with an explicit `--target` (including `host-target`) is left uncleaned.\n\nOur use-case for `cargo clean --doc` with a specific target (configured through `.cargo/config.toml` is that our search index is bloating hard due to small changes that are always included (this is a separate issue). However, running `cargo clean --doc` just does nothing, since a build target is set by default. Only cleaning the documentation is beneficial because it means we only need to rebuild the docs and can leave the rest of the compiled artifacts alone.\n\n### Steps\n\n1. `cargo init --lib test-doc && cd test-doc`\n2. `cargo doc --target host-tuple` \n3. `cargo clean --doc`\n4. `cargo clean --doc --target host-tuple` # this has equally little effect\n5. Observe that `target/<your-host-tuple>/doc` still exists\n\n### Possible Solution(s)\n\nMake `cargo clean --doc` clean the `doc` folder for the current target, not just `target/doc`.\n\n### Notes\n\n_No response_\n\n### Version\n\n```text\ncargo 1.97.1 (c980f4866 2026-06-30)\nrelease: 1.97.1\ncommit-hash: c980f4866141969fab6254a680546a277789d6f0\ncommit-date: 2026-06-30\nhost: x86_64-unknown-linux-gnu\nlibgit2: 1.9.2 (sys:0.20.4 vendored)\nlibcurl: 8.20.0-DEV (sys:0.4.88+curl-8.20.0 vendored ssl:OpenSSL/3.6.2)\nssl: OpenSSL 3.6.2 7 Apr 2026\nos: Ubuntu 24.4.0 (noble) [64-bit]\n```\n\nand seeing the same issue on latest nightly\n\n```text\ncargo 1.99.0-nightly (7c83d4cc0 2026-07-29)\nrelease: 1.99.0-nightly\ncommit-hash: 7c83d4cc0953b81d823e47d640c64da9b8bd4fac\ncommit-date: 2026-07-29\nhost: x86_64-unknown-linux-gnu\nlibgit2: 1.9.6 (sys:0.21.0 vendored)\nlibcurl: 8.21.0-DEV (sys:0.4.90+curl-8.21.0 vendored ssl:OpenSSL/3.6.3)\nssl: OpenSSL 3.6.3 9 Jun 2026\nos: Ubuntu 24.4.0 (noble) [64-bit]\n```\n\nso the resolution to #16974 doesn't seem to have addressed this bug",
+ "labels": [
+  "C-bug",
+  "Command-clean",
+  "S-accepted"
+ ],
+ "is_pr": false
+}

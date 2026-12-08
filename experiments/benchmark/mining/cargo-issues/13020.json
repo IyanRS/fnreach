@@ -1,0 +1,12 @@
+{
+ "number": 13020,
+ "title": "\"error: path too long\" on Windows when doing \"cargo install --git\"",
+ "body": "*[View all comments](https://triagebot.infra.rust-lang.org/gh-comments/rust-lang/cargo/issues/13020)*\n\n### Problem\n\nWhen attempting to install a crate via git, the checkout process gets to 48% and then errors out with \"error: path too long\".\n\n### Steps\n\n1. Run Windows\r\n2. Run `cargo install --git https://github.com/web-infra-dev/rspack`\n\n### Possible Solution(s)\n\n_No response_\n\n### Notes\n\nThis repo probably doesn't even work, especially since I don't see a binary if I manually check it out and try to build it. However I'm opening this issue because it's very reproducible and the error is generated very early on.\n\n### Version\n\n```text\ncargo 1.74.0 (ecb9851af 2023-10-18)\r\nrelease: 1.74.0\r\ncommit-hash: ecb9851afd3095e988daaa35a48bc7f3cb748e04\r\ncommit-date: 2023-10-18\r\nhost: x86_64-pc-windows-msvc\r\nlibgit2: 1.7.1 (sys:0.18.0 vendored)\r\nlibcurl: 8.4.0-DEV (sys:0.4.68+curl-8.4.0 vendored ssl:Schannel)\r\nos: Windows 10.0.22621 (Windows 11 Professional) [64-bit]\r\n\r\nAlso tested on:\r\n\r\ncargo 1.75.0-nightly (8eb8acbb1 2023-10-17)\r\nrelease: 1.75.0-nightly\r\ncommit-hash: 8eb8acbb116e7923ea2ce33a50109933ed5ab375\r\ncommit-date: 2023-10-17\r\nhost: x86_64-pc-windows-msvc\r\nlibgit2: 1.7.1 (sys:0.18.1 vendored)\r\nlibcurl: 8.4.0-DEV (sys:0.4.68+curl-8.4.0 vendored ssl:Schannel)\r\nos: Windows 10.0.22621 (Windows 11 Professional) [64-bit]\n```\n",
+ "labels": [
+  "C-bug",
+  "A-git",
+  "O-windows",
+  "S-accepted"
+ ],
+ "is_pr": false
+}

@@ -1,0 +1,12 @@
+{
+ "number": 16583,
+ "title": "`cargo tree` output with feature-unification with workspace shows other workspace members",
+ "body": "### Problem\n\nWhen using `feature-unification = \"workspace\"`, the `cargo tree` output is showing the entire workspace when requesting the tree for a single member.\n\n### Steps\n\nUsing cargo's own workspace as an example, but happens in any workspace:\n\n1. `cargo tree -p cargo --depth=1` \u2014 shows just cargo's tree.\n2. `CARGO_RESOLVER_FEATURE_UNIFICATION=workspace cargo +nightly tree -p cargo --depth=1   -Zfeature-unification` \u2014 Shows separate trees for each workspace member (even unrelated to cargo).\n\n### Possible Solution(s)\n\n_No response_\n\n### Notes\n\n_No response_\n\n### Version\n\n```text\ncargo 1.95.0-nightly (fe2f314ae 2026-01-30)\nrelease: 1.95.0-nightly\ncommit-hash: fe2f314aef06e688a9517da1ac0577bb1854d01f\ncommit-date: 2026-01-30\nhost: aarch64-apple-darwin\nlibgit2: 1.9.2 (sys:0.20.3 vendored)\nlibcurl: 8.7.1 (sys:0.4.83+curl-8.15.0 system ssl:(SecureTransport) LibreSSL/3.3.6)\nssl: OpenSSL 3.5.4 30 Sep 2025\nos: Mac OS 26.2.0 [64-bit]\n```",
+ "labels": [
+  "C-bug",
+  "Command-tree",
+  "S-triage",
+  "Z-feature-unification"
+ ],
+ "is_pr": false
+}

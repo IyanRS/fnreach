@@ -246,6 +246,108 @@ at roughly $2–6k. The same runs on Haiku 5.5 would cost about 1/40 as much.
    effective. It already uses `BTreeMap`. Checked in P0: two runs of `lod tree`
    (60 kB) and two runs of `lod tree --all` (90 kB) on `just` are byte-identical.
 
+## Real work on cargo (plan, fixed 2026-12-08, before any task is built)
+
+**Why.** The effect-question sets ask what `lod` computes, so they measure it where it
+is strongest. The blind sets took my bias out of the answers, not out of the choice of
+questions. The one test made from tasks nobody chose, localization from real cargo issues, found
+no gain. The next comparison is real work: fix real issues in a large crate, graded by the
+project's own tests, on tasks picked by a rule before `lod` is looked at.
+
+### Fixed in advance
+
+- **Task pool.** `python -m bench.cargo_prs list --since 2026-06-01 --until 2026-12-07` on cargo
+  as cloned on 2026-12-07 (`repos/cargo` at `3839da725`). The output is committed as
+  `mining/cargo-prs.json`: 48 merged PRs that fix a linked issue and change 1 to 6 files under
+  `src/`. 40 of them also change a test `.rs` file. Those 40 are the candidates; no other PR is
+  added, and none is removed except by the validation rules below.
+  - Check that 2026-06-01 is after the evaluated model's training cutoff. If it isn't, move
+    `--since` to the cutoff before building anything, and say so in the results.
+  - The 11 localization tasks are in the pool. That is fine: their runs measured file-finding,
+    not fixes.
+- **Task build.** Test patch: everything under `tests/` in the PR. Gold patch: the rest.
+  - F2P: the tests that fail on parent + test patch and pass with the gold patch too, run twice.
+  - P2P: the tests in the test files the PR touched that pass in both states. The whole
+    testsuite is too slow for every grade.
+  - A candidate is dropped only if it has no F2P test, if it is flaky (an F2P or P2P test that
+    gives different results in two gold runs), or if it does not build offline.
+  - The validation log records every drop and its reason.
+- **Statement.** The linked issue's title and body as the user wrote them (from
+  `mining/cargo-issues/`), followed by the acceptance tests as a diff, as in the `just` tasks.
+  cargo's tests compare exact output, so without them both arms would mostly fail on wording.
+  - Showing the tests also helps both arms find the code, which works against `lod`. That is the
+    conservative direction.
+  - No other hints, and no edits by hand.
+  - If an issue links several, use the first one the PR names.
+- **Arms.** Only the tools differ between the two arms:
+  - **A:** `list_dir`, `read_file`, `grep`, `edit`, `write_file`, `cargo`.
+  - **B:** A plus `lod_tree`, `lod_show`, `lod_callers` and `lod_path`, with a SCIP index of the
+    task's parent commit.
+  - The tool descriptions stay as committed in `bench/tools.py` at the commit that adds this
+    plan. Nothing tells the agent to prefer `lod`; whether it uses `lod` is part of the result.
+  - Arm C (map preloaded) is dropped. Arm R (whole repo in context) is dropped too: cargo's `src/`,
+    about 105k lines, is around the 1M-token limit, with no room left for the work.
+- **Model and samples.**
+  - Sonnet 5.5, effort `high`.
+  - 3 samples per task and arm, with A and B interleaved.
+  - Same turn and token budgets as the `just` pilot.
+- **Budget gate.** Run the first 10 runs (5 tasks × A/B, 1 sample each), compute the cost per
+  run, and quote the total before running the rest. Stop if the quote is over $150.
+- **Primary measures, per arm.**
+  - Resolve rate (all F2P pass, no P2P broken).
+  - Cost per resolved task: the sum of cost over all runs, divided by the resolved runs.
+- **Secondary measures.**
+  - Cost per run, turns and tokens by kind.
+  - Source characters read.
+  - Recall of gold files among read and edited files.
+  - How many B runs call `lod`, and which tools.
+- **Analysis.**
+  - Paired by task.
+  - The resolve-rate difference B − A, with a bootstrap 95% interval over tasks.
+  - The ratio of cost per resolved task, with a bootstrap over tasks.
+  - Every run is reported. A run is rerun only if the harness failed: an API error, an
+    infrastructure timeout, or a grading crash. Such reruns are listed.
+- **Reading the result.**
+  - **`lod` helps real work:** B's resolve rate is not lower than A's by more than one task in
+    ten, and its cost per resolved task is lower, with the interval excluding 1.
+  - **No evidence either way:** the intervals include no difference.
+  - Whether B helps more on tasks where it actually called `lod` is exploratory. It is reported
+    as such.
+
+### Steps, in order
+
+1. **Machine.**
+   - Clone this repo, then cargo into `repos/cargo`, and `cargo build --release` at the root.
+   - Install `rust-src` and `rust-analyzer` with rustup.
+   - Set up isolation. On Windows, follow [winagent/README.md](winagent/README.md) (account
+     `lodagent`, no network, `C:\lodbench`). On Linux, use the sandbox in
+     [sandbox/README.md](sandbox/README.md).
+   - The no-VM rule is about the original PC, whose hypervisor crashed. It doesn't apply
+     elsewhere.
+   - The API key stays in the harness user's environment, never the agent's.
+2. **Feasibility.** As the agent account, offline, at one candidate's parent commit:
+   - Time a cold `cargo test --test testsuite --no-run` and a rebuild after a one-line change in
+     `src/`, and note peak memory.
+   - Time one filtered test run (`cargo test --test testsuite <module>::`).
+   - Write the numbers into the README. They set `BENCH_JOBS` and the grading timeout.
+3. **Mining support for cargo.** `bench/mine.py` handles `just` only (the `tests/` layout, one
+   test binary per file).
+   - Add a cargo path: split patches as above, run the touched test modules through the
+     `testsuite` binary, and write `task.json`, `tests.json` and `statement.md`.
+   - Task ids are `fix-cargo-<PR>`.
+   - Fill in missing issue texts with `python -m bench.cargo_prs issues`.
+4. **Dependencies and indexes.**
+   - `python -m bench prefetch` for the cargo parents, with the network as the harness user.
+   - One SCIP index per distinct parent with `python -m bench scip --repo cargo --commit <parent>
+     --out scip-cargo-<short>`, as the agent account, offline.
+   - Then rerun `winagent/setup-dirs.ps1` (Windows).
+5. **Validate** every candidate, and record the drops.
+6. **Dry runs.** `scripted-oracle` must resolve every valid task, and `scripted-noop` none.
+7. **Freeze.** Commit the tasks, the validation log and the harness before the first model run.
+   Changes after that are bug fixes only, listed in the results.
+8. **Budget gate:** 10 runs, then the quote.
+9. **Main run, then write-up.** Results go in the README, with the runs in `runs/fix-cargo-sonnet55/`.
+
 ## Threats to validity
 
 - **Underspecified tasks** reward guessing over engineering. This is

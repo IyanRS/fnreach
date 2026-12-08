@@ -1,0 +1,12 @@
+{
+ "number": 17343,
+ "title": "`cargo run` \"process didn't exit successfully\" overwrites last line of a program that uses carriage return",
+ "body": "### Problem\n\nSee title. CR can be used to continuously update a line.\n\n### Steps\n\n```rust\nfn main() {\n  print!(\"hewwo\\r\");\n}\n```\n\n### Possible Solution(s)\n\nOutput a leading newline before writing out the error text.\n\n### Notes\n\n_No response_\n\n### Version\n\n```text\ncargo 1.96.0-nightly (f298b8c82 2026-02-24)\nrelease: 1.96.0-nightly\ncommit-hash: f298b8c82da0cba538516b45b04a480fc501d4c0\ncommit-date: 2026-02-24\nhost: x86_64-pc-windows-msvc\nlibgit2: 1.9.2 (sys:0.20.4 vendored)\nlibcurl: 8.15.0-DEV (sys:0.4.83+curl-8.15.0 vendored ssl:Schannel)\nos: Windows 10.0.19045 (Windows 10 Home) [64-bit]\n```",
+ "labels": [
+  "C-bug",
+  "Command-run",
+  "O-windows",
+  "S-needs-design"
+ ],
+ "is_pr": false
+}

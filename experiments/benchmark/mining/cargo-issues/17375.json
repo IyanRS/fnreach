@@ -1,0 +1,11 @@
+{
+ "number": 17375,
+ "title": "Enforce consistent order for [[patch.unused]] in Cargo.lock",
+ "body": "### Problem\n\nThe [[patch.unused]] entries in Cargo.lock seem to end up in alphabetical order in the majority of cases, however cargo can sometimes write them to the lockfile out of order, leading to trivial lockfile changes.\n\nIt happens when running a cargo command that re-generates the lockfile (e.g. build, check) when starting with an empty global cache (in ~/.cargo) on a specific proprietary crate with proprietary patched crates from a private cargo registry. When running the same command another time, once cargo has already created its cache, the lockfile is reverted to its alphabetized state.\n\nI'm unable to provide a way to reproduce this. This behavior happens consistently for this one specific crate, but hasn't occurred in the minimal examples I attempted to create.\n\n\n### Steps\n\n_No response_\n\n### Possible Solution(s)\n\nThe list of patches could either be sorted prior to serialization, or could be stored in a collection that enforces order.\n\n### Notes\n\n_No response_\n\n### Version\n\n```text\ncargo 1.97.0 (c980f4866 2026-06-30)\nrelease: 1.97.0\ncommit-hash: c980f4866141969fab6254a680546a277789d6f0\ncommit-date: 2026-06-30\nhost: x86_64-unknown-linux-gnu\nlibgit2: 1.9.2 (sys:0.20.4 vendored)\nlibcurl: 8.20.0-DEV (sys:0.4.88+curl-8.20.0 vendored ssl:OpenSSL/3.6.2)\nssl: OpenSSL 3.6.2 7 Apr 2026\nos: Fedora 42.0.0 [64-bit]\n```",
+ "labels": [
+  "C-bug",
+  "S-needs-mentor",
+  "A-lockfile"
+ ],
+ "is_pr": false
+}

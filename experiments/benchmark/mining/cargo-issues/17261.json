@@ -1,0 +1,12 @@
+{
+ "number": 17261,
+ "title": "Cargo panics on build if a Cargo.toml contains `build = \"\"`",
+ "body": "### Problem\n\nIf someone inserts `build = \"\"` into a Cargo.toml by mistake, cargo panics when a `cargo build` is attempted.\n> $ cargo build\n> thread 'main' (21051) panicked at src/tools/cargo/src/cargo/util/toml/targets.rs:910:50:\ncalled `Option::unwrap()` on a `None` value\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n### Steps\n\n1. Add `build = \"\"` to Cargo.toml\n2. Run `cargo build`\n\n### Possible Solution(s)\n\nI suggest making this provide an error message to indicate which Cargo.toml is missing data for the `build` property. This would help guard against issues if someone intended to add a build file but missed filling it in, and allow tracking down the issue quicker in a workspace.\n\n### Notes\n\n_No response_\n\n### Version\n\n```text\ncargo 1.97.1 (c980f4866 2026-06-30)\nrelease: 1.97.1\ncommit-hash: c980f4866141969fab6254a680546a277789d6f0\ncommit-date: 2026-06-30\nhost: x86_64-unknown-linux-gnu\nlibgit2: 1.9.2 (sys:0.20.4 vendored)\nlibcurl: 8.20.0-DEV (sys:0.4.88+curl-8.20.0 vendored ssl:OpenSSL/3.6.2)\nssl: OpenSSL 3.6.2 7 Apr 2026\nos: Debian 12.0.0 (bookworm) [64-bit]\n```\n\n<!-- TRIAGEBOT_START -->\n\n<!-- TRIAGEBOT_ASSIGN_START -->\n\n<!-- TRIAGEBOT_ASSIGN_END -->\n<!-- TRIAGEBOT_END -->",
+ "labels": [
+  "C-bug",
+  "A-build-scripts",
+  "A-manifest",
+  "S-accepted"
+ ],
+ "is_pr": false
+}

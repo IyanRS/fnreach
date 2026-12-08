@@ -1,0 +1,10 @@
+{
+ "number": 17609,
+ "title": "Minor off-by-one error in the span underlnie of \"unused dependency\" warning",
+ "body": "### Problem\n\nNoticed at the bottom of https://crater-reports.s3.amazonaws.com/pr-164148-crater-rollup/c60b92c03ca8a3b101eb9d57f51e2232690638c7/gh/0xWOLAND.zkvm-pairings/log.txt:\n\n```\n[INFO] [stderr] warning: unused dependency `sp1-zkvm`\n[INFO] [stderr]   --> Cargo.toml:14:15\n[INFO] [stderr]    |\n[INFO] [stderr] 14 | [dependencies.sp1-zkvm]\n[INFO] [stderr]    |               ^^^^^^^^^\n[INFO] [stderr]    |\n```\n\nThe span includes the trailing `]`, which it shouldn't.\n\n### Steps\n\n_No response_\n\n### Possible Solution(s)\n\n_No response_\n\n### Notes\n\n_No response_\n\n### Version\n\n```text\n\n```",
+ "labels": [
+  "C-bug",
+  "S-triage"
+ ],
+ "is_pr": false
+}

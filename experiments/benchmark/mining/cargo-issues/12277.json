@@ -1,0 +1,11 @@
+{
+ "number": 12277,
+ "title": "`cargo doc` produces seemingly invalid suggestions to run `cargo fix`",
+ "body": "I was building documentation for the `parry` set of libraries and got this notification at the end:\r\n\r\n```\r\nwarning: `parry2d` (lib doc) generated 12 warnings (run `cargo fix --lib -p parry2d` to apply 4 suggestions)\r\nwarning: `parry2d-f64` (lib doc) generated 12 warnings (run `cargo fix --lib -p parry2d-f64` to apply 4 suggestions)\r\nwarning: `parry3d` (lib doc) generated 9 warnings (run `cargo fix --lib -p parry3d` to apply 1 suggestion)\r\nwarning: `parry3d-f64` (lib doc) generated 9 warnings (run `cargo fix --lib -p parry3d-f64` to apply 1 suggestion)\r\n```\r\n\r\nThe warnings were for things like this:\r\n\r\n```\r\nwarning: this URL is not a hyperlink\r\n --> crates\\parry2d\\../../src\\transformation\\ear_clipping.rs:2:14\r\n  |\r\n2 | //! Based on https://github.com/ivanfratric/polypartition, contributed by embotech AG.\r\n  |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: use an automatic link instead: `<https://github.com/ivanfratric/polypartition>`\r\n  |\r\n  = note: bare URLs are not automatically turned into clickable links\r\n```\r\n\r\nUnfortunately, running any of those commands doesn't appear to apply those fixes.\r\n\r\n### Meta\r\n\r\nThis happens with both the current stable and a recently nightly:\r\n\r\n```\r\n>cargo +nightly --verbose --version\r\ncargo 1.72.0-nightly (b0fa79679 2023-06-03)\r\nrelease: 1.72.0-nightly\r\ncommit-hash: b0fa79679e717cd077b7fc0fa4166f47107f1ba9\r\ncommit-date: 2023-06-03\r\nhost: x86_64-pc-windows-msvc\r\nlibgit2: 1.6.4 (sys:0.17.1 vendored)\r\nlibcurl: 8.1.2-DEV (sys:0.4.63+curl-8.1.2 vendored ssl:Schannel)\r\nos: Windows 10.0.22621 (Windows 11 Professional) [64-bit]\r\n\r\n>cargo --verbose --version\r\ncargo 1.70.0 (ec8a8a0ca 2023-04-25)\r\nrelease: 1.70.0\r\ncommit-hash: ec8a8a0cabb0e0cadef58902470f6c7ee7868bdc\r\ncommit-date: 2023-04-25\r\nhost: x86_64-pc-windows-msvc\r\nlibgit2: 1.6.3 (sys:0.17.0 vendored)\r\nlibcurl: 8.0.1-DEV (sys:0.4.61+curl-8.0.1 vendored ssl:Schannel)\r\nos: Windows 10.0.22621 (Windows 10 Pro) [64-bit]\r\n```\r\n",
+ "labels": [
+  "C-bug",
+  "S-needs-mentor",
+  "Command-fix"
+ ],
+ "is_pr": false
+}

@@ -1,0 +1,11 @@
+{
+ "number": 17501,
+ "title": "`cargo::unused_dependencies` false positive under `cargo test` when the lib produces no rlib",
+ "body": "### Problem\n\n`cargo test` reports a dependency as unused when the bin target does not use it, but the lib target does, if the lib `crate-type = [\"staticlib\"]`.\n\n### Steps\n\n# Minimal repro files\n\n## `Cargo.toml`\n```\n[package]\nname = \"repro\"\nedition = \"2024\"\n\n[lib]\ncrate-type = [\"staticlib\"]\n\n[dependencies]\nitoa = \"1\"\n```\n\n## `src/lib.rs`\n```\npub fn repro_len() -> usize {\n    itoa::Buffer::new().format(42u32).len()\n}\n```\n\n## `src/main.rs`\n```\nfn main() {}\n```\n\n# Results\n```\n$ cargo +nightly test --no-run\nwarning: unused dependency `itoa`\n --> Cargo.toml:9:1\n  |\n9 | itoa = \"1\"\n  | ^^^^^^^^^^\n  |\n  = note: `cargo::unused_dependencies` is set to `warn` by default\nhelp: consider removing the dependency on `itoa`\nhelp: to still use for development builds, move to `dev-dependencies`\n```\n\n# Expected\n\nno warning, `src/lib.rs` uses itoa (in a public function). The [`unused_dependencies` docs](https://doc.rust-lang.org/cargo/reference/lints.html#unused_dependencies) states:\n> Checks for dependencies that are not used by **any** of the cargo targets.\n\n### Possible Solution(s)\n\n_No response_\n\n### Notes\n\n_No response_\n\n### Version\n\n```text\nThis warning is emitted since `nightly-2026-09-03`, and newer\n```",
+ "labels": [
+  "C-bug",
+  "A-lints",
+  "S-triage"
+ ],
+ "is_pr": false
+}

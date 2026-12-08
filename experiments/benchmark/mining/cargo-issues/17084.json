@@ -1,0 +1,13 @@
+{
+ "number": 17084,
+ "title": "Cargo will lose inter-process file locking on Solaris on with 1.98-nightly",
+ "body": "### Problem\n\nCargo will lose inter-process file locking on Solaris starting with 1.98-nightly tomorrow.\n\n`std::fs::File::lock` and friends were emulated on Solaris via `fcntl` from 1.91 (rust-lang/rust#146269) but\nremoved in 1.98 (rust-lang/rust#157509) because the emulation is process-scoped instead of handle-scoped. It\ncannot honor the documented semantics of `File::lock`. On Solaris these will return `ErrorKind::Unsupported`.\n\nSolaris had working cargo locking from 2022-12 (#11439) through 1.97. This is a regression on a tier-2 target.\n\n### Possible Solution(s)\n\n1. Accept the regression and treat Solaris like other Unixes without `flock(2)`. Cargo will silently lock nothing on Solaris.\n2. Re-add a Solaris-only `fcntl` shim in Cargo, with the caveat that it is process-scoped and every call site must avoid opening the same lock path twice in one process.\n\n### Notes\n\n* rust-lang/rust#157390\n* rust-lang/rust#157509\n* rust-lang/rust#146269\n* rust-lang/cargo#15935\n* rust-lang/cargo#11439\n\n### Version\n\nThe upcoming nightly (2026-06-07 I guess)",
+ "labels": [
+  "C-bug",
+  "A-filesystem",
+  "A-jobserver",
+  "regression-from-stable-to-nightly",
+  "O-solaris"
+ ],
+ "is_pr": false
+}

@@ -1,0 +1,13 @@
+{
+ "number": 17212,
+ "title": "Timing report for tests has zero-second entries for doc tests",
+ "body": "### Problem\n\nSince Rust 1.95, the timing report produced by `cargo test --timings` includes entries for building `\"lib\" (doc test)` units with duration 0.0 seconds, separate from the `\"lib\" (test)` unit which has always existed (and has a non-zero duration).\n\nI'm not sure if there is some real work happening corresponding to the (doc test) units and their duration is just not recorded, or if they're completely made up. But either way, at present these zero-second units clutter the report with misleading and/or unactionable information, especially in larger workspaces.\n\nExample:\n\n<img width=\"1060\" height=\"908\" alt=\"Image\" src=\"https://github.com/user-attachments/assets/ce7794e4-301f-4cb2-af8d-9996cb141d95\" />\n\n### Steps\n\n1. `cargo new --lib dummy-doctest-timings`\n2. `cd dummy-doctest-timings`\n3. `cargo test --timings`\n4. Open timing report and observe the unit called `dummy-doctest-timings v0.1.0 dummy_doctest_timings \"lib\" (doc test)` with duration 0.0s\n\n### Possible Solution(s)\n\n_No response_\n\n### Notes\n\nThis worked as expected (i.e., no \"(doc test)\" unit) up until Rust 1.94.1 and started happening since Rust 1.95.\n\nThe minimal reproduction above actually builds a (non-doc) test and has no doc tests to run. The timing report remains the same if I do any of these changes:\n\n- Add a doctest to the example project.\n- Set `test = false` for the lib target in Cargo.toml (so no unit test binary is built or run by `cargo test`) -- maybe the time to build the doctests is charged to the \"(test)\" unit?\n- Set `doctest = false` (*without* `test = false`) in the manifest -- i.e., the \"(doc test)\" unit still shows up, even though `cargo test` does not report running any doctests.\n\nFinally, if I set `test = false` *and* `doctest = false`, then `cargo test --timing` fails with this message:\n\n```\nerror: failed to render timing report\n\nCaused by:\n  no timing data found in log\n```\n\n### Version\n\n```text\ncargo 1.99.0-nightly (59800466c 2026-07-07)\nrelease: 1.99.0-nightly\ncommit-hash: 59800466c5c41c444d264b1010b4d57e85a7117f\ncommit-date: 2026-07-07\nhost: x86_64-unknown-linux-gnu\nlibgit2: 1.9.4 (sys:0.21.0 vendored)\nlibcurl: 8.21.0-DEV (sys:0.4.90+curl-8.21.0 vendored ssl:OpenSSL/3.6.3)\nssl: OpenSSL 3.6.3 9 Jun 2026\nos: Ubuntu 24.4.0 (noble) [64-bit]\n```",
+ "labels": [
+  "C-bug",
+  "Command-test",
+  "S-accepted",
+  "A-timings",
+  "regression-from-stable-to-stable"
+ ],
+ "is_pr": false
+}

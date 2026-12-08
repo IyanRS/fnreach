@@ -1,0 +1,1114 @@
+[
+ {
+  "merge": "1f622b864a85a90a7a962effde405244eb563598",
+  "parent": "c0d7d24967ebd477d353d17d595e165f0f6317c0",
+  "date": "2026-12-02",
+  "pr": 17826,
+  "issues": [
+   17577
+  ],
+  "title": "feat(timings): stabilize `-Zmem-stats` (#17826)",
+  "src": [
+   "src/compiler/build_context/mod.rs",
+   "src/compiler/timings/mod.rs",
+   "src/workspace/features.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/build_analysis.rs",
+   "tests/testsuite/cargo/z_help/stdout.term.svg",
+   "tests/testsuite/timings.rs"
+  ]
+ },
+ {
+  "merge": "2a5e21d6df65c6fbcf5d429d98e59f33ad526ad9",
+  "parent": "fdfd6a721e386bd3d3e84282c7ef3f6cba2a030e",
+  "date": "2026-11-27",
+  "pr": 17805,
+  "issues": [
+   17812
+  ],
+  "title": "fix(clean): Don't double count hardlinks when actually cleaning (#17805)",
+  "src": [
+   "src/ops/cargo_clean.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/clean.rs"
+  ]
+ },
+ {
+  "merge": "1c15deee3cd6c5e49d7f1189dba9be2b6a7af938",
+  "parent": "a579be8c3796f0ac91e9b58a4bdeeef024a139ce",
+  "date": "2026-11-26",
+  "pr": 17806,
+  "issues": [
+   17810
+  ],
+  "title": "fix(script): Skip a UTF-8 BOM before parsing the frontmatter (#17806)",
+  "src": [
+   "src/util/frontmatter.rs",
+   "src/workspace/editor/manifest.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/cargo_add/mod.rs",
+   "tests/testsuite/cargo_add/script_bom_bare/in/cargo-test-fixture.rs",
+   "tests/testsuite/cargo_add/script_bom_bare/mod.rs",
+   "tests/testsuite/cargo_add/script_bom_bare/out/cargo-test-fixture.rs",
+   "tests/testsuite/cargo_add/script_bom_bare/stderr.term.svg",
+   "tests/testsuite/cargo_add/script_bom_frontmatter/in/cargo-test-fixture.rs",
+   "tests/testsuite/cargo_add/script_bom_frontmatter/mod.rs",
+   "tests/testsuite/cargo_add/script_bom_frontmatter/out/cargo-test-fixture.rs",
+   "tests/testsuite/cargo_add/script_bom_frontmatter/stderr.term.svg",
+   "tests/testsuite/script/cargo.rs"
+  ]
+ },
+ {
+  "merge": "ff828447b701d17420256f28a2ca5296aa83d98b",
+  "parent": "6928527a5b6f721f504e62fffbdc58128863d3fb",
+  "date": "2026-11-18",
+  "pr": 17752,
+  "issues": [
+   13020
+  ],
+  "title": "Fix git checkout long paths (#17752)",
+  "src": [
+   "src/sources/git/utils.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/git.rs"
+  ]
+ },
+ {
+  "merge": "34152d75483180e7b8f46bae1f62501246c1f42a",
+  "parent": "25fb536bc2dd9032e98641b4331a415114643e25",
+  "date": "2026-11-17",
+  "pr": 17757,
+  "issues": [
+   17755
+  ],
+  "title": "docs(lints): Remove nonexistent lints from cargo::default desc (#17757)",
+  "src": [
+   "src/diagnostics/rules/mod.rs"
+  ],
+  "other_code": [],
+  "tests": []
+ },
+ {
+  "merge": "38bd8c72144987c5e86230210c2f5aaf8c348fde",
+  "parent": "9dcba4a584194a497dff058c89e87b3e92364f85",
+  "date": "2026-11-14",
+  "pr": 17518,
+  "issues": [
+   15931
+  ],
+  "title": "perf(compile)!: Switch dev profile to debug=lines-and-tables-only (#17518)",
+  "src": [
+   "src/workspace/profiles.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/build.rs",
+   "tests/testsuite/build_script.rs",
+   "tests/testsuite/cross_compile.rs",
+   "tests/testsuite/features2.rs",
+   "tests/testsuite/profile_custom.rs",
+   "tests/testsuite/profile_settings.rs",
+   "tests/testsuite/profile_targets.rs",
+   "tests/testsuite/profile_trim_paths.rs",
+   "tests/testsuite/run.rs",
+   "tests/testsuite/rustc.rs",
+   "tests/testsuite/unit_graph.rs"
+  ]
+ },
+ {
+  "merge": "2710fadf20ab9173adb2f79f860143ad8a58b618",
+  "parent": "6029bd5a5a14d1cb0564ac2d991333fbe215d990",
+  "date": "2026-11-13",
+  "pr": 17556,
+  "issues": [
+   10915
+  ],
+  "title": "fix(trim-paths): sanitize absolute source paths in fingerprint (#17556)",
+  "src": [
+   "src/compiler/fingerprint/mod.rs",
+   "src/compiler/trim_paths.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/profile_trim_paths.rs"
+  ]
+ },
+ {
+  "merge": "7548a1caf165d2a8e7cfb2c924a3487657934162",
+  "parent": "88c49cfe76798666d8b5fa3742419d6479da80a8",
+  "date": "2026-11-09",
+  "pr": 17702,
+  "issues": [
+   12277
+  ],
+  "title": "fix(doc): do not suggest cargo fix for rustdoc warnings (#17702)",
+  "src": [
+   "src/compiler/job_queue/mod.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/doc.rs"
+  ]
+ },
+ {
+  "merge": "9d17b597701c9194dc2fe0156849d13867eb6a13",
+  "parent": "c07ac2c4d12237effc4b94f4543769b421790045",
+  "date": "2026-11-07",
+  "pr": 17698,
+  "issues": [
+   17375
+  ],
+  "title": "fix(lockfile): sort unused patches in Cargo.lock (#17698)",
+  "src": [
+   "src/resolver/encode.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/patch.rs"
+  ]
+ },
+ {
+  "merge": "d6b1b43ed13a7e12072b5f1685056719546e127a",
+  "parent": "46a44395eb1a8ac7c383f975a41e36148d04a7ef",
+  "date": "2026-11-04",
+  "pr": 17687,
+  "issues": [
+   17686
+  ],
+  "title": "fix: proc-macro typo in &String -> CrateType impl (#17687)",
+  "src": [
+   "src/compiler/crate_type.rs"
+  ],
+  "other_code": [],
+  "tests": []
+ },
+ {
+  "merge": "00247ca01e36d3f7406210c6742463e6b6c0b781",
+  "parent": "31d3246e0e8d3a80d4a90b54aa48ff180adb408b",
+  "date": "2026-10-28",
+  "pr": 17608,
+  "issues": [
+   17619
+  ],
+  "title": "Suppress `dead_code_pub_in_binary` for library test units (#17608)",
+  "src": [
+   "src/compiler/mod.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/check.rs",
+   "tests/testsuite/profile_targets.rs"
+  ]
+ },
+ {
+  "merge": "1dd6c6c281fc42c3d74db37d375dc782fae015ab",
+  "parent": "07999b69c031c29852957e6d6eafc117c9310a94",
+  "date": "2026-10-23",
+  "pr": 17625,
+  "issues": [
+   17609
+  ],
+  "title": "Fix unused dep annotation (#17625)",
+  "src": [
+   "src/diagnostics/rules/unused_dependencies.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/lints/unused_dependencies.rs",
+   "tests/testsuite/warning_override.rs"
+  ]
+ },
+ {
+  "merge": "3022244f7ba6d509b2db1fc65900f4bdda1d52a9",
+  "parent": "cf423f68a8c95c5b4c5e97470d706af7e6c19b17",
+  "date": "2026-10-17",
+  "pr": 17594,
+  "issues": [
+   17593
+  ],
+  "title": "fix(config): Apply dotted tuple support for rustflags (#17594)",
+  "src": [
+   "src/compiler/build_context/target_info.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/rustflags.rs"
+  ]
+ },
+ {
+  "merge": "cf423f68a8c95c5b4c5e97470d706af7e6c19b17",
+  "parent": "70fe93bacce9ced1db28c813a307a309840cc415",
+  "date": "2026-10-17",
+  "pr": 17574,
+  "issues": [
+   17448
+  ],
+  "title": "Feat: Shell completion show all the packages having the feature (#17574)",
+  "src": [
+   "src/util/command_prelude.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/completions.rs",
+   "tests/testsuite/main.rs"
+  ]
+ },
+ {
+  "merge": "9d5a15d175a3073a185cb344fa476ab81cf82554",
+  "parent": "58e1dfdd157a7b58956f3112a886b16fcb36cdec",
+  "date": "2026-10-12",
+  "pr": 17562,
+  "issues": [
+   17496
+  ],
+  "title": "Bypass rustup proxy when RUSTUP_TOOLCHAIN is an absolute path (#17562)",
+  "src": [
+   "src/context/mod.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/rustup.rs"
+  ]
+ },
+ {
+  "merge": "8d91d31c70c6c32b60e5e55562a022ec51b857ff",
+  "parent": "a198e728660b64c5e9ecb894b53a6c3b18d73236",
+  "date": "2026-10-08",
+  "pr": 17527,
+  "issues": [
+   4841
+  ],
+  "title": "fix(job): Allow explicit child process breakaway on Windows (#17527)",
+  "src": [
+   "src/util/job.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/run.rs"
+  ]
+ },
+ {
+  "merge": "33f504c39f7a041a263d563ae4e4f856baf42090",
+  "parent": "29c5daa1afc262323364e039bb70c83372cc702c",
+  "date": "2026-10-08",
+  "pr": 17552,
+  "issues": [
+   17458
+  ],
+  "title": "Fix: cargo installing from a directory source fails for binary packages with no dependencies. (#17552)",
+  "src": [
+   "src/sources/directory.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/directory.rs"
+  ]
+ },
+ {
+  "merge": "f3865b2a4d1acc5276f6b3c67d0e057f4dab3928",
+  "parent": "0c38e943f4640efe8ade36f1034fdd8d87c26dcb",
+  "date": "2026-09-29",
+  "pr": 17536,
+  "issues": [
+   15901,
+   17529
+  ],
+  "title": "fix(config): Proper dotted tuple support with legacy fallback (#17536)",
+  "src": [
+   "src/context/key.rs",
+   "src/context/target.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/config.rs"
+  ]
+ },
+ {
+  "merge": "7521c3fd0cd46184e0c83346963a5b5466213fa2",
+  "parent": "07b80494920f3824e2515e536b76ff282e23993e",
+  "date": "2026-09-27",
+  "pr": 17517,
+  "issues": [
+   17507
+  ],
+  "title": "feat(metadata): mirror package features in features_v2 (#17517)",
+  "src": [
+   "src/workspace/package.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/metadata.rs"
+  ]
+ },
+ {
+  "merge": "4416a6628e4db15c062bcd4d30889ce70c963916",
+  "parent": "3d7cf6e937d6127d0f49881bf689c560b36d35c4",
+  "date": "2026-09-25",
+  "pr": 17503,
+  "issues": [
+   17456
+  ],
+  "title": "fix(compilation): Preventing OUT_DIR env var from leaking into cargo run after build.rs run (#17503)",
+  "src": [
+   "src/compiler/compilation.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/run.rs",
+   "tests/testsuite/test.rs"
+  ]
+ },
+ {
+  "merge": "3d7cf6e937d6127d0f49881bf689c560b36d35c4",
+  "parent": "4575705a1c78dab1fc3ba1e0b98bfefe6d329d38",
+  "date": "2026-09-25",
+  "pr": 17509,
+  "issues": [
+   17472
+  ],
+  "title": "fix(package): preserve feature metadata in normalized manifests (#17509)",
+  "src": [
+   "src/workspace/parser/mod.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/features.rs"
+  ]
+ },
+ {
+  "merge": "4575705a1c78dab1fc3ba1e0b98bfefe6d329d38",
+  "parent": "694054f34bcb04025b16d0eaf075038c0e58a15d",
+  "date": "2026-09-25",
+  "pr": 17515,
+  "issues": [
+   17501
+  ],
+  "title": "fix(diag): Don't report unused normal deps when static libs are skipped  (#17515)",
+  "src": [
+   "src/compiler/unused_deps.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/lints/unused_dependencies.rs"
+  ]
+ },
+ {
+  "merge": "c8703d8e515b2122d8c886accd279ec0e657258d",
+  "parent": "f325466b745072e7781470fd95fba67f6e969390",
+  "date": "2026-09-16",
+  "pr": 17469,
+  "issues": [
+   16583
+  ],
+  "title": "fix: return correct package specs when resolving workspace deps (#17469)",
+  "src": [
+   "src/ops/resolve.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/feature_unification.rs"
+  ]
+ },
+ {
+  "merge": "bde3d84469ba2acfea3919d2cb1baf06282e79a8",
+  "parent": "1a27c0c811e01630f5e04cb7336a35be50617948",
+  "date": "2026-09-15",
+  "pr": 17478,
+  "issues": [
+   17461
+  ],
+  "title": "Lower the lint level of `manual_readme` and `non_kebab_case_bins` to `allow` (#17478)",
+  "src": [
+   "src/diagnostics/rules/manual_readme.rs",
+   "src/diagnostics/rules/mod.rs",
+   "src/diagnostics/rules/non_kebab_case_bins.rs"
+  ],
+  "other_code": [],
+  "tests": []
+ },
+ {
+  "merge": "7941be6fb416b4cd9666aef7b858dfea25587a8c",
+  "parent": "fa45a177bd4ca038a9290643bac3b08c41953a28",
+  "date": "2026-09-11",
+  "pr": 17388,
+  "issues": [
+   7169
+  ],
+  "title": "fix(install): use packaged lockfile by default (#17388)",
+  "src": [
+   "src/ops/cargo_compile/mod.rs",
+   "src/ops/cargo_install.rs",
+   "src/ops/cargo_package/mod.rs",
+   "src/ops/resolve.rs",
+   "src/workspace/workspace.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/directory.rs",
+   "tests/testsuite/https.rs",
+   "tests/testsuite/install.rs",
+   "tests/testsuite/min_publish_age.rs",
+   "tests/testsuite/publish_lockfile.rs",
+   "tests/testsuite/required_features.rs",
+   "tests/testsuite/rust_version.rs"
+  ]
+ },
+ {
+  "merge": "9a4bc9029a749d595f4b35d5ed755aa8f70f12f2",
+  "parent": "19e7b54b89fa3a607fef5646ddcb46b88ef47883",
+  "date": "2026-08-28",
+  "pr": 17335,
+  "issues": [
+   17009
+  ],
+  "title": "feat(resolver): Stabilize min-publish-age (#17335)",
+  "src": [
+   "src/resolver/version_prefs.rs",
+   "src/workspace/features.rs",
+   "src/workspace/workspace.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/cargo/z_help/stdout.term.svg",
+   "tests/testsuite/min_publish_age.rs"
+  ]
+ },
+ {
+  "merge": "e58ed5577389b5cf597dca04bc53f4134b6444dc",
+  "parent": "75d17360928f57ff2a7d2f2da1c753f5fe1926d1",
+  "date": "2026-08-27",
+  "pr": 17373,
+  "issues": [
+   17343
+  ],
+  "title": "fix(run): Printing a new line to avoid overwriting error code after \\r (#17373)",
+  "src": [
+   "src/bin/cargo/commands/run.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/run.rs"
+  ]
+ },
+ {
+  "merge": "94ba974179df2adb3c911fadf361f03b84aa8f14",
+  "parent": "77a6fbc7cea1e3c4e7506c55de112bf9bade11bb",
+  "date": "2026-08-25",
+  "pr": 17298,
+  "issues": [
+   12235
+  ],
+  "title": "feat(diag): Stabilize cargo-lints  (#17298)",
+  "src": [
+   "src/compiler/job_queue/mod.rs",
+   "src/compiler/mod.rs",
+   "src/diagnostics/passes.rs",
+   "src/workspace/features.rs",
+   "src/workspace/parser/mod.rs"
+  ],
+  "other_code": [
+   "crates/xtask-lint-docs/src/main.rs"
+  ],
+  "tests": [
+   "tests/build-std/main.rs",
+   "tests/testsuite/alt_registry.rs",
+   "tests/testsuite/artifact_dep.rs",
+   "tests/testsuite/bad_config.rs",
+   "tests/testsuite/build.rs",
+   "tests/testsuite/build_dir.rs",
+   "tests/testsuite/build_dir_fine_grain_locking.rs",
+   "tests/testsuite/build_dir_legacy.rs",
+   "tests/testsuite/build_script.rs",
+   "tests/testsuite/build_script_extra_link_arg.rs",
+   "tests/testsuite/cache_messages.rs",
+   "tests/testsuite/cargo/z_help/stdout.term.svg",
+   "tests/testsuite/cargo_features.rs",
+   "tests/testsuite/cfg.rs",
+   "tests/testsuite/check.rs",
+   "tests/testsuite/clean.rs",
+   "tests/testsuite/clean_legacy_layout.rs",
+   "tests/testsuite/collisions.rs",
+   "tests/testsuite/credential_process.rs",
+   "tests/testsuite/dep_info.rs",
+   "tests/testsuite/directory.rs",
+   "tests/testsuite/doc.rs",
+   "tests/testsuite/feature_unification.rs",
+   "tests/testsuite/features.rs",
+   "tests/testsuite/features2.rs",
+   "tests/testsuite/features_namespaced.rs",
+   "tests/testsuite/fix.rs",
+   "tests/testsuite/freshness.rs",
+   "tests/testsuite/freshness_checksum.rs",
+   "tests/testsuite/freshness_mtime.rs",
+   "tests/testsuite/future_incompat_report.rs",
+   "tests/testsuite/git.rs",
+   "tests/testsuite/global_cache_tracker.rs",
+   "tests/testsuite/hints.rs",
+   "tests/testsuite/inheritable_workspace_fields.rs",
+   "tests/testsuite/install.rs",
+   "tests/testsuite/lints/blanket_hint_mostly_unused.rs",
+   "tests/testsuite/lints/error/mod.rs",
+   "tests/testsuite/lints/inherited/mod.rs",
+   "tests/testsuite/lints/manual_readme.rs",
+   "tests/testsuite/lints/missing_lints_inheritance.rs",
+   "tests/testsuite/lints/mod.rs",
+   "tests/testsuite/lints/non_kebab_case_bins.rs",
+   "tests/testsuite/lints/non_kebab_case_features.rs",
+   "tests/testsuite/lints/non_kebab_case_packages.rs",
+   "tests/testsuite/lints/non_snake_case_features.rs",
+   "tests/testsuite/lints/non_snake_case_packages.rs",
+   "tests/testsuite/lints/redundant_homepage.rs",
+   "tests/testsuite/lints/text_direction_codepoint.rs",
+   "tests/testsuite/lints/unknown_lints.rs",
+   "tests/testsuite/lints/unused_dependencies.rs",
+   "tests/testsuite/lints/unused_workspace_dependencies.rs",
+   "tests/testsuite/lints/unused_workspace_package_fields.rs",
+   "tests/testsuite/lints/warning/mod.rs",
+   "tests/testsuite/lints_table.rs",
+   "tests/testsuite/local_registry.rs",
+   "tests/testsuite/lockfile_compat.rs",
+   "tests/testsuite/lto.rs",
+   "tests/testsuite/message_format.rs",
+   "tests/testsuite/metabuild.rs",
+   "tests/testsuite/min_publish_age.rs",
+   "tests/testsuite/offline.rs",
+   "tests/testsuite/package.rs",
+   "tests/testsuite/package_features.rs",
+   "tests/testsuite/patch.rs",
+   "tests/testsuite/path.rs",
+   "tests/testsuite/paths.rs",
+   "tests/testsuite/pgo.rs",
+   "tests/testsuite/proc_macro.rs",
+   "tests/testsuite/profile_config.rs",
+   "tests/testsuite/profile_custom.rs",
+   "tests/testsuite/profile_overrides.rs",
+   "tests/testsuite/profile_settings.rs",
+   "tests/testsuite/pub_priv.rs",
+   "tests/testsuite/publish.rs",
+   "tests/testsuite/publish_lockfile.rs",
+   "tests/testsuite/registry.rs",
+   "tests/testsuite/registry_auth.rs",
+   "tests/testsuite/registry_overlay.rs",
+   "tests/testsuite/rename_deps.rs",
+   "tests/testsuite/replace.rs",
+   "tests/testsuite/required_features.rs",
+   "tests/testsuite/run.rs",
+   "tests/testsuite/rustc.rs",
+   "tests/testsuite/rustdocflags.rs",
+   "tests/testsuite/rustflags.rs",
+   "tests/testsuite/script/cargo.rs",
+   "tests/testsuite/source_replacement.rs",
+   "tests/testsuite/test.rs",
+   "tests/testsuite/vendor.rs",
+   "tests/testsuite/warn_on_failure.rs",
+   "tests/testsuite/warning_override.rs",
+   "tests/testsuite/weak_dep_features.rs",
+   "tests/testsuite/workspaces.rs"
+  ]
+ },
+ {
+  "merge": "36e1162a7989dd1d11b75bfa90283efcbf162cac",
+  "parent": "582fb22535a65ef35f22fe9d55ef1db08bc22197",
+  "date": "2026-08-18",
+  "pr": 17354,
+  "issues": [
+   15010
+  ],
+  "title": "Re-stabilize build-dir layout v2 (#17354)",
+  "src": [
+   "src/workspace/features.rs"
+  ],
+  "other_code": [
+   "crates/cargo-test-support/src/lib.rs"
+  ],
+  "tests": [
+   "tests/build-std/main.rs",
+   "tests/testsuite/artifact_dep.rs",
+   "tests/testsuite/bench.rs",
+   "tests/testsuite/binary_name.rs",
+   "tests/testsuite/build.rs",
+   "tests/testsuite/build_analysis.rs",
+   "tests/testsuite/build_dir.rs",
+   "tests/testsuite/build_dir_fine_grain_locking.rs",
+   "tests/testsuite/build_script.rs",
+   "tests/testsuite/build_script_env.rs",
+   "tests/testsuite/build_script_extra_link_arg.rs",
+   "tests/testsuite/build_scripts_multiple.rs",
+   "tests/testsuite/cache_messages.rs",
+   "tests/testsuite/cargo_alias_config.rs",
+   "tests/testsuite/check.rs",
+   "tests/testsuite/check_cfg.rs",
+   "tests/testsuite/clean.rs",
+   "tests/testsuite/collisions.rs",
+   "tests/testsuite/cross_compile.rs",
+   "tests/testsuite/dep_info.rs",
+   "tests/testsuite/doc.rs",
+   "tests/testsuite/features.rs",
+   "tests/testsuite/features2.rs",
+   "tests/testsuite/freshness.rs",
+   "tests/testsuite/freshness_checksum.rs",
+   "tests/testsuite/git.rs",
+   "tests/testsuite/glob_targets.rs",
+   "tests/testsuite/install.rs",
+   "tests/testsuite/jobserver.rs",
+   "tests/testsuite/lints/unused_dependencies.rs",
+   "tests/testsuite/lto.rs",
+   "tests/testsuite/messages.rs",
+   "tests/testsuite/metabuild.rs",
+   "tests/testsuite/multitarget.rs",
+   "tests/testsuite/path.rs",
+   "tests/testsuite/proc_macro.rs",
+   "tests/testsuite/profile_config.rs",
+   "tests/testsuite/profile_custom.rs",
+   "tests/testsuite/profile_overrides.rs",
+   "tests/testsuite/profile_settings.rs",
+   "tests/testsuite/profile_targets.rs",
+   "tests/testsuite/profile_trim_paths.rs",
+   "tests/testsuite/rename_deps.rs",
+   "tests/testsuite/required_features.rs",
+   "tests/testsuite/run.rs",
+   "tests/testsuite/rustc.rs",
+   "tests/testsuite/rustdoc.rs",
+   "tests/testsuite/rustflags.rs",
+   "tests/testsuite/script/cargo.rs",
+   "tests/testsuite/standard_lib.rs",
+   "tests/testsuite/test.rs",
+   "tests/testsuite/tool_paths.rs"
+  ]
+ },
+ {
+  "merge": "2305ac97ea879ad32ea0dd6366b5f8dad1ba4ce7",
+  "parent": "8a0d8afba810304bcf9a10bac430be80dd470233",
+  "date": "2026-08-15",
+  "pr": 17274,
+  "issues": [
+   17270
+  ],
+  "title": "fix(frontmatter): Don't panic on a short closing fence before a non-ASCII char (#17274)",
+  "src": [
+   "src/util/frontmatter.rs"
+  ],
+  "other_code": [],
+  "tests": []
+ },
+ {
+  "merge": "691958b6752375148c5603eb20bd98f13be5fde8",
+  "parent": "0632810e88377a44342fe044f6c55f1207f94498",
+  "date": "2026-08-13",
+  "pr": 17333,
+  "issues": [
+   14140,
+   14259
+  ],
+  "title": "fix(update)!: Remove unstable `--breaking` (#17333)",
+  "src": [
+   "src/bin/cargo/commands/update.rs",
+   "src/ops/cargo_update.rs",
+   "src/ops/mod.rs",
+   "src/workspace/editor/mod.rs",
+   "src/workspace/editor/upgrade.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/cargo_update/help/stdout.term.svg",
+   "tests/testsuite/update.rs"
+  ]
+ },
+ {
+  "merge": "593ae3e482ae226d1f4533b29106f76e43649b70",
+  "parent": "97b3bcefc74ddf1203b21f158129e4b7df33254a",
+  "date": "2026-08-11",
+  "pr": 17322,
+  "issues": [
+   17310
+  ],
+  "title": "fix(clean): respect target with --doc (#17322)",
+  "src": [
+   "src/ops/cargo_clean.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/clean.rs",
+   "tests/testsuite/clean_legacy_layout.rs"
+  ]
+ },
+ {
+  "merge": "8f92105838477d10cd2dc38cb9ffc48b37b8a8ed",
+  "parent": "43d5282b41266e34b2c906c9a27ecf06968e804f",
+  "date": "2026-08-07",
+  "pr": 17126,
+  "issues": [
+   16959
+  ],
+  "title": "feat(toml): allow overriding inherited default-features in 2024 (#17126)",
+  "src": [
+   "src/ops/cargo_add/mod.rs",
+   "src/workspace/editor/dependency.rs",
+   "src/workspace/parser/mod.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/cargo_add/inherit_default_features_2024_edition/in/Cargo.toml",
+   "tests/testsuite/cargo_add/inherit_default_features_2024_edition/in/bar/Cargo.toml",
+   "tests/testsuite/cargo_add/inherit_default_features_2024_edition/in/bar/src/lib.rs",
+   "tests/testsuite/cargo_add/inherit_default_features_2024_edition/in/foo/Cargo.toml",
+   "tests/testsuite/cargo_add/inherit_default_features_2024_edition/in/foo/src/lib.rs",
+   "tests/testsuite/cargo_add/inherit_default_features_2024_edition/mod.rs",
+   "tests/testsuite/cargo_add/inherit_default_features_2024_edition/out/Cargo.toml",
+   "tests/testsuite/cargo_add/inherit_default_features_2024_edition/out/bar/Cargo.toml",
+   "tests/testsuite/cargo_add/inherit_default_features_2024_edition/out/bar/src/lib.rs",
+   "tests/testsuite/cargo_add/inherit_default_features_2024_edition/out/foo/Cargo.toml",
+   "tests/testsuite/cargo_add/inherit_default_features_2024_edition/out/foo/src/lib.rs",
+   "tests/testsuite/cargo_add/inherit_default_features_2024_edition/stderr.term.svg",
+   "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/in/Cargo.toml",
+   "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/in/bar/Cargo.toml",
+   "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/in/bar/src/lib.rs",
+   "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/in/foo/Cargo.toml",
+   "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/in/foo/src/lib.rs",
+   "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/mod.rs",
+   "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/out/Cargo.toml",
+   "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/out/bar/Cargo.toml",
+   "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/out/bar/src/lib.rs",
+   "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/out/foo/Cargo.toml",
+   "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/out/foo/src/lib.rs",
+   "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/stderr.term.svg",
+   "tests/testsuite/cargo_add/mod.rs",
+   "tests/testsuite/inheritable_workspace_fields.rs"
+  ]
+ },
+ {
+  "merge": "04b8ad83c7caf921c5bbf830c4323b0f89fe9f9a",
+  "parent": "0e07a155371a6ce88ae53a2c00df940280c09a67",
+  "date": "2026-08-06",
+  "pr": 16632,
+  "issues": [
+   16576
+  ],
+  "title": "feat(log): emit build-started JSON message with run_id  (#16632)",
+  "src": [
+   "src/ops/cargo_compile/mod.rs",
+   "src/util/machine_message.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/build_analysis.rs"
+  ]
+ },
+ {
+  "merge": "88e0ae88276c937e4a5614c8b2812fa9902193a3",
+  "parent": "983b5661b8d07839453b68358a6d5edf3221bcf8",
+  "date": "2026-08-03",
+  "pr": 17268,
+  "issues": [
+   17261
+  ],
+  "title": "fix: prevent panic when `package.build` is empty (#17268)",
+  "src": [
+   "src/workspace/parser/targets.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/build_script.rs"
+  ]
+ },
+ {
+  "merge": "ef229e47b92dfb5d3804f4c1604709d321a3610f",
+  "parent": "c6dd6ae8769438e2c3a9da80905c1dcb06aea588",
+  "date": "2026-07-31",
+  "pr": 17208,
+  "issues": [
+   17206
+  ],
+  "title": "Fix manual_readme lint for lower-priority README files (#17208)",
+  "src": [
+   "src/diagnostics/rules/manual_readme.rs",
+   "src/workspace/parser/mod.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/lints/manual_readme.rs"
+  ]
+ },
+ {
+  "merge": "02730a4a3cafe6de1b895cbadfeb87608efcea99",
+  "parent": "1e02d691ba8b99d46a664ca5af7a6bd56e1e44cf",
+  "date": "2026-07-31",
+  "pr": 17284,
+  "issues": [
+   17280
+  ],
+  "title": "fix(completions): complete paths for cargo run arguments (#17284)",
+  "src": [
+   "src/bin/cargo/commands/run.rs"
+  ],
+  "other_code": [],
+  "tests": []
+ },
+ {
+  "merge": "a09737c688e6b643b3a2e185d076bb4a298d6965",
+  "parent": "e22c5be31b208baa8912aea960d3e73346041a75",
+  "date": "2026-07-26",
+  "pr": 17263,
+  "issues": [
+   17260
+  ],
+  "title": "fix(cli): don't panic during completions when rustup is unavailable (#17263)",
+  "src": [
+   "src/bin/cargo/cli.rs"
+  ],
+  "other_code": [],
+  "tests": []
+ },
+ {
+  "merge": "5b6fca726068a0916e00067fb8f05b1b83eab6a6",
+  "parent": "f0001ff5a8006ba56fa934a9038edd074502b97b",
+  "date": "2026-07-22",
+  "pr": 16927,
+  "issues": [
+   15296
+  ],
+  "title": "fix(path): clarify error message when path dependency has wrong package (#16927)",
+  "src": [
+   "src/resolver/errors.rs",
+   "src/sources/path.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/build.rs",
+   "tests/testsuite/cargo_add/invalid_path/stderr.term.svg",
+   "tests/testsuite/install.rs",
+   "tests/testsuite/path.rs",
+   "tests/testsuite/workspaces.rs"
+  ]
+ },
+ {
+  "merge": "630f52f9590c60e6706a543d6a6d206afcb04bed",
+  "parent": "a7ec559a641945bdf84fb63efbd53dc0a07b64e4",
+  "date": "2026-07-21",
+  "pr": 17251,
+  "issues": [
+   17154,
+   17165
+  ],
+  "title": "fix(diag): bound transitive unused dependency traversal (#17251)",
+  "src": [
+   "src/diagnostics/rules/unused_dependencies.rs"
+  ],
+  "other_code": [],
+  "tests": []
+ },
+ {
+  "merge": "e09f57a4252db7e4f83a56d25be73088316d19b4",
+  "parent": "da97fca145c2bf4802fd8de7c73ac8cc5ced9b0e",
+  "date": "2026-07-19",
+  "pr": 17238,
+  "issues": [
+   17212
+  ],
+  "title": "fix(timings): only report units the job queue actually ran (#17238)",
+  "src": [
+   "src/compiler/timings/mod.rs",
+   "src/ops/cargo_report/timings.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/cargo_report_timings/mod.rs",
+   "tests/testsuite/timings.rs"
+  ]
+ },
+ {
+  "merge": "5ce6109f799d509774b9e57fb92fb6cfb7a7edf3",
+  "parent": "bd30b79bffa0ff8d7ca53dc38ef7b909b36b0d38",
+  "date": "2026-07-15",
+  "pr": 17220,
+  "issues": [
+   11853
+  ],
+  "title": "feat(profile): Disable incremental compilation under CI by default (#17220)",
+  "src": [
+   "src/cargo/core/profiles.rs"
+  ],
+  "other_code": [
+   "crates/cargo-test-support/src/lib.rs"
+  ],
+  "tests": [
+   "tests/testsuite/build.rs"
+  ]
+ },
+ {
+  "merge": "5bf4c0cf6aed9e3f3c7b020edca95d8ef541451b",
+  "parent": "3d357a9dd6576d7108be731802282176e560d70f",
+  "date": "2026-07-12",
+  "pr": 17204,
+  "issues": [
+   15981
+  ],
+  "title": "fix(source): incorrect duplicate package warning (#17204)",
+  "src": [
+   "src/cargo/sources/path.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/git.rs"
+  ]
+ },
+ {
+  "merge": "b26e1b2f78d5afc79e6cda4abf2de32cfe89446e",
+  "parent": "f3cae1ae6da38f2a6b668dcc3e79f1690972d89f",
+  "date": "2026-07-06",
+  "pr": 16807,
+  "issues": [
+   15010
+  ],
+  "title": "Stabilize `build-dir` layout v2  (#16807)",
+  "src": [
+   "src/cargo/core/features.rs"
+  ],
+  "other_code": [
+   "crates/cargo-test-support/src/compare.rs"
+  ],
+  "tests": [
+   "tests/build-std/main.rs",
+   "tests/testsuite/artifact_dep.rs",
+   "tests/testsuite/bench.rs",
+   "tests/testsuite/binary_name.rs",
+   "tests/testsuite/build.rs",
+   "tests/testsuite/build_analysis.rs",
+   "tests/testsuite/build_dir.rs",
+   "tests/testsuite/build_dir_fine_grain_locking.rs",
+   "tests/testsuite/build_dir_legacy.rs",
+   "tests/testsuite/build_script.rs",
+   "tests/testsuite/build_script_env.rs",
+   "tests/testsuite/build_script_extra_link_arg.rs",
+   "tests/testsuite/build_scripts_multiple.rs",
+   "tests/testsuite/cache_messages.rs",
+   "tests/testsuite/cargo_alias_config.rs",
+   "tests/testsuite/check.rs",
+   "tests/testsuite/check_cfg.rs",
+   "tests/testsuite/clean.rs",
+   "tests/testsuite/clean_legacy_layout.rs",
+   "tests/testsuite/collisions.rs",
+   "tests/testsuite/cross_compile.rs",
+   "tests/testsuite/dep_info.rs",
+   "tests/testsuite/doc.rs",
+   "tests/testsuite/features.rs",
+   "tests/testsuite/features2.rs",
+   "tests/testsuite/freshness.rs",
+   "tests/testsuite/freshness_checksum.rs",
+   "tests/testsuite/git.rs",
+   "tests/testsuite/glob_targets.rs",
+   "tests/testsuite/install.rs",
+   "tests/testsuite/jobserver.rs",
+   "tests/testsuite/lints/unused_dependencies.rs",
+   "tests/testsuite/lto.rs",
+   "tests/testsuite/main.rs",
+   "tests/testsuite/messages.rs",
+   "tests/testsuite/metabuild.rs",
+   "tests/testsuite/multitarget.rs",
+   "tests/testsuite/path.rs",
+   "tests/testsuite/proc_macro.rs",
+   "tests/testsuite/profile_config.rs",
+   "tests/testsuite/profile_overrides.rs",
+   "tests/testsuite/profile_targets.rs",
+   "tests/testsuite/profile_trim_paths.rs",
+   "tests/testsuite/profiles.rs",
+   "tests/testsuite/rename_deps.rs",
+   "tests/testsuite/required_features.rs",
+   "tests/testsuite/run.rs",
+   "tests/testsuite/rustc.rs",
+   "tests/testsuite/rustdoc.rs",
+   "tests/testsuite/rustflags.rs",
+   "tests/testsuite/script/cargo.rs",
+   "tests/testsuite/standard_lib.rs",
+   "tests/testsuite/test.rs",
+   "tests/testsuite/tool_paths.rs"
+  ]
+ },
+ {
+  "merge": "83acc2ea93e13544f66db275c518ed76607ec37e",
+  "parent": "42eefe07e24ce74e0495620dc1661dae2dc206b1",
+  "date": "2026-07-03",
+  "pr": 17135,
+  "issues": [
+   10647,
+   16881
+  ],
+  "title": "fix(bindeps): register transitive artifact targets (#17135)",
+  "src": [
+   "src/cargo/core/resolver/resolve.rs",
+   "src/cargo/ops/resolve.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/artifact_dep.rs"
+  ]
+ },
+ {
+  "merge": "a335d47ff8036918d3d548dabd513dc0444096a9",
+  "parent": "92c4113a9375e3ec806b6d4f7c57fc583f7f5165",
+  "date": "2026-06-26",
+  "pr": 17139,
+  "issues": [
+   16982
+  ],
+  "title": "fix(diag): Remove sometimes-invalid removal suggestions  (#17139)",
+  "src": [
+   "src/cargo/diagnostics/rules/redundant_homepage.rs",
+   "src/cargo/diagnostics/rules/redundant_readme.rs",
+   "src/cargo/diagnostics/rules/unused_dependencies.rs",
+   "src/cargo/diagnostics/rules/unused_workspace_dependencies.rs",
+   "src/cargo/diagnostics/rules/unused_workspace_package_fields.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/lints/mod.rs",
+   "tests/testsuite/lints/redundant_homepage.rs",
+   "tests/testsuite/lints/redundant_readme.rs",
+   "tests/testsuite/lints/unused_dependencies.rs",
+   "tests/testsuite/lints/unused_workspace_dependencies.rs",
+   "tests/testsuite/lints/unused_workspace_package_fields.rs",
+   "tests/testsuite/warning_override.rs"
+  ]
+ },
+ {
+  "merge": "a4277b2e9dc9f886746b2935243bb805a87fe534",
+  "parent": "ba4c0a4b4b06d5105a16b62ffb06c38fe8e88fff",
+  "date": "2026-06-23",
+  "pr": 17128,
+  "issues": [
+   17084
+  ],
+  "title": "fix: LockManager use OS-aware flock shim (#17128)",
+  "src": [
+   "src/cargo/core/compiler/locking.rs",
+   "src/cargo/util/flock.rs"
+  ],
+  "other_code": [],
+  "tests": []
+ },
+ {
+  "merge": "b50aa179d3d1099b53548bc8693dd17ddd019ab4",
+  "parent": "3ddc827746fd73532741394f9395738c21acfdbe",
+  "date": "2026-06-10",
+  "pr": 17071,
+  "issues": [
+   17028
+  ],
+  "title": "fix(publish): avoid false deadlock when to_confirm is non-empty (#17071)",
+  "src": [
+   "src/cargo/ops/registry/publish.rs"
+  ],
+  "other_code": [],
+  "tests": [
+   "tests/testsuite/publish.rs"
+  ]
+ }
+]

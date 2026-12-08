@@ -1,0 +1,13 @@
+{
+ "number": 10915,
+ "title": "Moving CARGO_HOME invalidates target caches",
+ "body": "### Problem\n\nWhen the `CARGO_HOME` folder is moved to a new location, subsequent builds invalidate `target` folder caches because source file paths were updated. This is relevant in CI, where a cache folder can be placed in a new location for every build. If the path changes, there is no way to cache crates, so they must be rebuilt every time.\n\n### Steps\n\n```\r\n$ export CARGO_HOME=$(pwd)/home1\r\n$ cargo new foo\r\n     Created binary (application) `foo` package\r\n$ cd foo\r\n$ echo 'serde = \"*\"' >> Cargo.toml\r\n$ cargo build\r\n    Updating crates.io index\r\n  Downloaded serde v1.0.140\r\n  Downloaded 1 crate (76.4 KB) in 0.28s\r\n   Compiling serde v1.0.140\r\n   Compiling foo v0.1.0 (/private/tmp/repro/foo)\r\n    Finished dev [unoptimized + debuginfo] target(s) in 2m 33s\r\n$ cd ..\r\n$ mv home1 home2\r\n$ export CARGO_HOME=$(pwd)/home2\r\n$ cd foo\r\n$ cargo build\r\n   Compiling serde v1.0.140\r\n   Compiling foo v0.1.0 (/private/tmp/repro/foo)\r\n    Finished dev [unoptimized + debuginfo] target(s) in 4.74s\r\n```\r\n\r\nNote that `serde` is built twice, after the `CARGO_HOME` folder is moved.\n\n### Possible Solution(s)\n\nPerhaps it is possible to have the `CARGO_HOME` portion of crate build paths replaced with something that does not change?\n\n### Notes\n\n_No response_\n\n### Version\n\n_No response_",
+ "labels": [
+  "C-bug",
+  "A-rebuild-detection",
+  "S-needs-design",
+  "A-reproducibility",
+  "A-trim-paths"
+ ],
+ "is_pr": false
+}

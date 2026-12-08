@@ -1,0 +1,17 @@
+{
+ "number": 17456,
+ "title": "OUT_DIR is also set when running the program",
+ "body": "The docs for `OUT_DIR` say (emphasis mine)\n\n> If the package has a build script, this is set to the folder where the build script should place its output. See below for more information. **(Only set during compilation.)**\n\nHowever, [in actuality](https://play.rust-lang.org/?version=stable&mode=debug&edition=2024&gist=d69cb85aaf815acf8886bc467a26edaf), the environment variable is also set when the program is executed.\n\nEither the docs should be adjusted to match the actual behavior, or the actual behavior should be adjusted to match the docs.",
+ "labels": [
+  "C-bug",
+  "A-build-scripts",
+  "T-cargo",
+  "A-environment-variables",
+  "finished-final-comment-period",
+  "disposition-merge",
+  "S-waiting-on-review",
+  "regression-from-stable-to-stable",
+  "to-announce"
+ ],
+ "is_pr": false
+}

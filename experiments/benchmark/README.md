@@ -49,6 +49,12 @@
 > functions or modules). The runs above predate them; the binary they used is kept as
 > `C:\lodbench\bin\lod-06a4893.exe` (same `tree` and `show` output, apart from `show`
 > accepting a unique tail of a path).
+>
+> **Next: real work.** The question sets measure `lod` where it is strongest. The next
+> comparison fixes real cargo issues, graded by cargo's own tests, on tasks picked by a fixed rule
+> (`bench/cargo_prs.py`, pool in `mining/cargo-prs.json`). The plan, with what is fixed in
+> advance and the steps to run it on another machine, is in
+> [DESIGN.md, "Real work on cargo"](DESIGN.md#real-work-on-cargo-plan-fixed-2026-12-08-before-any-task-is-built).
 
 [DESIGN.md](DESIGN.md) has the method and its reasons. This page covers how to run the
 phase 0 pieces.
