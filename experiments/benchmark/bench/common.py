@@ -51,6 +51,10 @@ def run_code(args: list[str], cwd: Path, env: dict, timeout: float, input: bytes
     With one, it runs through sudo as that user, with exactly `env`, umask 002, and coreutils
     `timeout`, which kills the whole process group (sudo would not pass a kill on to it)."""
     if not RUN_AS:
+        if os.name == "nt":   # keep the desktop responsive while builds and tests run
+            p = subprocess.run(args, cwd=cwd, env=env, timeout=timeout, input=input, capture_output=True,
+                               creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+            return p
         return sh(args, cwd=cwd, env=env, timeout=timeout, check=False, input=input)
     wrapped = ["sudo", "-n", "-u", RUN_AS, "--", "/usr/bin/env", "-i", *[f"{k}={v}" for k, v in env.items()],
                "/usr/bin/timeout", "-k", "10", str(int(timeout)),
@@ -101,6 +105,11 @@ def cargo_env(target_dir: Path) -> dict:
     env["CARGO_NET_OFFLINE"] = "true"
     env["CARGO_TERM_COLOR"] = "never"
     env.pop("RUSTFLAGS", None)
+    # Load limit (BENCH_JOBS, default 2): parallel compiler jobs and test threads. The dev PC
+    # crashed twice under sustained full load, so builds and tests stay well below its 8 cores.
+    jobs = os.environ.get("BENCH_JOBS", "2")
+    env["CARGO_BUILD_JOBS"] = jobs
+    env["RUST_TEST_THREADS"] = jobs
     return env
 
 

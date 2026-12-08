@@ -1,5 +1,10 @@
 # Agent benchmark: phase 0 (build)
 
+> **Paused (2026-12-08).** The WSL2 sandbox crashed the development PC twice under load
+> (bug check `HYPERVISOR_ERROR`). Do not run the sandbox, or any VM, on that machine. If the
+> benchmark resumes, it runs on a remote Linux machine. The Linux validation results were lost
+> in the crashes. `tasks/` holds the Windows validation only.
+
 [DESIGN.md](DESIGN.md) has the method and its reasons. This page covers how to run the
 phase 0 pieces.
 
