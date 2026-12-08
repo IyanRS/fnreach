@@ -17,6 +17,33 @@
 > `lod_show` calls and rarely checked the source, so its accuracy is lod's: lod with the index
 > gets all 24 items right, after a fix (trait default methods were missing from the graph)
 > found while checking the answers.
+> `tasks/qb-cargo-*` is a blind set: 23 items written by an agent that read only the source
+> (no lod), every answer re-derived independently by a second agent (full agreement), lod run
+> only after the key was final. lod gets 16/23 (fs.write 2/8: read-only opens counted as writes,
+> writes through cargo-util and a `Drop` impl missed). `runs/blind-sonnet55` (3 samples): A 9/9
+> perfect, $0.153 and 14 turns a run; B 8/9, $0.071 and 6 turns. B checked the source where lod
+> looked doubtful and overrode lod in 20 of the 21 cases where lod was wrong; once it copied a
+> false positive (`GitSource::download`) without reading the code.
+> `tasks/loc-cargo-*` are 11 file-localization tasks from merged cargo PRs (`kind: "localize"`:
+> the statement is the issue text, the agent names up to 5 files, resolved when every gold
+> source file is named; each task has its own SCIP index of the PR's parent commit).
+> `runs/loc-sonnet55` (3 samples): A 26/33, $0.035 and 4.8 turns a run; B 26/33, $0.043 and
+> 5.1 turns. B never called lod: the issues name error messages, flags and config keys, and
+> grep finds those in one or two calls. The misses are the same in both arms: 17238 and 17556
+> every time (a second gold file the issue text does not point at), 17503 once each.
+> Localization from issue text does not need lod.
+> lod was then fixed for the causes of its blind-set errors: it reads the workspace's helper
+> crates (path dependencies) with the same index, `OpenOptions` counts as a write only with a
+> write mode, effects reached only through dynamic dispatch or a `Drop` impl are marked `?`
+> (possible), and literal `bool` arguments prune effects the callee has only under that flag.
+> On the questions above it now gets 46/47 (the blind set was seen while fixing, so this is
+> not a fair test). `tasks/qb2-cargo-*` is a second blind set made the same way after the
+> fixes (24 items, 24/24 agreement between writer and verifier): old lod 22/24, new lod 23/24
+> (it misses a call through a closure stored in a field). `runs/blind2-sonnet55` (3 samples,
+> new lod; the old binary is kept as `C:\lodbench\bin\lod-2a27896.exe`): A 9/9 perfect,
+> $0.081 and 7.6 turns a run; B 9/9, $0.051 and 4.1 turns, 1.6x cheaper and 3.6x less source
+> read. B answered the item lod misses correctly in all 3 runs (it recognized the boxed
+> closure as the unit of work that runs rustc).
 
 [DESIGN.md](DESIGN.md) has the method and its reasons. This page covers how to run the
 phase 0 pieces.

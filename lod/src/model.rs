@@ -18,12 +18,30 @@ pub enum Reason {
     Direct { source: String, line: usize },
     /// Inherited from a crate function this one calls (`line` is the call site).
     #[allow(dead_code)]
-    Via { callee: String, line: usize },
+    Via { callee: String, line: usize, hop: Hop },
+    /// A call into another crate of the workspace whose summary has the effect:
+    /// `chain` is its witness there.
+    Extern { path: String, line: usize, chain: String },
     /// Rolled up into a module from one of its children.
     Child { node: String },
 }
 
+/// How a call edge was found. Effects reached only through `OneOf` (where not every
+/// target has them) or `Drop` edges are possible, not certain: see `Func::unsure`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hop {
+    /// A call with one target.
+    Call,
+    /// A call that can run any of `n` functions (a trait method, or a name match).
+    OneOf(usize),
+    /// A `Drop` impl of a value this function gets from a call and may drop.
+    Drop,
+}
+
 pub type EffectMap = BTreeMap<String, Reason>;
+
+/// Values of `bool` parameters under which code runs.
+pub type Guard = Vec<(String, bool)>;
 
 #[derive(Debug, Clone)]
 pub struct TypeItem {
@@ -48,6 +66,8 @@ pub struct Module {
     pub globs: Vec<Segs>,
     // derived
     pub effects: EffectMap,
+    /// Effects every witness of which is uncertain (see `Hop`).
+    pub unsure: BTreeSet<String>,
     pub errors: BTreeSet<String>,
     pub todo: usize,
 }
@@ -81,12 +101,27 @@ pub struct Func {
     pub method_calls: Vec<(String, usize, usize, bool)>,
     pub direct: Vec<(String, String, usize)>,
     pub errors: BTreeSet<String>,
+    /// Type names in the return type (`Self` resolved), for finding `Drop` edges.
+    pub ret_types: Vec<String>,
+    /// `bool` parameters: position among the arguments (the receiver not counted), name.
+    pub bool_params: Vec<(usize, String)>,
+    /// Calls and paths (by line and column, as in `refs`/`method_calls`) that are only reached
+    /// when `bool` parameters have given values: `if create { .. }` gives `[("create", true)]`.
+    pub guards: BTreeMap<(usize, usize), Guard>,
+    /// Calls (by line and column of the name) with literal `true`/`false` arguments:
+    /// (argument position, value), and whether it is a path call `T::f(x, ..)`, where a
+    /// receiver would be the first argument.
+    pub const_args: BTreeMap<(usize, usize), (Vec<(usize, bool)>, bool)>,
     // derived
     pub callees: BTreeMap<String, usize>,
     pub effects: EffectMap,
+    /// Effects every witness of which is uncertain (see `Hop`).
+    pub unsure: BTreeSet<String>,
 }
 
 pub struct Crate {
+    /// Paths are shown and matched against a SCIP index relative to this: the crate's
+    /// directory, or for a path dependency, the directory of the crate that depends on it.
     pub root: PathBuf,
     pub modules: BTreeMap<String, Module>,
     pub fns: BTreeMap<String, Func>,

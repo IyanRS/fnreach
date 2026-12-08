@@ -1,0 +1,30 @@
+﻿ok   control: network works for the signed-in user
+ok   runs as the agent account: desktop-b8sv3hu\lodagent
+ok   cannot read the user's files: Acceso denegado.
+ok   cannot list the user's profile: No se encuentra el archivo
+ok   cannot change the toolchain copy: Acceso denegado.
+ok   can write its work dir: exit 0
+ok   no network (HTTPS): curl: (7) Failed to connect to example.com:443 after 42 ms: Could not connect to server
+ok   no network (raw IP): curl: (7) Failed to connect to 1.1.1.1:80 after 1 ms: Could not connect to server
+ok   cargo runs: cargo 1.100.1 (3acc79c0c 2026-11-05)
+ok   lod runs: lod: no src/lib.rs or src/main.rs in .
+all checks passed
+18 runs to do (0 already done) -> C:\Users\Proton\Documents\Rust-experiment\experiments\benchmark\runs\blind-sonnet55
+[1/18] qb-cargo-process.B.2         finished   resolved=True  turns=3   in=    25764 out=   1218 $0.044 grade=0s
+[2/18] qb-cargo-process.B.0         finished   resolved=True  turns=2   in=    13635 out=   1139 $0.032 grade=0s
+[3/18] qb-cargo-net.A.0             finished   resolved=True  turns=14  in=   233457 out=   3246 $0.130 grade=0s
+[4/18] qb-cargo-fswrite.B.1         finished   resolved=True  turns=11  in=   214852 out=   4686 $0.139 grade=0s
+[5/18] qb-cargo-net.A.2             finished   resolved=True  turns=16  in=   321200 out=   3387 $0.151 grade=0s
+[6/18] qb-cargo-fswrite.B.0         finished   resolved=True  turns=9   in=   171403 out=   3423 $0.100 grade=0s
+[7/18] qb-cargo-process.B.1         finished   resolved=True  turns=2   in=    13635 out=   1258 $0.040 grade=0s
+[8/18] qb-cargo-net.B.0             finished   resolved=True  turns=6   in=    81065 out=   2428 $0.077 grade=0s
+[9/18] qb-cargo-net.B.2             finished   resolved=False turns=3   in=    31711 out=   1484 $0.046 grade=0s
+[10/18] qb-cargo-fswrite.B.2         finished   resolved=True  turns=7   in=    86986 out=   3027 $0.084 grade=0s
+[11/18] qb-cargo-fswrite.A.2         finished   resolved=True  turns=17  in=   445218 out=   6010 $0.205 grade=0s
+[12/18] qb-cargo-process.A.0         finished   resolved=True  turns=13  in=   230380 out=   3488 $0.143 grade=0s
+[13/18] qb-cargo-process.A.1         finished   resolved=True  turns=10  in=   160233 out=   3730 $0.121 grade=0s
+[14/18] qb-cargo-process.A.2         finished   resolved=True  turns=10  in=   144832 out=   3142 $0.105 grade=0s
+[15/18] qb-cargo-net.B.1             finished   resolved=True  turns=7   in=    96867 out=   2319 $0.078 grade=0s
+[16/18] qb-cargo-net.A.1             finished   resolved=True  turns=13  in=   202194 out=   3379 $0.136 grade=0s
+[17/18] qb-cargo-fswrite.A.1         finished   resolved=True  turns=20  in=   469581 out=   5205 $0.209 grade=0s
+[18/18] qb-cargo-fswrite.A.0         finished   resolved=True  turns=15  in=   335102 out=   5115 $0.173 grade=0s

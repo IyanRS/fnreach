@@ -1,0 +1,37 @@
+{
+  "id": "qb2-cargo-fswrite",
+  "kind": "question",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "3839da725f038617bb0907b53fb39b0d386d6ea9",
+  "parent": "3839da725f038617bb0907b53fb39b0d386d6ea9",
+  "scip": "scip-cargo/index.scip",
+  "date": "2026-12-08",
+  "title": "Which functions can write to the filesystem?",
+  "src_files": [],
+  "test_files": [],
+  "other_files": [],
+  "stratum": "question",
+  "status": "question",
+  "answers": {
+    "util::command_prelude::get_target_tuples_with_all": true,
+    "context::GlobalContext::acquire_package_cache_lock": true,
+    "workspace::package::PackageSet::get_one": true,
+    "sources::registry::index::RegistryIndex::query_inner": true,
+    "context::GlobalContext::assert_package_cache_locked": false,
+    "ops::cargo_install::Transaction::success": false,
+    "compiler::shared_storage::is_same_filesystem": false,
+    "sources::registry::http_remote::HttpRegistry::config_from_filesystem": false
+  },
+  "categories": {
+    "util::command_prelude::get_target_tuples_with_all": "Drop / deep",
+    "context::GlobalContext::acquire_package_cache_lock": "misleading name (lock creates file)",
+    "workspace::package::PackageSet::get_one": "deep / trait object (dyn Source) / async",
+    "sources::registry::index::RegistryIndex::query_inner": "misleading name (query) / trait object / deep",
+    "context::GlobalContext::assert_package_cache_locked": "similarly named (lock sibling)",
+    "ops::cargo_install::Transaction::success": "Drop (runs, but with emptied state)",
+    "compiler::shared_storage::is_same_filesystem": "cfg-specific code",
+    "sources::registry::http_remote::HttpRegistry::config_from_filesystem": "similarly named"
+  },
+  "note": "Second blind set: written by an agent that read only the source (no lod), every answer re-derived independently by a second agent (24/24 agreement, all high confidence). lod was changed (helper crates, read-only opens, possible effects, literal bool arguments) before this set was written and run only after the key was final."
+}

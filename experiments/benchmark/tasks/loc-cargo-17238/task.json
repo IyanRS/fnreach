@@ -1,0 +1,25 @@
+{
+  "id": "loc-cargo-17238",
+  "kind": "localize",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "e09f57a4252db7e4f83a56d25be73088316d19b4",
+  "parent": "da97fca145c2bf4802fd8de7c73ac8cc5ced9b0e",
+  "scip": "scip-cargo-da97fca1/index.scip",
+  "date": "2026-07-19",
+  "title": "Timing report for tests has zero-second entries for doc tests",
+  "issue": 17212,
+  "pr": 17238,
+  "src_files": [
+    "src/compiler/timings/mod.rs",
+    "src/ops/cargo_report/timings.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/cargo_report_timings/mod.rs",
+    "tests/testsuite/timings.rs"
+  ],
+  "other_files": [],
+  "stratum": "localize",
+  "status": "localize",
+  "note": "Statement: the issue's title and body. Gold: the non-test .rs files under src/ that the fixing PR changed."
+}

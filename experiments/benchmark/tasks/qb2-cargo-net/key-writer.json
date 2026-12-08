@@ -1,0 +1,103 @@
+[
+ {
+  "fn": "ops::cargo_fix::FixArgs::can_run_rustfix",
+  "file": "src/ops/cargo_fix/mod.rs",
+  "effect": "net",
+  "answer": true,
+  "category": "misleading name",
+  "chain": [
+   "src/ops/cargo_fix/mod.rs:1358 FixArgs::can_run_rustfix: every branch posts a message, e.g. Message::Fixing{..}.post(gctx) at 1359-1363 (when prepare_for_edition is None); also 1389, 1404, 1411",
+   "src/util/diagnostic_server.rs:58 Message::post",
+   "src/util/diagnostic_server.rs:63 TcpStream::connect(&addr) (std::net, localhost diagnostics server)"
+  ],
+  "reason": "Looks like a pure predicate, but every return path calls Message::post, which opens a std::net TcpStream to the parent cargo's diagnostics server."
+ },
+ {
+  "fn": "ops::registry::registry",
+  "file": "src/ops/registry/mod.rs",
+  "effect": "net",
+  "answer": true,
+  "category": "trait object / async / deep",
+  "chain": [
+   "src/ops/registry/mod.rs:106 registry",
+   "src/ops/registry/mod.rs:129 crate::util::block_on(src.config()) (drives the future)",
+   "src/sources/registry/mod.rs:503-504 RegistrySource::config -> self.ops.config().await (dyn RegistryData)",
+   "src/sources/registry/http_remote.rs:287-288 impl RegistryData for HttpRegistry::config -> self.config().await (sparse registry)",
+   "src/sources/registry/http_remote.rs:100-101 HttpRegistry::config (inherent) -> config_opt",
+   "src/sources/registry/http_remote.rs:109-116 config_opt -> config_opt_inner (nothing cached in memory on first call)",
+   "src/sources/registry/http_remote.rs:122-140 config_opt_inner: if no cached config.json on disk -> self.inner().fetch_uncached(RegistryConfig::NAME, None)",
+   "src/sources/registry/http_remote.rs:476-487 fetch_uncached (online) -> fetch_uncached_no_retry",
+   "src/sources/registry/http_remote.rs:503,535-538 fetch_uncached_no_retry -> gctx.http_async()?.request(...).await",
+   "src/util/network/http_async.rs:110-118 Client::request: sends the Easy2 handle to the worker thread over the channel and awaits the reply",
+   "src/util/network/http_async.rs:309-319 WorkerServer::worker_loop: enqueue_request (multi.add2 at 405) then self.multi.perform() (curl Multi perform)"
+  ],
+  "reason": "The network call is hidden behind a trait-object async method (RegistryData::config) driven by block_on. For a git-protocol registry the RemoteRegistry config path fetches the index instead; either way it is net."
+ },
+ {
+  "fn": "compiler::job_queue::JobQueue::execute",
+  "file": "src/compiler/job_queue/mod.rs",
+  "effect": "net",
+  "answer": true,
+  "category": "Drop / background thread",
+  "chain": [
+   "src/compiler/job_queue/mod.rs:496 JobQueue::execute",
+   "src/compiler/job_queue/mod.rs:552-558 build_config.rustfix_diagnostic_server.borrow_mut().take().map(|srv| srv.start(...)) stored in _diagnostic_server (Some under `cargo fix`, see src/ops/cargo_fix/mod.rs:197)",
+   "src/util/diagnostic_server.rs:268-276 RustfixDiagnosticServer::start: thread::spawn running self.run (this call is what starts it)",
+   "src/util/diagnostic_server.rs:286-287 run: self.listener.accept() loop (std::net)",
+   "src/compiler/job_queue/mod.rs:560-563 execute returns -> _diagnostic_server (StartedServer) dropped",
+   "src/util/diagnostic_server.rs:309-313 impl Drop for StartedServer: TcpStream::connect(&self.addr) (std::net, wakes the accept loop)"
+  ],
+  "reason": "No socket call appears in execute's body; the net effect comes from the background thread started by srv.start and from the Drop impl of the StartedServer local, which connects to localhost."
+ },
+ {
+  "fn": "sources::git::oxide::fetch_with_gitoxide",
+  "file": "src/sources/git/oxide.rs",
+  "effect": "net",
+  "answer": true,
+  "category": "closure/callback (run on scoped thread)",
+  "chain": [
+   "src/sources/git/oxide.rs:410 fetch_with_gitoxide",
+   "src/sources/git/oxide.rs:423-430 with_retry_and_progress(..., &|repo_path, ...| { ... }) passes a closure",
+   "src/sources/git/oxide.rs:19,34,39,47-50 with_retry_and_progress: thread::scope -> with_retry -> s.spawn(move || cb(...)) runs the closure",
+   "src/sources/git/oxide.rs:461 closure: remote.connect(gix::remote::Direction::Fetch) (gix connect)",
+   "src/sources/git/oxide.rs:475-477 closure: connection.prepare_fetch(...).with_shallow(...).receive(...) (gix receive pack)"
+  ],
+  "reason": "The gix connect/receive calls sit inside a closure given to a helper, which runs it on a scoped thread under a retry loop."
+ },
+ {
+  "fn": "util::network::http_async::Client::request_helper",
+  "file": "src/util/network/http_async.rs",
+  "effect": "net",
+  "answer": false,
+  "category": "similarly named",
+  "chain": null,
+  "reason": "Lines 121-169 only build an Easy2<Collector>: Collector::new, HandleConfiguration::configure2 (curl setopts only), handle.url/follow_location/progress/get/post/put/custom_request/http_headers. No perform, no Multi, no channel send. Its siblings request_blocking (handle.perform() at 105) and request (sends to the worker that runs multi.perform) are the ones that transfer."
+ },
+ {
+  "fn": "sources::git::libgit2::checkout_with_libgit2",
+  "file": "src/sources/git/libgit2.rs",
+  "effect": "net",
+  "answer": false,
+  "category": "closure/callback (fetch-option plumbing without a fetch)",
+  "chain": null,
+  "reason": "Despite going through with_fetch_options (Progress, with_retry, with_authentication, RemoteCallbacks whose certificate_check only reads known_hosts), the closure only does a local filesystem clone: git2 RepoBuilder::clone with CloneLocal::Local from database.path() (a file URL), plus std::fs::copy of the shallow file. Afterwards set_checkout_config and reset (git2 Repository::reset with a progress closure). No git2 Remote::fetch, no gix connect, no curl, no std::net, no crates_io call."
+ },
+ {
+  "fn": "sources::git::utils::GitRemote::db_at",
+  "file": "src/sources/git/utils.rs",
+  "effect": "net",
+  "answer": false,
+  "category": "misleading name (remote)",
+  "chain": null,
+  "reason": "Lines 154-161 only call git2::Repository::open(db_path) and build a GitDatabase struct. Sibling GitRemote::checkout calls fetch, which does go to the network."
+ },
+ {
+  "fn": "util::diagnostic_server::RustfixDiagnosticServer::configure",
+  "file": "src/util/diagnostic_server.rs",
+  "effect": "net",
+  "answer": false,
+  "category": "similarly named",
+  "chain": null,
+  "reason": "Lines 264-266 only call process.env(DIAGNOSTICS_SERVER_VAR, addr.to_string()) on a ProcessBuilder. By contrast its neighbours new (TcpListener::bind), start (accept loop thread) and Message::post (TcpStream::connect) use sockets."
+ }
+]

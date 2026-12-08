@@ -1,7 +1,7 @@
 //! Text views meant to be read by an LLM (or a person): the zoomable tree and
 //! a detailed view of one node. Plus a JSON dump for tools.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
 
@@ -63,9 +63,12 @@ fn below(k: &Crate, issues: &[Issue], id: &str) -> String {
     }
 }
 
-fn effects_str(m: &EffectMap) -> String {
-    fmt_set(&m.keys().collect::<Vec<_>>())
+/// `{fs, fs.write?}`: a `?` marks an effect that is only possible (see `UNSURE_NOTE`).
+fn effects_str(m: &EffectMap, unsure: &BTreeSet<String>) -> String {
+    fmt_set(&m.keys().map(|e| if unsure.contains(e) { format!("{e}?") } else { e.clone() }).collect::<Vec<_>>())
 }
+
+const UNSURE_NOTE: &str = "? = possible, not certain: every witness goes through a call that can run one of several functions (trait objects, generics) and not all of them do it, or through a Drop impl of a value that may be dropped. Read the code on the witness path to decide.";
 
 pub fn tree(k: &Crate, spec: &Spec, issues: &[Issue], o: &TreeOpts) -> Result<String, String> {
     if !k.modules.contains_key(&o.from) {
@@ -74,6 +77,9 @@ pub fn tree(k: &Crate, spec: &Spec, issues: &[Issue], o: &TreeOpts) -> Result<St
     let bn = by_node(issues);
     let mut out = String::new();
     module(k, spec, issues, &bn, &o.from, 0, o, &mut out);
+    if out.contains("?,") || out.contains("?}") {
+        out.push_str(&format!("\n{UNSURE_NOTE}\n"));
+    }
     Ok(out)
 }
 
@@ -85,7 +91,7 @@ fn module(k: &Crate, spec: &Spec, issues: &[Issue], bn: &ByNode, id: &str, d: us
     let errors = if m.errors.is_empty() { String::new() } else { format!(" errors={}", fmt_set(&m.errors.iter().collect::<Vec<_>>())) };
     out.push_str(&format!(
         "{pad}{label}  effects={}{errors}{}{}\n",
-        effects_str(&m.effects),
+        effects_str(&m.effects, &m.unsure),
         markers(bn.get(id)),
         below(k, issues, id)
     ));
@@ -115,7 +121,7 @@ fn module(k: &Crate, spec: &Spec, issues: &[Issue], bn: &ByNode, id: &str, d: us
             hidden += 1;
             continue;
         }
-        out.push_str(&format!("{pad2}{}  effects={}{}\n", f.display, effects_str(&f.effects), markers(bn.get(f.id.as_str()))));
+        out.push_str(&format!("{pad2}{}  effects={}{}\n", f.display, effects_str(&f.effects, &f.unsure), markers(bn.get(f.id.as_str()))));
     }
     if hidden > 0 {
         out.push_str(&format!("{pad2}... {hidden} private fn(s) (show with --all)\n"));
@@ -158,9 +164,7 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str) -> Result<String
             out.push_str(&format!("contract: effects <= {}\n", fmt_set(e)));
         }
         out.push_str("effects (derived, with witness):\n");
-        for e in m.effects.keys() {
-            out.push_str(&format!("  {e:<10} {}\n", witness(k, id, e)));
-        }
+        effect_lines(k, id, &m.effects, &m.unsure, &mut out);
         if !m.errors.is_empty() {
             out.push_str(&format!("errors:   {}\n", fmt_set(&m.errors.iter().collect::<Vec<_>>())));
         }
@@ -181,9 +185,7 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str) -> Result<String
         }
         out.push_str(&format!("body:      {}\n", if f.todo { "todo!()" } else { "implemented" }));
         out.push_str("effects (derived, with witness):\n");
-        for e in f.effects.keys() {
-            out.push_str(&format!("  {e:<10} {}\n", witness(k, id, e)));
-        }
+        effect_lines(k, id, &f.effects, &f.unsure, &mut out);
         if !f.errors.is_empty() {
             out.push_str(&format!("errors:    {}\n", fmt_set(&f.errors.iter().collect::<Vec<_>>())));
         }
@@ -204,6 +206,16 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str) -> Result<String
         }
     }
     Ok(out)
+}
+
+fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<String>, out: &mut String) {
+    for e in effects.keys() {
+        let label = if unsure.contains(e) { format!("{e}?") } else { e.clone() };
+        out.push_str(&format!("  {label:<10} {}\n", witness(k, id, e)));
+    }
+    if !unsure.is_empty() {
+        out.push_str(&format!("  ({UNSURE_NOTE})\n"));
+    }
 }
 
 pub fn json_dump(k: &Crate, spec: &Spec, issues: &[Issue]) -> String {

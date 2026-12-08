@@ -1,0 +1,78 @@
+ok   control: network works for the signed-in user
+ok   runs as the agent account: desktop-b8sv3hu\lodagent
+ok   cannot read the user's files: Acceso denegado.
+ok   cannot list the user's profile: No se encuentra el archivo
+ok   cannot change the toolchain copy: Acceso denegado.
+ok   can write its work dir: exit 0
+ok   no network (HTTPS): curl: (7) Failed to connect to example.com:443 after 18 ms: Could not connect to server
+ok   no network (raw IP): curl: (7) Failed to connect to 1.1.1.1:80 after 0 ms: Could not connect to server
+ok   cargo runs: cargo 1.100.1 (3acc79c0c 2026-11-05)
+ok   lod runs: lod: no src/lib.rs or src/main.rs in .
+all checks passed
+66 runs to do (0 already done) -> C:\Users\Proton\Documents\Rust-experiment\experiments\benchmark\runs\loc-sonnet55
+[1/66] loc-cargo-17752.A.0          finished   resolved=True  turns=4   in=    13115 out=   1240 $0.026 grade=0s
+[2/66] loc-cargo-17594.A.0          finished   resolved=True  turns=6   in=    53728 out=   1657 $0.058 grade=0s
+[3/66] loc-cargo-17752.B.1          finished   resolved=True  turns=7   in=    35193 out=   1862 $0.041 grade=0s
+[4/66] loc-cargo-17503.A.1          finished   resolved=True  turns=4   in=    15107 out=   1162 $0.026 grade=0s
+[5/66] loc-cargo-17702.A.0          finished   resolved=True  turns=6   in=    48744 out=   1390 $0.048 grade=0s
+[6/66] loc-cargo-17556.A.0          finished   resolved=False turns=5   in=    16403 out=   1747 $0.033 grade=0s
+[7/66] loc-cargo-17556.B.1          finished   resolved=False turns=5   in=    25675 out=   2416 $0.049 grade=0s
+[8/66] loc-cargo-17552.B.2          finished   resolved=True  turns=4   in=    17023 out=    614 $0.025 grade=0s
+[9/66] loc-cargo-17594.B.2          finished   resolved=True  turns=4   in=    29007 out=   1219 $0.044 grade=0s
+[10/66] loc-cargo-17805.B.1          finished   resolved=True  turns=3   in=    11443 out=    507 $0.018 grade=0s
+[11/66] loc-cargo-17562.B.0          finished   resolved=True  turns=4   in=    23516 out=    930 $0.031 grade=0s
+[12/66] loc-cargo-17752.B.0          finished   resolved=True  turns=4   in=    15126 out=   1176 $0.027 grade=0s
+[13/66] loc-cargo-17806.B.0          finished   resolved=True  turns=5   in=    35475 out=   1384 $0.044 grade=0s
+[14/66] loc-cargo-17503.B.2          finished   resolved=True  turns=5   in=    22702 out=   1584 $0.034 grade=0s
+[15/66] loc-cargo-17238.B.0          finished   resolved=False turns=9   in=    81936 out=   1911 $0.078 grade=0s
+[16/66] loc-cargo-17503.B.1          finished   resolved=True  turns=6   in=    32656 out=   1816 $0.034 grade=0s
+[17/66] loc-cargo-17556.A.2          finished   resolved=False turns=7   in=    28426 out=   1885 $0.042 grade=0s
+[18/66] loc-cargo-17556.B.2          finished   resolved=False turns=7   in=    32850 out=   2343 $0.046 grade=0s
+[19/66] loc-cargo-17515.A.0          finished   resolved=True  turns=4   in=    25753 out=   2083 $0.050 grade=0s
+[20/66] loc-cargo-17238.A.2          finished   resolved=False turns=7   in=    52845 out=   2033 $0.060 grade=0s
+[21/66] loc-cargo-17238.A.0          finished   resolved=False turns=9   in=    90364 out=   2430 $0.077 grade=0s
+[22/66] loc-cargo-17805.B.0          finished   resolved=True  turns=3   in=    11443 out=    484 $0.018 grade=0s
+[23/66] loc-cargo-17238.A.1          finished   resolved=False turns=9   in=    84360 out=   1866 $0.067 grade=0s
+[24/66] loc-cargo-17702.B.2          finished   resolved=True  turns=4   in=    23258 out=    958 $0.033 grade=0s
+[25/66] loc-cargo-17702.A.2          finished   resolved=True  turns=4   in=    21507 out=   1119 $0.034 grade=0s
+[26/66] loc-cargo-17515.A.2          finished   resolved=True  turns=4   in=    27034 out=   1531 $0.048 grade=0s
+[27/66] loc-cargo-17515.B.0          finished   resolved=True  turns=5   in=    43179 out=   2378 $0.062 grade=0s
+[28/66] loc-cargo-17515.B.2          finished   resolved=True  turns=14  in=   257874 out=   6520 $0.155 grade=0s
+[29/66] loc-cargo-17702.A.1          finished   resolved=True  turns=5   in=    27363 out=   1200 $0.027 grade=0s
+[30/66] loc-cargo-17805.B.2          finished   resolved=True  turns=3   in=    11443 out=    511 $0.018 grade=0s
+[31/66] loc-cargo-17594.B.1          finished   resolved=True  turns=5   in=    45021 out=   1218 $0.051 grade=0s
+[32/66] loc-cargo-17552.A.2          finished   resolved=True  turns=4   in=    14963 out=    537 $0.022 grade=0s
+[33/66] loc-cargo-17556.B.0          finished   resolved=False turns=5   in=    22848 out=   1931 $0.040 grade=0s
+[34/66] loc-cargo-17805.A.2          finished   resolved=True  turns=3   in=    10459 out=    386 $0.017 grade=0s
+[35/66] loc-cargo-17702.B.0          finished   resolved=True  turns=6   in=    72372 out=   1346 $0.064 grade=0s
+[36/66] loc-cargo-17562.B.2          finished   resolved=True  turns=3   in=    15110 out=    979 $0.029 grade=0s
+[37/66] loc-cargo-17805.A.0          finished   resolved=True  turns=3   in=    10459 out=    452 $0.006 grade=0s
+[38/66] loc-cargo-17552.B.0          finished   resolved=True  turns=4   in=    17023 out=    543 $0.024 grade=0s
+[39/66] loc-cargo-17238.B.1          finished   resolved=False turns=7   in=    58884 out=   1917 $0.071 grade=0s
+[40/66] loc-cargo-17702.B.1          finished   resolved=True  turns=4   in=    19046 out=    855 $0.020 grade=0s
+[41/66] loc-cargo-17805.A.1          finished   resolved=True  turns=3   in=     9898 out=    394 $0.009 grade=0s
+[42/66] loc-cargo-17503.B.0          finished   resolved=False turns=5   in=    24893 out=   1529 $0.037 grade=0s
+[43/66] loc-cargo-17594.A.2          finished   resolved=True  turns=5   in=    54602 out=   1285 $0.062 grade=0s
+[44/66] loc-cargo-17562.B.1          finished   resolved=True  turns=3   in=    15110 out=    766 $0.027 grade=0s
+[45/66] loc-cargo-17806.A.2          finished   resolved=True  turns=5   in=    31527 out=   1229 $0.039 grade=0s
+[46/66] loc-cargo-17594.B.0          finished   resolved=True  turns=5   in=    43985 out=   1387 $0.052 grade=0s
+[47/66] loc-cargo-17503.A.0          finished   resolved=False turns=6   in=    24411 out=   1223 $0.029 grade=0s
+[48/66] loc-cargo-17806.B.2          finished   resolved=True  turns=4   in=    23694 out=    837 $0.032 grade=0s
+[49/66] loc-cargo-17552.A.0          finished   resolved=True  turns=4   in=    14963 out=    557 $0.022 grade=0s
+[50/66] loc-cargo-17503.A.2          finished   resolved=True  turns=4   in=    14879 out=   1132 $0.020 grade=0s
+[51/66] loc-cargo-17806.A.0          finished   resolved=True  turns=5   in=    32451 out=   1569 $0.037 grade=0s
+[52/66] loc-cargo-17515.A.1          finished   resolved=True  turns=4   in=    25658 out=   1635 $0.045 grade=0s
+[53/66] loc-cargo-17594.A.1          finished   resolved=True  turns=4   in=    30605 out=   1108 $0.046 grade=0s
+[54/66] loc-cargo-17552.B.1          finished   resolved=True  turns=4   in=    17023 out=    544 $0.024 grade=0s
+[55/66] loc-cargo-17562.A.0          finished   resolved=True  turns=3   in=    11379 out=    788 $0.022 grade=0s
+[56/66] loc-cargo-17552.A.1          finished   resolved=True  turns=4   in=    15829 out=    415 $0.023 grade=0s
+[57/66] loc-cargo-17806.B.1          finished   resolved=True  turns=5   in=    35438 out=   1437 $0.044 grade=0s
+[58/66] loc-cargo-17752.A.2          finished   resolved=True  turns=6   in=    20971 out=   1342 $0.032 grade=0s
+[59/66] loc-cargo-17556.A.1          finished   resolved=False turns=6   in=    30238 out=   2230 $0.047 grade=0s
+[60/66] loc-cargo-17562.A.1          finished   resolved=True  turns=4   in=    18024 out=    936 $0.020 grade=0s
+[61/66] loc-cargo-17562.A.2          finished   resolved=True  turns=4   in=    17819 out=    895 $0.013 grade=0s
+[62/66] loc-cargo-17806.A.1          finished   resolved=True  turns=5   in=    31355 out=   1272 $0.039 grade=0s
+[63/66] loc-cargo-17515.B.1          finished   resolved=True  turns=4   in=    29163 out=   1958 $0.054 grade=0s
+[64/66] loc-cargo-17238.B.2          finished   resolved=False turns=9   in=    67117 out=   2016 $0.070 grade=0s
+[65/66] loc-cargo-17752.B.2          finished   resolved=True  turns=4   in=    16180 out=    870 $0.027 grade=0s
+[66/66] loc-cargo-17752.A.1          finished   resolved=True  turns=3   in=    11267 out=    915 $0.025 grade=0s

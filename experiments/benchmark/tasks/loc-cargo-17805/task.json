@@ -1,0 +1,23 @@
+{
+  "id": "loc-cargo-17805",
+  "kind": "localize",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "2a5e21d6df65c6fbcf5d429d98e59f33ad526ad9",
+  "parent": "fdfd6a721e386bd3d3e84282c7ef3f6cba2a030e",
+  "scip": "scip-cargo-fdfd6a72/index.scip",
+  "date": "2026-11-27",
+  "title": "`cargo clean` double counts hardlinked files when not using --dry-run",
+  "issue": 17812,
+  "pr": 17805,
+  "src_files": [
+    "src/ops/cargo_clean.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/clean.rs"
+  ],
+  "other_files": [],
+  "stratum": "localize",
+  "status": "localize",
+  "note": "Statement: the issue's title and body. Gold: the non-test .rs files under src/ that the fixing PR changed."
+}

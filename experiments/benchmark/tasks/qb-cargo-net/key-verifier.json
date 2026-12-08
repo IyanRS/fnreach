@@ -1,0 +1,259 @@
+[
+ {
+  "fn": "sources::git::utils::GitDatabase::copy_to",
+  "effect": "net",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "GitDatabase::copy_to (src/sources/git/utils.rs:196-197): checkout not fresh -> GitCheckout::clone_into, then checkout.update_submodules(gctx, quiet)",
+   "GitCheckout::update_submodules (utils.rs:360) -> inner update_submodules (utils.rs:372) -> update_submodule",
+   "update_submodule (utils.rs:471-477): builds GitSource::new/new_for_submodule for the submodule and calls source.fetch_db(true)",
+   "GitSource::fetch_db (src/sources/git/source.rs:217-241): db missing the locked rev and online -> self.remote.checkout(...)",
+   "GitRemote::checkout (utils.rs:109 or 132) -> sources::git::utils::fetch",
+   "fetch (utils.rs:711-730): with net.git-fetch-with-cli=false (or no git installed) and no -Zgitoxide -> fetch_with_libgit2",
+   "fetch_with_libgit2 (src/sources/git/libgit2.rs:500-522): repo.remote_anonymous(url)?.fetch(&refspecs, ...) = git2 Remote::fetch"
+  ],
+  "reason": "A submodule that is not yet checked out (or at a different head) whose commit is not in the local git db forces a fetch of the submodule database. Remote::fetch is called on the current thread. Needs online mode and the libgit2 backend (with the default git CLI backend the fetch is done by a child `git` process, which does not count). Recursion: update_submodule also calls db.copy_to again (utils.rs:482)."
+ },
+ {
+  "fn": "sources::git::source::GitSource::download",
+  "effect": "net",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "download (source.rs:412-424) only calls mark_used -> gctx.deferred_global_last_use() (in-memory DeferredGlobalLastUse, context/mod.rs:1449) and mark_git_checkout_used (in-memory), then RecursivePathSource::download (path.rs:380) -> load() -> read_packages (path.rs:1004: dir walk + manifest reads) and first_package (clone). No fetch_db/update/checkout is reached from download; the fetch happens in query/read_packages via update(), not here."
+ },
+ {
+  "fn": "compiler::future_incompat::save_and_display_report",
+  "effect": "net",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "save_and_display_report (src/compiler/future_incompat.rs:427) -> get_updates(bcx.ws, &package_ids) when the report list is non-empty",
+   "get_updates (future_incompat.rs:312,324): SourceConfigMap::new + map.load(sid) -> SourceId::load -> RegistrySource::remote (src/workspace/source_id.rs:416) for registry package ids",
+   "get_updates (future_incompat.rs:336,341): source.query_vec(&dep, QueryKind::Exact) driven by util::block_on_stream -> Source::query_vec (src/sources/source.rs:63) -> RegistrySource::query",
+   "RegistrySource::query (src/sources/registry/mod.rs:748; req is `*`, not locked) -> RegistryIndex::query_inner (index/mod.rs:462) -> query_inner_with_online (477) -> summaries (295) -> load_summaries (387) -> load_summaries_uncached (413) -> Summaries::parse (548) -> load.load(...)",
+   "GitRegistry::load (src/sources/registry/git_remote.rs:366-372): load_helper fails (index not present / file missing) and registry not yet updated this session -> self.update()",
+   "GitRegistry::update (git_remote.rs:265) -> sources::git::fetch (utils.rs:730) -> fetch_with_libgit2 -> Remote::fetch (libgit2.rs:522)",
+   "Alternative (sparse registry): HttpRegistry::load (http_remote.rs:274/284) -> config_opt_inner/sparse_fetch -> HttpBackend::fetch_uncached (487) -> fetch_uncached_no_retry (535-539) gctx.http_async().request(..) -> transfer done by the client's worker thread via Multi::perform (util/network/http_async.rs:319), caused by this call"
+  ],
+  "reason": "get_updates opportunistically queries the registry sources of the reported packages; with no locally cached index data for a package (e.g. sparse index file or config.json not cached, or git index missing) the query goes to the network. Requires online mode. The git-registry chain needs the libgit2 fetch backend (net.git-fetch-with-cli=false); the sparse chain relies on the background-thread rule (this call causes the transfer)."
+ },
+ {
+  "fn": "sources::replaced::ReplacedSource::query",
+  "effect": "net",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "ReplacedSource::query (src/sources/replaced.rs:74-78): self.inner.query(&dep, kind, ..).await where inner: Box<dyn Source>",
+   "inner = RegistrySource (e.g. source replacement pointing to a remote registry): RegistrySource::query (src/sources/registry/mod.rs:721 or 748) -> RegistryIndex::query_inner (index/mod.rs:431) -> query_inner_with_online -> summaries -> load_summaries -> load_summaries_uncached -> Summaries::parse (index/mod.rs:548) -> load.load",
+   "GitRegistry::load (git_remote.rs:372) -> update (265) -> sources::git::fetch (utils.rs:621/730) -> fetch_with_libgit2 -> Remote::fetch (libgit2.rs:522)",
+   "or HttpRegistry::load (http_remote.rs:274/284) -> fetch_uncached -> http_async request (Multi::perform on worker thread, http_async.rs:319)",
+   "or inner = GitSource: GitSource::query (git/source.rs:393) -> update -> fetch_db -> GitRemote::checkout -> fetch -> Remote::fetch"
+  ],
+  "reason": "Pure delegation through a trait object; the replacement source can be any Source, including remote registries and git sources whose query fetches."
+ },
+ {
+  "fn": "util::network::http::http_handle",
+  "effect": "net",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "http_handle (src/util/network/http.rs:22-26) -> http_handle_and_timeout: Easy::new + configure_http_handle -> HandleConfiguration::new (offline check, gctx.http_config() = config read + disables_multiplexing_for_bad_curl, HttpTimeout::new, proxy::http_proxy which reads git2 default config) + configure (setting options only) + HttpTimeout::configure. Only creates and configures a curl handle; no perform."
+ },
+ {
+  "fn": "sources::registry::RegistrySource::remote",
+  "effect": "net",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "remote (src/sources/registry/mod.rs:429-448): short_name (hash), HttpRegistry::new -> HttpBackend::new (url parsing, path joins, Progress::with_style) or GitRegistry::new (field init only), then RegistrySource::new (create_dir, exclude_from_backups_and_indexing, RegistryIndex::new -> CacheManager::new). None of these fetch; fetching only happens in later load/config/download calls."
+ },
+ {
+  "fn": "sources::registry::git_remote::GitRegistry::config",
+  "effect": "net",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "GitRegistry::config (src/sources/registry/git_remote.rs:393-395) -> self.load(\"\", \"config.json\", None).await",
+   "GitRegistry::load (git_remote.rs:366-372): load_helper errors (e.g. freshly initialised empty index repo: resolve_ref of refs/remotes/origin/HEAD fails) and !is_updated() -> needs_update=true, self.update()",
+   "GitRegistry::update (git_remote.rs:230-273): online and no -Zno-index-update -> git::fetch(repo, url, ...) (re-exported utils::fetch, git/mod.rs:11)",
+   "sources::git::utils::fetch (utils.rs:711-730): libgit2 backend -> fetch_with_libgit2",
+   "fetch_with_libgit2 (libgit2.rs:520-522): remote_anonymous(..).fetch(..) = git2 Remote::fetch"
+  ],
+  "reason": "First use of a git-index registry (index not cloned yet) fetches it. Requires online, and the libgit2 (or gitoxide) backend; with the git CLI backend the transfer happens in a child process."
+ },
+ {
+  "fn": "context::GlobalContext::http",
+  "effect": "net",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "GlobalContext::http (src/context/mod.rs:1210-1221): lazily http_handle(self) (creates/configures Easy), then lock, http.reset(), configure_http_handle and timeout.configure. Only handle creation/configuration; no Easy::perform. Config reads (http_config, git2 config for proxy) are not network."
+ },
+ {
+  "fn": "sources::registry::index::RegistryIndex::hash",
+  "effect": "process",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "RegistryIndex::hash (src/sources/registry/index/mod.rs:264) -> self.summaries(pkg.name(), &req, load)",
+   "summaries (index/mod.rs:295) -> load_summaries (387) -> load_summaries_uncached (410-421) -> Summaries::parse -> load.load(root, relative, index_version) (index/mod.rs:548) on &dyn RegistryData",
+   "GitRegistry::load (git_remote.rs:324-325 or 366-372) -> GitRegistry::update (git_remote.rs:265) -> sources::git::fetch",
+   "sources::git::utils::fetch (utils.rs:641 github_fast_path -> Indeterminate for non-GitHub URL; 651) -> maybe_gc_repo",
+   "maybe_gc_repo (utils.rs:767-780): Command::new(\"git\")...gc --auto; cmd.output() (std::process::Command::output)",
+   "Alternative: HttpRegistry::load -> fetch_uncached_no_retry (http_remote.rs:522-523, auth_required) -> util::auth::auth_token -> credential_action -> CredentialProcessCredential::perform -> cmd.spawn() (util/credential/process.rs:104)"
+  ],
+  "reason": "The `load` argument is a trait object; with a git registry whose index needs updating (cache miss and not yet updated this session) the fetch runs `git gc --auto` (and, with the CLI backend, `git fetch`). With a sparse registry that requires auth, an external credential provider process is spawned. hash is async: effect occurs when its future is driven."
+ },
+ {
+  "fn": "compiler::rustc",
+  "effect": "process",
+  "answer": false,
+  "confidence": "medium",
+  "chain": null,
+  "reason": "compiler::rustc (src/compiler/mod.rs:362-586) only prepares a ProcessBuilder and returns Work::new(closure); the rustc spawn (exec.exec -> DefaultExecutor::exec -> exec_with_streaming, mod.rs:181/500) is inside the returned closure, which is not run during the call. Eager callees checked: prepare_rustc (Compilation::rustc_process/fill_env/cargo_exe/apply_env_config, build_base_args, build_deps_args, add_cap_lints, prepare_tmp), files().output_dir/metadata/host_dest/timestamp_file, fingerprint::dep_info_loc, OutputOptions::for_dirty, Executor::init (default no-op; DefaultExecutor is the only impl), sbom_output_files/unremap_output_files, build_sbom, trim_paths::write_unremap_file (writes to a Vec), env_config, make_failed_scrape_diagnostic; bcx.rustc() info is precomputed. Only theoretical spawn: BuildRunner::outputs -> calc_outputs -> TargetInfo::rustc_outputs -> file_types -> discover_crate_type (target_info.rs:568 exec_with_output) on an uncached crate type, but outputs for every unit are memoized earlier by BuildRunner::check_collisions (build_runner/mod.rs:188, 706) before compile()->rustc runs, so this path is not reachable from cargo's own call flow."
+ },
+ {
+  "fn": "util::auth::auth_token",
+  "effect": "process",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "auth_token (src/util/auth/mod.rs:397) -> auth_token_optional",
+   "auth_token_optional (auth/mod.rs:436) on in-memory cache miss -> credential_action(gctx, sid, Action::Get, ...)",
+   "credential_action (auth/mod.rs:330-365): provider from config (e.g. registry credential-provider or registry.global-credential-providers) not a built-in -> Box::new(CredentialProcessCredential::new(process)) (353); `cargo:token-from-stdout` -> BasicProcessCredential (343); provider.perform(..) (365)",
+   "CredentialProcessCredential::perform (src/util/credential/process.rs:99-104): Command::new(&self.path) ... cmd.spawn()",
+   "or BasicProcessCredential::perform (src/util/credential/adaptor.rs:29-36): Command::new(exe) ... cmd.spawn()"
+  ],
+  "reason": "Configured external credential providers are child processes spawned by cargo."
+ },
+ {
+  "fn": "util::auth::AuthorizationError::new",
+  "effect": "process",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "AuthorizationError::new (auth/mod.rs:174-199) calls credential_provider (auth/mod.rs:27-109: registry_config, registry_credentials, gctx.get of global-credential-providers, resolve_credential_alias -- config reads only, warnings disabled), gctx.credential_cache() (in-memory map lookup) and gctx.default_registry() (config). It only inspects the provider list; it never calls credential_action/perform, so no process is spawned."
+ },
+ {
+  "fn": "util::vcs::existing_vcs_repo",
+  "effect": "process",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "existing_vcs_repo (src/util/vcs.rs:25): if not in a git repo (or path is ignored) -> HgRepo::discover(path, cwd)",
+   "HgRepo::discover (vcs.rs:54-59): ProcessBuilder::new(\"hg\")...arg(\"root\").exec_with_output() (cargo_util ProcessBuilder::exec_with_output spawns `hg`)"
+  ],
+  "reason": "Whenever git2 discovery fails or the path is git-ignored, cargo runs `hg --cwd <path> root`."
+ },
+ {
+  "fn": "util::vcs::GitRepo::init",
+  "effect": "process",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "GitRepo::init (vcs.rs:34-37) only calls git2::Repository::init(path) (libgit2, in-process). No ProcessBuilder/Command."
+ },
+ {
+  "fn": "sources::registry::http_remote::HttpRegistry::load",
+  "effect": "process",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "HttpRegistry::load (src/sources/registry/http_remote.rs:274) -> config_opt; cached config.json with auth-required:true sets auth_required (279, or 134-135 in config_opt_inner)",
+   "load (http_remote.rs:284) -> sparse_fetch -> HttpBackend::fetch_uncached (233) when the index file is not cached/fresh (or config_opt_inner -> fetch_uncached (140) when an update was requested, or after a 401 at 149-153)",
+   "HttpBackend::fetch_uncached (487) -> fetch_uncached_no_retry; auth_required -> auth::auth_token(..) (522-530)",
+   "auth_token (util/auth/mod.rs:397) -> auth_token_optional (436) -> credential_action (353/365) -> CredentialProcessCredential::perform -> cmd.spawn() (util/credential/process.rs:104) [or BasicProcessCredential adaptor.rs:36]"
+  ],
+  "reason": "For an authenticated sparse registry configured with an external credential provider, loading an index file that is not cached spawns the credential provider. Requires online mode. load is async: effect occurs when its future is driven."
+ },
+ {
+  "fn": "util::credential::token::TokenCredential::perform",
+  "effect": "process",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "TokenCredential::perform (src/util/credential/token.rs:20-89): Url::parse, SourceId::for_alt_registry/for_registry, gctx.registry_credentials (config), Get returns config token; Login: cargo_credential::read_token (reads stdin, credential/cargo-credential/src/lib.rs:287), crates_io::check_token (validation), context::save_credentials (writes credentials file, no process), shell status; Logout: save_credentials, eprintln. No Command/ProcessBuilder anywhere on these paths (grep of src/context, cargo-credential, crates-io)."
+ },
+ {
+  "fn": "util::rustc::Rustc::new",
+  "effect": "fs.write",
+  "answer": true,
+  "confidence": "medium",
+  "chain": [
+   "Rustc::new (src/util/rustc.rs:53) -> Cache::load: cache_location Some, fingerprint ok, cache file missing/unreadable or for a different compiler -> Cache { dirty: true, .. } (rustc.rs:214-235)",
+   "Rustc::new (rustc.rs:65/66/68/83/84): an early `?` return (e.g. cache.cached_output returns Err because `rustc -vV` exited unsuccessfully (rustc.rs:291), or apply_env_config/cargo_exe/extract/semver parse fails) drops the local `cache` during the call",
+   "impl Drop for Cache (rustc.rs:303-314): dirty && cache_location Some -> paths::write(path, json) (cargo_util paths::write)"
+  ],
+  "reason": "On the success path the Cache is moved into the returned Rustc and only written when that is dropped later; but on error paths inside new the dirty Cache is dropped during the call and its Drop writes the rustc info cache file. Depends on the rule that Drop impls of values dropped during the call count."
+ },
+ {
+  "fn": "sources::registry::git_remote::GitRegistry::current_version",
+  "effect": "fs.write",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "GitRegistry::current_version (src/sources/registry/git_remote.rs:199): current_sha not cached -> self.head()",
+   "GitRegistry::head (git_remote.rs:151-152): head not cached -> self.repo()",
+   "GitRegistry::repo (git_remote.rs:116-141): git2::Repository::open fails -> paths::remove_dir_all(&path) (119), paths::create_dir_all(&path) (120), git2::Repository::init_opts (139, creates repo files)"
+  ],
+  "reason": "If the index directory is missing or not a valid repository, the repository directory is removed/created and initialised."
+ },
+ {
+  "fn": "sources::registry::RegistrySource::remote",
+  "effect": "fs.write",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "RegistrySource::remote (src/sources/registry/mod.rs:447) -> RegistrySource::new",
+   "RegistrySource::new (mod.rs:486): registry_base.create_dir() -> Filesystem::create_dir (src/util/flock.rs:219) -> paths::create_dir_all",
+   "RegistrySource::new (mod.rs:487): cargo_util::paths::exclude_from_backups_and_indexing -> exclude_from_backups -> std::fs::write(CACHEDIR.TAG) (crates/cargo-util/src/paths.rs:779) when absent; on Windows SetFileAttributesW (paths.rs:808)"
+  ],
+  "reason": "Construction unconditionally ensures $CARGO_HOME/registry exists and is tagged (errors ignored)."
+ },
+ {
+  "fn": "compiler::rustc",
+  "effect": "fs.write",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "compiler::rustc (src/compiler/mod.rs:392) -> OutputOptions::for_dirty(build_runner, unit)",
+   "OutputOptions::for_dirty (mod.rs:2083-2085): drop(fs::remove_file(&message_cache_path)) -- std::fs::remove_file",
+   "also: rustc -> prepare_rustc (mod.rs:367) -> for test/bench targets Layout build_dir().prepare_tmp() (mod.rs:927-931) -> paths::create_dir_all (src/compiler/layout.rs:365)"
+  ],
+  "reason": "Both happen eagerly in the call, before the Work closure is created (the closure's remove_dir_all/create_dir_all/set_invocation_time do not count since it is not run during the call)."
+ },
+ {
+  "fn": "util::flock::Filesystem::open_ro_shared",
+  "effect": "fs.write",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "open_ro_shared (src/util/flock.rs:283-297) -> Filesystem::open with OpenOptions::new().read(true) and create=false (so no create_dir_all branch, flock.rs:345), then acquire (try_lock_shared/lock_shared, optional shell status message). Opening read-only and taking an advisory/shared file lock is not a filesystem write; on error the returned File/FileLock drop only unlocks."
+ },
+ {
+  "fn": "compiler::future_incompat::OnDiskReports::load",
+  "effect": "fs.write",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "load (src/compiler/future_incompat.rs:199-227): ws.build_dir() (path computation, workspace.rs:484; custom_build_dir only canonicalize/template), Filesystem::open_ro_shared (read-only, no create), read_to_string, serde_json::from_str. FileLock drop only unlocks."
+ },
+ {
+  "fn": "ops::lockfile::resolve_to_string",
+  "effect": "fs.write",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "resolve_to_string (src/ops/lockfile.rs:37-40) -> resolve_to_string_orig (121-135): ws.lock_root() (path computation, canonicalize), lock_root.open_ro_shared (read-only), read_to_string, serialize_resolve (toml serialization into a String; Resolve Serialize impl in resolver/encode.rs has no fs access). Writing happens only in write_pkg_lockfile, which is not called."
+ },
+ {
+  "fn": "sources::replaced::ReplacedSource::invalidate_cache",
+  "effect": "fs.write",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "Delegates to inner.invalidate_cache(). All Source impls in src/: RegistrySource (clear in-memory summaries cache + ops.invalidate_cache: GitRegistry sets needs_update, HttpRegistry clears `fresh` set and sets requested_update, LocalRegistry no-op), GitSource/PathSource/RecursivePathSource/DirectorySource no-ops, DependencyConfusionThreatOverlaySource delegates to its two inner sources, ReplacedSource delegates, &mut T delegates. Only in-memory state changes."
+ }
+]

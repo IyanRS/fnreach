@@ -56,6 +56,14 @@ const EXACT_RULES: &[(&str, &str)] = &[
     ("std::process::Command::output", "process"),
     ("std::process::Command::status", "process"),
     ("std::os::unix::process::CommandExt::exec", "process"),
+    // An `OpenOptions` opens for writing only if a write mode is set on it.
+    ("std::fs::OpenOptions", ""),
+    ("std::fs::OpenOptions::write", "fs.write"),
+    ("std::fs::OpenOptions::append", "fs.write"),
+    ("std::fs::OpenOptions::create", "fs.write"),
+    ("std::fs::OpenOptions::create_new", "fs.write"),
+    ("std::fs::OpenOptions::truncate", "fs.write"),
+    ("std::fs::OpenOptions::open", "fs.read"),
 ];
 
 const PANIC_METHODS: &[&str] = &["unwrap", "expect", "unwrap_err", "expect_err"];
@@ -81,7 +89,23 @@ const COMMON_STD_METHODS: &[&str] = &[
     "with_capacity", "capacity", "truncate", "clear", "append", "deref", "deref_mut", "drop", "index",
 ];
 
-pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Option<&scip::Index>) {
+/// Effects of functions in other crates of the workspace (path dependencies, analyzed with
+/// the same index), by path as a caller names them: effect, witness there, possible only.
+pub type Extern = HashMap<String, Vec<(String, String, bool)>>;
+
+/// A call site: the functions it can run, the line, how it was found, and its literal
+/// `bool` arguments (see `Func::const_args`).
+type Site = (Vec<String>, usize, Hop, Option<(Vec<(usize, bool)>, bool)>);
+
+/// Where a function's effects come from, and the `bool` parameter values they need.
+enum Src {
+    /// Effects of a std call, a macro or a call into another crate.
+    Fx(Vec<String>),
+    /// The effects of the targets of `sites[i]`.
+    Site(usize),
+}
+
+pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Option<&scip::Index>, ext: &Extern) {
     let own = |base: &[&[(&str, &str)]]| -> Vec<(String, String)> {
         let mut r: Vec<(String, String)> =
             base.iter().flat_map(|t| t.iter()).map(|(a, b)| (a.to_string(), b.to_string())).collect();
@@ -122,54 +146,88 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
     // Method calls in indexed functions that rust-analyzer could not resolve: they are not
     // linked, so an effect behind one would be missed. `LOD_DEBUG_UNRESOLVED=1` lists them.
     let unresolved: RefCell<Vec<String>> = RefCell::new(vec![]);
-    let links: Vec<(BTreeMap<String, usize>, EffectMap)> = {
+    let links: Vec<(Vec<Site>, EffectMap, BTreeSet<String>, Vec<(Guard, Src)>)> = {
         let r = Resolver::new(k);
         ids.iter()
             .map(|id| {
                 let f = &k.fns[id];
-                let mut callees = BTreeMap::new();
+                let mut sites: Vec<Site> = vec![];
+                let mut srcs: Vec<(Guard, Src)> = vec![];
                 let mut effects = EffectMap::new();
+                // Effects of calls into other crates that are only possible there.
+                let mut unsure_direct: BTreeSet<String> = BTreeSet::new();
+                let guard = |line: usize, col: usize| f.guards.get(&(line, col)).cloned().unwrap_or_default();
+                let mut site = |targets: Vec<String>, line: usize, col: usize, srcs: &mut Vec<(Guard, Src)>| {
+                    let t: Vec<String> = targets.into_iter().filter(|t| t != id).collect();
+                    if !t.is_empty() {
+                        let hop = if t.len() > 1 { Hop::OneOf(t.len()) } else { Hop::Call };
+                        srcs.push((guard(line, col), Src::Site(sites.len())));
+                        sites.push((t, line, hop, f.const_args.get(&(line, col)).cloned()));
+                    }
+                };
+                // A call to something outside the crate: its summary if it is in another crate
+                // of the workspace, else the effect rules.
+                let mut external = |p: &str, rules: &[(String, String)], line: usize, effects: &mut EffectMap| -> Option<Vec<String>> {
+                    if let Some(fx) = ext.get(p) {
+                        for (e, chain, unsure) in fx {
+                            if !effects.contains_key(e) {
+                                effects.insert(e.clone(), Reason::Extern { path: p.to_string(), line, chain: chain.clone() });
+                                if *unsure {
+                                    unsure_direct.insert(e.clone());
+                                }
+                            } else if !*unsure {
+                                unsure_direct.remove(e);
+                            }
+                        }
+                        return Some(fx.iter().map(|(e, _, _)| e.clone()).collect());
+                    }
+                    if let Some(e) = match_rule(rules, p) {
+                        if !effects.contains_key(&e) {
+                            effects.insert(e.clone(), Reason::Direct { source: p.to_string(), line });
+                        }
+                        unsure_direct.remove(&e);
+                        return Some(vec![e]);
+                    }
+                    None
+                };
                 for (e, src, line) in &f.direct {
                     effects.entry(e.clone()).or_insert(Reason::Direct { source: src.clone(), line: *line });
+                    srcs.push((vec![], Src::Fx(vec![e.clone()])));
                 }
-                let site = exact.as_ref().and_then(|x| x.covered.get(id).map(|&file| (x, file)));
-                let rules = if site.is_some() { &exact_rules } else { &name_rules };
+                let covered = exact.as_ref().and_then(|x| x.covered.get(id).map(|&file| (x, file)));
+                let rules = if covered.is_some() { &exact_rules } else { &name_rules };
                 for (segs, line, col) in &f.refs {
                     let name = segs.last().map(String::as_str).unwrap_or("");
-                    if let Some(sym) = site.and_then(|(x, file)| x.ix.at(file, *line, *col, name)) {
-                        let (x, _) = site.unwrap();
+                    if let Some(sym) = covered.and_then(|(x, file)| x.ix.at(file, *line, *col, name)) {
+                        let (x, _) = covered.unwrap();
                         if x.ix.is_local(sym) {
                             continue;
                         }
                         let targets = x.targets(k, sym);
                         if !targets.is_empty() {
-                            for t in targets.into_iter().filter(|t| t != id) {
-                                callees.entry(t).or_insert(*line);
-                            }
+                            site(targets, *line, *col, &mut srcs);
                             continue;
                         }
                         // External: the defining path, and the path as written
                         // (re-exports such as `std::io::stdout` are only in the latter).
-                        if let Some(e) = x.ix.path(sym).and_then(|p| match_rule(rules, &p).map(|e| (e, p))) {
-                            effects.entry(e.0).or_insert(Reason::Direct { source: e.1, line: *line });
-                            continue;
-                        }
-                        let p = r.resolve(&f.module, f.self_ty.as_deref(), segs);
-                        if !p.starts_with("crate::") {
-                            if let Some(e) = match_rule(rules, &p) {
-                                effects.entry(e).or_insert(Reason::Direct { source: p.clone(), line: *line });
+                        let mut fx = x.ix.path(sym).and_then(|p| external(&p, rules, *line, &mut effects));
+                        if fx.is_none() {
+                            let p = r.resolve(&f.module, f.self_ty.as_deref(), segs);
+                            if !p.starts_with("crate::") {
+                                fx = external(&p, rules, *line, &mut effects);
                             }
+                        }
+                        if let Some(fx) = fx {
+                            srcs.push((guard(*line, *col), Src::Fx(fx)));
                         }
                         continue;
                     }
                     let p = r.resolve(&f.module, f.self_ty.as_deref(), segs);
                     let targets = fn_targets(k, &p, &by_type);
                     if !targets.is_empty() {
-                        for t in targets.into_iter().filter(|t| t != id) {
-                            callees.entry(t).or_insert(*line);
-                        }
-                    } else if let Some(e) = match_rule(rules, &p) {
-                        effects.entry(e).or_insert(Reason::Direct { source: p.clone(), line: *line });
+                        site(targets, *line, *col, &mut srcs);
+                    } else if let Some(fx) = external(&p, rules, *line, &mut effects) {
+                        srcs.push((guard(*line, *col), Src::Fx(fx)));
                     }
                 }
                 for (m, line, col, on_self) in &f.method_calls {
@@ -178,7 +236,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                             .entry("panic".into())
                             .or_insert(Reason::Direct { source: format!(".{m}()"), line: *line });
                     }
-                    if let Some((x, file)) = site {
+                    if let Some((x, file)) = covered {
                         // Covered by the index: a method call it could not
                         // resolve is not linked by name.
                         let Some(sym) = x.ix.at(file, *line, *col, m) else {
@@ -187,13 +245,11 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                         };
                         let targets = x.targets(k, sym);
                         if targets.is_empty() {
-                            if let Some(e) = x.ix.path(sym).and_then(|p| match_rule(rules, &p).map(|e| (e, p))) {
-                                effects.entry(e.0).or_insert(Reason::Direct { source: e.1, line: *line });
+                            if let Some(fx) = x.ix.path(sym).and_then(|p| external(&p, rules, *line, &mut effects)) {
+                                srcs.push((guard(*line, *col), Src::Fx(fx)));
                             }
                         }
-                        for t in targets.into_iter().filter(|t| t != id) {
-                            callees.entry(t).or_insert(*line);
-                        }
+                        site(targets, *line, *col, &mut srcs);
                         continue;
                     }
                     let own = match (on_self, &f.self_ty) {
@@ -207,11 +263,9 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                     } else {
                         by_name.get(m).cloned().unwrap_or_default()
                     };
-                    for t in targets.into_iter().filter(|t| t != id) {
-                        callees.entry(t).or_insert(*line);
-                    }
+                    site(targets, *line, *col, &mut srcs);
                 }
-                (callees, effects)
+                (sites, effects, unsure_direct, srcs)
             })
             .collect()
     };
@@ -227,24 +281,102 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
             }
         }
     }
-    for (id, (callees, effects)) in ids.iter().zip(links) {
+
+    // `Drop` edges: a function that gets a value of a type with a `Drop` impl from a call
+    // may drop it (on an early return, say), which runs the impl. Whether it does depends on
+    // where the value goes, so these edges only give possible effects.
+    let mut drop_of: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for f in k.fns.values() {
+        let is_drop = f.trait_impl.as_deref().is_some_and(|t| last_seg(t.split('<').next().unwrap_or(t)) == "Drop");
+        if let (true, Some(ty)) = (is_drop, &f.self_ty) {
+            if last_seg(&f.name) == "drop" {
+                drop_of.entry(ty.clone()).or_default().push(f.id.clone());
+            }
+        }
+    }
+    let mut sites: BTreeMap<String, Vec<Site>> = BTreeMap::new();
+    let mut srcs: BTreeMap<String, Vec<(Guard, Src)>> = BTreeMap::new();
+    let mut unsure_direct: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (id, (s, effects, ud, sr)) in ids.iter().zip(links) {
         let f = k.fns.get_mut(id).unwrap();
-        f.callees = callees;
+        f.callees = BTreeMap::new();
+        srcs.insert(id.clone(), sr);
+        for (targets, line, _, _) in &s {
+            for t in targets {
+                f.callees.entry(t.clone()).or_insert(*line);
+            }
+        }
         f.effects = effects;
+        sites.insert(id.clone(), s);
+        unsure_direct.insert(id.clone(), ud);
+    }
+    for id in &ids {
+        let mut drops: Vec<Site> = vec![];
+        for (targets, line, _, _) in &sites[id] {
+            for t in targets {
+                for ty in &k.fns[t].ret_types {
+                    for d in drop_of.get(ty).into_iter().flatten() {
+                        if d != id && !drops.iter().any(|(x, _, _, _)| x[0] == *d) {
+                            drops.push((vec![d.clone()], *line, Hop::Drop, None));
+                        }
+                    }
+                }
+            }
+        }
+        let n = sites[id].len();
+        srcs.get_mut(id).unwrap().extend((n..n + drops.len()).map(|i| (vec![], Src::Site(i))));
+        sites.get_mut(id).unwrap().extend(drops);
     }
 
-    // Propagate effects along the call graph until nothing changes.
+    // Propagate effects along the call graph until nothing changes: first the certain ones
+    // (through calls with one target, and calls where every target has the effect), then
+    // everything else, which is only possible.
+    let mut sure: BTreeMap<String, BTreeSet<String>> = ids
+        .iter()
+        .map(|id| (id.clone(), k.fns[id].effects.keys().filter(|e| !unsure_direct[id].contains(*e)).cloned().collect()))
+        .collect();
     loop {
         let mut changed = false;
         for id in &ids {
-            let callees: Vec<(String, usize)> = k.fns[id].callees.iter().map(|(a, b)| (a.clone(), *b)).collect();
-            for (c, line) in callees {
-                let ce: Vec<String> = k.fns[&c].effects.keys().cloned().collect();
-                let f = k.fns.get_mut(id).unwrap();
-                for e in ce {
-                    if !f.effects.contains_key(&e) {
-                        f.effects.insert(e, Reason::Via { callee: c.clone(), line });
-                        changed = true;
+            for (targets, line, hop, consts) in &sites[id] {
+                let has = |t: &String, e: &String| sure[t].contains(e) && allowed(k, &sites, &srcs, t, consts, e);
+                let add: Vec<(String, String)> = match hop {
+                    Hop::Drop => continue,
+                    Hop::Call | Hop::OneOf(_) => sure[&targets[0]]
+                        .iter()
+                        .filter(|e| targets.iter().all(|t| has(t, e)))
+                        .map(|e| (e.clone(), targets[0].clone()))
+                        .collect(),
+                };
+                for (e, callee) in add {
+                    if sure[id].contains(&e) {
+                        continue;
+                    }
+                    sure.get_mut(id).unwrap().insert(e.clone());
+                    let f = k.fns.get_mut(id).unwrap();
+                    // A certain witness replaces a direct one that was only possible.
+                    f.effects.insert(e, Reason::Via { callee, line: *line, hop: *hop });
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    loop {
+        let mut changed = false;
+        for id in &ids {
+            for (targets, line, hop, consts) in &sites[id] {
+                for t in targets {
+                    let ce: Vec<String> =
+                        k.fns[t].effects.keys().filter(|e| allowed(k, &sites, &srcs, t, consts, e)).cloned().collect();
+                    let f = k.fns.get_mut(id).unwrap();
+                    for e in ce {
+                        if !f.effects.contains_key(&e) {
+                            f.effects.insert(e, Reason::Via { callee: t.clone(), line: *line, hop: *hop });
+                            changed = true;
+                        }
                     }
                 }
             }
@@ -253,10 +385,47 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
             break;
         }
     }
+    for id in &ids {
+        let f = k.fns.get_mut(id).unwrap();
+        f.unsure = f.effects.keys().filter(|e| !sure[id].contains(*e)).cloned().collect();
+    }
 
     if k.modules.contains_key("crate") {
         rollup(k, "crate");
     }
+}
+
+/// Can `callee` have `effect` when called with these literal `bool` arguments? Not if every
+/// source of the effect in it runs only under parameter values the arguments rule out
+/// (`fn open(.., create: bool)` creates directories only `if create`; `open(.., false)` does
+/// not). One level deep: the callee's own callees are taken whole.
+fn allowed(
+    k: &Crate,
+    sites: &BTreeMap<String, Vec<Site>>,
+    srcs: &BTreeMap<String, Vec<(Guard, Src)>>,
+    callee: &str,
+    consts: &Option<(Vec<(usize, bool)>, bool)>,
+    effect: &str,
+) -> bool {
+    let Some((args, path_call)) = consts else { return true };
+    let g = &k.fns[callee];
+    // In a path call `T::f(x, ..)` to a method, the receiver is the first argument.
+    let shift = (*path_call && g.is_method) as usize;
+    let fixed: Vec<(&str, bool)> = args
+        .iter()
+        .filter_map(|&(pos, v)| {
+            let pos = pos.checked_sub(shift)?;
+            g.bool_params.iter().find(|(p, _)| *p == pos).map(|(_, n)| (n.as_str(), v))
+        })
+        .collect();
+    if fixed.is_empty() {
+        return true;
+    }
+    let ruled_out = |guard: &Guard| guard.iter().any(|(n, v)| fixed.iter().any(|(m, w)| m == n && v != w));
+    srcs[callee].iter().filter(|(guard, _)| !ruled_out(guard)).any(|(_, src)| match src {
+        Src::Fx(fx) => fx.iter().any(|e| e == effect),
+        Src::Site(i) => sites[callee][*i].0.iter().any(|t| k.fns[t].effects.contains_key(effect)),
+    })
 }
 
 fn rollup(k: &mut Crate, path: &str) {
@@ -264,14 +433,16 @@ fn rollup(k: &mut Crate, path: &str) {
     for c in &children {
         rollup(k, c);
     }
+    // An effect is possible only in the module if it is possible only in every child that has it;
+    // certain children go first, so the witness follows one of them.
     let mut eff = EffectMap::new();
+    let mut sure = BTreeSet::new();
     let mut errors = BTreeSet::new();
     let mut todo = 0;
+    let mut from: Vec<(String, &EffectMap, &BTreeSet<String>)> = vec![];
     for fid in &k.modules[path].fns {
         let f = &k.fns[fid];
-        for e in f.effects.keys() {
-            eff.entry(e.clone()).or_insert(Reason::Child { node: fid.clone() });
-        }
+        from.push((fid.clone(), &f.effects, &f.unsure));
         if f.is_pub && f.trait_impl.is_none() {
             errors.extend(f.errors.iter().cloned());
         }
@@ -279,16 +450,26 @@ fn rollup(k: &mut Crate, path: &str) {
     }
     for c in &children {
         let cm = &k.modules[c];
-        for e in cm.effects.keys() {
-            eff.entry(e.clone()).or_insert(Reason::Child { node: c.clone() });
-        }
+        from.push((c.clone(), &cm.effects, &cm.unsure));
         if cm.is_pub {
             errors.extend(cm.errors.iter().cloned());
         }
         todo += cm.todo;
     }
+    for certain in [true, false] {
+        for (node, effects, unsure) in &from {
+            for e in effects.keys().filter(|e| unsure.contains(*e) != certain) {
+                if certain {
+                    sure.insert(e.clone());
+                }
+                eff.entry(e.clone()).or_insert(Reason::Child { node: node.clone() });
+            }
+        }
+    }
+    let unsure = eff.keys().filter(|e| !sure.contains(*e)).cloned().collect();
     let m = k.modules.get_mut(path).unwrap();
     m.effects = eff;
+    m.unsure = unsure;
     m.errors = errors;
     m.todo = todo;
 }
@@ -540,5 +721,7 @@ mod tests {
         assert_eq!(match_rule(&exact, "std::process::Command::new"), None);
         assert_eq!(match_rule(&exact, "std::process::ExitStatus::code"), None);
         assert_eq!(match_rule(&exact, "std::process::Command::status").as_deref(), Some("process"));
+        assert_eq!(match_rule(&exact, "std::fs::OpenOptions::new"), None);
+        assert_eq!(match_rule(&exact, "std::fs::OpenOptions::create").as_deref(), Some("fs.write"));
     }
 }

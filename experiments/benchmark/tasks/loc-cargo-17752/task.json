@@ -1,0 +1,23 @@
+{
+  "id": "loc-cargo-17752",
+  "kind": "localize",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "ff828447b701d17420256f28a2ca5296aa83d98b",
+  "parent": "6928527a5b6f721f504e62fffbdc58128863d3fb",
+  "scip": "scip-cargo-6928527a/index.scip",
+  "date": "2026-11-18",
+  "title": "\"error: path too long\" on Windows when doing \"cargo install --git\"",
+  "issue": 13020,
+  "pr": 17752,
+  "src_files": [
+    "src/sources/git/utils.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/git.rs"
+  ],
+  "other_files": [],
+  "stratum": "localize",
+  "status": "localize",
+  "note": "Statement: the issue's title and body. Gold: the non-test .rs files under src/ that the fixing PR changed."
+}

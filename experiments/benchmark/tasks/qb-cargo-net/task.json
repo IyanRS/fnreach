@@ -1,0 +1,37 @@
+{
+  "id": "qb-cargo-net",
+  "kind": "question",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "3839da725f038617bb0907b53fb39b0d386d6ea9",
+  "parent": "3839da725f038617bb0907b53fb39b0d386d6ea9",
+  "scip": "scip-cargo/index.scip",
+  "date": "2026-12-08",
+  "title": "Which functions can use the network?",
+  "src_files": [],
+  "test_files": [],
+  "other_files": [],
+  "stratum": "question",
+  "status": "question",
+  "answers": {
+    "sources::git::utils::GitDatabase::copy_to": true,
+    "sources::git::source::GitSource::download": false,
+    "compiler::future_incompat::save_and_display_report": true,
+    "sources::replaced::ReplacedSource::query": true,
+    "util::network::http::http_handle": false,
+    "sources::registry::RegistrySource::remote": false,
+    "sources::registry::git_remote::GitRegistry::config": true,
+    "context::GlobalContext::http": false
+  },
+  "categories": {
+    "sources::git::utils::GitDatabase::copy_to": "deep (submodule recursion, 8+ hops)",
+    "sources::git::source::GitSource::download": "misleading name",
+    "compiler::future_incompat::save_and_display_report": "deep + trait object (dyn Source / dyn RegistryData)",
+    "sources::replaced::ReplacedSource::query": "trait object (Box<dyn Source> delegation)",
+    "util::network::http::http_handle": "misleading name (creates handle only)",
+    "sources::registry::RegistrySource::remote": "misleading name (constructor named 'remote')",
+    "sources::registry::git_remote::GitRegistry::config": "misleading name (getter-like) + implicit retry path",
+    "context::GlobalContext::http": "similar names (http vs http_async)"
+  },
+  "note": "Blind set: written by an agent that read only the source (no lod), every answer re-derived independently by a second agent (24/24 agreement); one item with an invariant-dependent answer dropped. lod was frozen at 2a27896 and run only after the key was final."
+}

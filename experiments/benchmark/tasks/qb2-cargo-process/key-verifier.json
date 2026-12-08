@@ -1,0 +1,84 @@
+[
+ {
+  "fn": "compiler::job_queue::job::Job::run",
+  "effect": "process",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "src/compiler/job_queue/job.rs:72-73 Job::run -> self.work.call(state) -> job.rs:40-41 (self.inner)(tx) runs the boxed closure",
+   "closure built by compiler::rustc: src/compiler/mod.rs:451 Work::new(move |state| ...) -> mod.rs:500 exec.exec(&rustc, ...)",
+   "src/compiler/mod.rs:168-181 <DefaultExecutor as Executor>::exec -> cmd.exec_with_streaming(..)",
+   "crates/cargo-util/src/process_builder.rs:390-418 exec_with_streaming -> piped(&mut cmd).spawn()"
+  ],
+  "reason": "Job::run executes the job's Work closure, which for a dirty compile unit spawns rustc (also build scripts/rustdoc in other Work closures)."
+ },
+ {
+  "fn": "compiler::build_context::target_info::TargetInfo::rustc_outputs",
+  "effect": "process",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "src/compiler/build_context/target_info.rs:591 CompileMode::Build -> calc_rustc_outputs (608) -> file_types (622)",
+   "target_info.rs:413-419 crate_types cache miss (only KNOWN_CRATE_TYPES bin/rlib/dylib/cdylib/staticlib/proc-macro are pre-filled at 207-238) -> discover_crate_type",
+   "target_info.rs:563-568 discover_crate_type -> process.exec_with_output() (cargo_util ProcessBuilder, runs rustc --crate-type X)"
+  ],
+  "reason": "For a crate-type not pre-discovered (e.g. an unusual crate-type string from the manifest -> CrateType::Other), it runs rustc to learn the file naming."
+ },
+ {
+  "fn": "sources::git::cli::should_checkout_with_cli",
+  "effect": "process",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "src/sources/git/cli.rs:280-281 if -Zgit=checkout opt-in then git_version()",
+   "src/sources/git/cli.rs:47-48 OnceLock::get_or_init(git_version) (first call)",
+   "src/sources/git/cli.rs:27-31 std::process::Command::new(\"git\").arg(\"--version\").output()"
+  ],
+  "reason": "With the unstable -Zgit checkout flag, the first call runs `git --version` (cached afterwards)."
+ },
+ {
+  "fn": "util::auth::login",
+  "effect": "process",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "src/util/auth/mod.rs:515-516 login -> credential_action(gctx, sid, Action::Login(..), ..)",
+   "src/util/auth/mod.rs:330-353 for a configured provider not a built-in name -> Box::new(CredentialProcessCredential::new(process))",
+   "src/util/auth/mod.rs:365 provider.perform(..) (dyn Credential)",
+   "src/util/credential/process.rs:93-104 CredentialProcessCredential::perform -> Command::spawn()"
+  ],
+  "reason": "With a custom credential-provider configured, login spawns the credential provider process."
+ },
+ {
+  "fn": "compiler::job_queue::job::Work::then",
+  "effect": "process",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "then (job.rs:45-50) only wraps self and next into a new Work::new closure and returns it; neither is called, and both are moved into the closure (not dropped). Interpretation: a closure only returned and not run does not count."
+ },
+ {
+  "fn": "compiler::compilation::Compilation::rustdoc_process",
+  "effect": "process",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "Builds a ProcessBuilder only. Checked: gctx.rustdoc() -> get_tool/maybe_get_tool (context/mod.rs:1104-1183, env/config lookup, resolve_executable, metadata, exists), fill_rustc_tool_env (env only), fill_env (compilation.rs:367-473: dylib path join, gctx.cargo_exe() (current_exe/argv/PATH lookup), env vars, apply_env_config), retry_with_argfile, cmd_edition_arg, arg. Nothing executes the command."
+ },
+ {
+  "fn": "util::auth::cache_token_from_commandline",
+  "effect": "process",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "Only inserts into gctx.credential_cache() (a Mutex<HashMap>, context/mod.rs:558-560) using sid.canonical_url() (field access). No credential provider is invoked."
+ },
+ {
+  "fn": "workspace::package::Downloads::fetch",
+  "effect": "process",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "Builds an http Request and sends it via gctx.http_async() (context/mod.rs:1223; HandleConfiguration::new reads http config, proxy via git2::Config::open_default, ssl options; Client::new spawns a thread, not a process) and client.request (http_async worker: curl Multi). Also shell().status, HttpNotSuccessful::new_from_response. No credential provider or command runs here (authorization header is passed in)."
+ }
+]

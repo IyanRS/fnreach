@@ -52,6 +52,30 @@ def grade_answer(task: dict, text: str) -> dict:
             "wrong": wrong, "grade_error": None}
 
 
+MAX_FILES = 5
+
+
+def grade_files(task: dict, text: str) -> dict:
+    """Localization tasks: the last ```json block names the files to change, {"files": [...]}, most
+    likely first. Only the first MAX_FILES count. Solved when every gold source file is among them;
+    the run's gold_recall/gold_precision measure the rest."""
+    import re
+    blocks = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S)
+    try:
+        given = json.loads(blocks[-1]) if blocks else None
+    except json.JSONDecodeError:
+        given = None
+    files = given.get("files") if isinstance(given, dict) else None
+    if not isinstance(files, list):
+        return {"resolved": False, "changed": [], "grade_error": "no parsable JSON file list"}
+    named = []
+    for f in files[:MAX_FILES]:
+        f = str(f).strip().strip("`").replace("\\", "/").removeprefix("./")
+        if f not in named:
+            named.append(f)
+    return {"resolved": set(task["src_files"]) <= set(named), "changed": named, "grade_error": None}
+
+
 def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, worker: int = 0,
             budget: dict | None = None, keep_workspace: bool = False) -> dict:
     """`make_model(ws, task_dir, arm)` returns the model for this run (scripted models need the
@@ -71,7 +95,7 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
     if scip and not scip.exists():
         raise EnvironmentError(f"{task_id}: index {scip} is missing")
     target = WORK / f"target-{worker}"
-    question = task.get("kind") == "question"
+    question = task.get("kind") in ("question", "localize")   # answered in text, nothing to build
     # The untouched checkout must build before the model sees it. If it does not, the environment
     # is broken (most often dependencies missing from the offline cache: run `prefetch`); grading
     # would score that as an unresolved run with every test failing, so stop instead and record
@@ -162,7 +186,8 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
     (out_dir / "patches" / f"{run_id}.patch").write_text(patch, encoding="utf-8", newline="\n")
     if question:
         final = "".join(b.get("text", "") for b in turn.blocks if b.get("type") == "text") if turns else ""
-        g = {**grade_answer(task, final), "grade_seconds": 0, "changed": []}
+        g = {**(grade_files(task, final) if task["kind"] == "localize" else
+                {**grade_answer(task, final), "changed": []}), "grade_seconds": 0}
     else:
         g = grade(ws, task_dir, target)
     edited_src = {f for f in g.get("changed", []) if not f.startswith("tests/")}
@@ -183,7 +208,7 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
         "first_gold_read_turn": first_gold_read,
         "grade_error": g.get("grade_error"),
     }
-    if question:
+    if task.get("kind") == "question":
         result.update(score=g["score"], answers=g["answers"], wrong=g["wrong"])
     log.write(json.dumps({"kind": "result", **result}) + "\n")
     log.close()

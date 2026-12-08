@@ -1,0 +1,94 @@
+[
+ {
+  "fn": "compiler::job_queue::job::Job::run",
+  "file": "src/compiler/job_queue/job.rs",
+  "effect": "process",
+  "answer": true,
+  "category": "trait object / closure (Box<dyn FnOnce>)",
+  "chain": [
+   "src/compiler/job_queue/job.rs:72-73 Job::run -> self.work.call(state)",
+   "src/compiler/job_queue/job.rs:40-41 Work::call -> (self.inner)(tx), inner: Box<dyn FnOnce(&JobState)> (field at 22)",
+   "src/compiler/mod.rs:451 rustc() builds such a Work: Work::new(move |state| { ... })",
+   "src/compiler/mod.rs:500 inside that closure: exec.exec(&rustc, ...) (exec: Arc<dyn Executor>)",
+   "src/compiler/mod.rs:168-181 impl Executor for DefaultExecutor::exec -> cmd.exec_with_streaming(...) (ProcessBuilder spawn)"
+  ],
+  "reason": "Body is a single call through a boxed FnOnce; the spawn is only visible by following which closures get stored in Work (rustc, rustdoc at compiler/mod.rs:1190, build scripts at custom_build.rs:598)."
+ },
+ {
+  "fn": "compiler::build_context::target_info::TargetInfo::rustc_outputs",
+  "file": "src/compiler/build_context/target_info.rs",
+  "effect": "process",
+  "answer": true,
+  "category": "lazy cache miss / deep",
+  "chain": [
+   "src/compiler/build_context/target_info.rs:584-591 rustc_outputs: CompileMode::Build -> self.calc_rustc_outputs(target_kind, target_tuple)",
+   "src/compiler/build_context/target_info.rs:608,622 calc_rustc_outputs -> self.file_types(crate_type, flavor, target_tuple) for each crate type",
+   "src/compiler/build_context/target_info.rs:401,413-419 file_types: crate_types cache Entry::Vacant -> self.discover_crate_type(v.key())",
+   "src/compiler/build_context/target_info.rs:563,568 discover_crate_type -> process.exec_with_output() (runs rustc --crate-type X)"
+  ],
+  "reason": "Looks like a pure computation of output filenames, but TargetInfo::new only pre-fills KNOWN_CRATE_TYPES (target_info.rs:207); any other crate type (e.g. CrateType::Other from a lib's crate-type list) misses the cache and spawns rustc."
+ },
+ {
+  "fn": "sources::git::cli::should_checkout_with_cli",
+  "file": "src/sources/git/cli.rs",
+  "effect": "process",
+  "answer": true,
+  "category": "misleading name (predicate) / flag-dependent",
+  "chain": [
+   "src/sources/git/cli.rs:279-281 should_checkout_with_cli: opt_in (-Zgit=checkout) && git_version().is_some()",
+   "src/sources/git/cli.rs:22,47-48 git_version: CACHE.get_or_init(git_version) (OnceLock; first call runs the inner fn)",
+   "src/sources/git/cli.rs:24,27-30 inner git_version: std::process::Command::new(\"git\").arg(\"--version\").stdin(null).output()"
+  ],
+  "reason": "A bool predicate that, when the unstable git checkout flag is on and the OnceLock is not yet set, spawns `git --version`."
+ },
+ {
+  "fn": "util::auth::login",
+  "file": "src/util/auth/mod.rs",
+  "effect": "process",
+  "answer": true,
+  "category": "trait object (Box<dyn Credential>)",
+  "chain": [
+   "src/util/auth/mod.rs:509,515-516 login -> credential_action(gctx, sid, Action::Login(options), vec![], args, false)",
+   "src/util/auth/mod.rs:316,330,341-353 credential_action: for each configured provider builds Box<dyn Credential>; a non-built-in provider name -> Box::new(CredentialProcessCredential::new(process))",
+   "src/util/auth/mod.rs:365 provider.perform(&registry, &action, &args[1..])",
+   "src/util/credential/process.rs:93,104 CredentialProcessCredential::perform -> cmd.spawn()"
+  ],
+  "reason": "The spawn is behind dynamic dispatch on a credential provider chosen from config (credential-provider = some external program)."
+ },
+ {
+  "fn": "compiler::job_queue::job::Work::then",
+  "file": "src/compiler/job_queue/job.rs",
+  "effect": "process",
+  "answer": false,
+  "category": "closure returned, not run",
+  "chain": null,
+  "reason": "Lines 45-50 only return Work::new(move |state| { self.call(state)?; next.call(state) }); Work::new (31) just boxes the closure. Neither self nor next is called or dropped here (both are moved into the returned closure), so no Work body runs. Contrast Job::run/Work::call."
+ },
+ {
+  "fn": "compiler::compilation::Compilation::rustdoc_process",
+  "file": "src/compiler/compilation.rs",
+  "effect": "process",
+  "answer": false,
+  "category": "builds command without running",
+  "chain": null,
+  "reason": "Lines 244-263: ProcessBuilder::new(gctx.rustdoc()?) (get_tool/maybe_get_tool: env/config/PATH lookups only), display_env_vars, fill_rustc_tool_env (env), fill_env (env/cwd/apply_env_config), retry_with_argfile(true) (flag only), cmd_edition_arg, --crate-type args. Returns the builder; no exec/spawn/output/status."
+ },
+ {
+  "fn": "util::auth::cache_token_from_commandline",
+  "file": "src/util/auth/mod.rs",
+  "effect": "process",
+  "answer": false,
+  "category": "similarly named (auth sibling)",
+  "chain": null,
+  "reason": "Lines 273-283 only compute sid.canonical_url() and insert into gctx.credential_cache() (a Mutex<HashMap> lock, context/mod.rs:558-559). Unlike login/logout/auth_token it never calls credential_action or any Credential::perform."
+ },
+ {
+  "fn": "workspace::package::Downloads::fetch",
+  "file": "src/workspace/package.rs",
+  "effect": "process",
+  "answer": false,
+  "category": "plain (network fn near credential code)",
+  "chain": null,
+  "reason": "Lines 472-525: builds an http::Request (authorization header is passed in by the caller, no auth::auth_token / credential provider call), gctx.http_async() (HandleConfiguration::new: config reads, proxy via git2::Config::open_default, HttpTimeout::new; Client::new spawns a thread, not a process), client.request(...).await (curl), HttpNotSuccessful::new_from_response (struct building), shell().status (stderr). No Command/ProcessBuilder execution. Net=true, process=false."
+ }
+]

@@ -12,7 +12,7 @@ import re
 import time
 from pathlib import Path
 
-from .common import (CARGO, TASKS, WORK, apply_patch, cargo_env, git, load_json, kill_agent_processes,
+from .common import (CARGO, REPO, TASKS, WORK, apply_patch, cargo_env, git, load_json, kill_agent_processes,
                      make_workspace, rmtree, run_code, run_suite, save_json, sh)
 
 SKIP_TITLE = re.compile(r"^(Release|Bump|Update (dependencies|changelog)|Merge )", re.I)
@@ -136,13 +136,14 @@ def prefetch(log=print) -> int:
     env = cargo_env(WORK / "target-prefetch")
     env.pop("CARGO_NET_OFFLINE")
     for p in sorted(TASKS.glob("*/task.json")):
-        parent = load_json(p)["parent"]
-        lock = git("show", f"{parent}:Cargo.lock")
+        task = load_json(p)
+        parent, repo = task["parent"], task.get("repo", "casey/just").split("/")[-1]
+        lock = git("show", f"{parent}:Cargo.lock", cwd=REPO.parent / repo)
         h = hashlib.sha1(lock.encode()).hexdigest()
         if h in seen:
             continue
         seen.add(h)
-        make_workspace(parent, ws)
+        make_workspace(parent, ws, repo)
         sh([CARGO, "fetch", "--quiet"], cwd=ws, env=env, timeout=1800)
         log(f"fetched {p.parent.name} ({len(seen)} distinct Cargo.lock)")
     if ws.exists():

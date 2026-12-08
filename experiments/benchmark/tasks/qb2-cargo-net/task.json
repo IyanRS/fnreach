@@ -1,0 +1,37 @@
+{
+  "id": "qb2-cargo-net",
+  "kind": "question",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "3839da725f038617bb0907b53fb39b0d386d6ea9",
+  "parent": "3839da725f038617bb0907b53fb39b0d386d6ea9",
+  "scip": "scip-cargo/index.scip",
+  "date": "2026-12-08",
+  "title": "Which functions can use the network?",
+  "src_files": [],
+  "test_files": [],
+  "other_files": [],
+  "stratum": "question",
+  "status": "question",
+  "answers": {
+    "sources::git::utils::GitRemote::db_at": false,
+    "util::network::http_async::Client::request_helper": false,
+    "compiler::job_queue::JobQueue::execute": true,
+    "sources::git::libgit2::checkout_with_libgit2": false,
+    "util::diagnostic_server::RustfixDiagnosticServer::configure": false,
+    "ops::registry::registry": true,
+    "ops::cargo_fix::FixArgs::can_run_rustfix": true,
+    "sources::git::oxide::fetch_with_gitoxide": true
+  },
+  "categories": {
+    "sources::git::utils::GitRemote::db_at": "misleading name (remote)",
+    "util::network::http_async::Client::request_helper": "similarly named",
+    "compiler::job_queue::JobQueue::execute": "Drop / background thread",
+    "sources::git::libgit2::checkout_with_libgit2": "closure/callback (fetch-option plumbing without a fetch)",
+    "util::diagnostic_server::RustfixDiagnosticServer::configure": "similarly named",
+    "ops::registry::registry": "trait object / async / deep",
+    "ops::cargo_fix::FixArgs::can_run_rustfix": "misleading name",
+    "sources::git::oxide::fetch_with_gitoxide": "closure/callback (run on scoped thread)"
+  },
+  "note": "Second blind set: written by an agent that read only the source (no lod), every answer re-derived independently by a second agent (24/24 agreement, all high confidence). lod was changed (helper crates, read-only opens, possible effects, literal bool arguments) before this set was written and run only after the key was final."
+}

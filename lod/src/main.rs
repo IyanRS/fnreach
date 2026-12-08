@@ -8,6 +8,7 @@
 
 mod analyze;
 mod check;
+mod deps;
 mod hash;
 mod lock;
 mod model;
@@ -131,8 +132,9 @@ fn run() -> Result<ExitCode, String> {
             eprintln!("lod: warning: {newer} source files changed after {} was made; it may be stale", p.display());
         }
     }
-    analyze::analyze(&mut k, &spec.effect_rules, index.as_ref());
-    for w in k.warnings.iter().filter(|w| w.starts_with("scip:")) {
+    let ext = deps::load(&root, &root, &spec.effect_rules, index.as_ref(), &mut k.warnings);
+    analyze::analyze(&mut k, &spec.effect_rules, index.as_ref(), &ext);
+    for w in k.warnings.iter().filter(|w| w.starts_with("scip:") || w.starts_with("deps:")) {
         eprintln!("lod: warning: {w}");
     }
     let lock = lock::load_lock(&root)?;

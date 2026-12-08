@@ -169,7 +169,7 @@ pub fn replay(o: &Opts) -> Result<String, String> {
                 continue;
             }
         };
-        analyze(&mut k, &BTreeMap::new(), None);
+        analyze(&mut k, &BTreeMap::new(), None, &Default::default());
         let snap = snapshot(&k);
         row.warnings = k.warnings.len();
         row.fns = k.fns.len();

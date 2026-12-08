@@ -1,0 +1,24 @@
+{
+  "id": "loc-cargo-17503",
+  "kind": "localize",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "4416a6628e4db15c062bcd4d30889ce70c963916",
+  "parent": "3d7cf6e937d6127d0f49881bf689c560b36d35c4",
+  "scip": "scip-cargo-3d7cf6e9/index.scip",
+  "date": "2026-09-25",
+  "title": "OUT_DIR is also set when running the program",
+  "issue": 17456,
+  "pr": 17503,
+  "src_files": [
+    "src/compiler/compilation.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/run.rs",
+    "tests/testsuite/test.rs"
+  ],
+  "other_files": [],
+  "stratum": "localize",
+  "status": "localize",
+  "note": "Statement: the issue's title and body. Gold: the non-test .rs files under src/ that the fixing PR changed."
+}

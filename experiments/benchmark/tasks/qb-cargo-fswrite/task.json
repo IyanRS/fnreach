@@ -1,0 +1,37 @@
+{
+  "id": "qb-cargo-fswrite",
+  "kind": "question",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "3839da725f038617bb0907b53fb39b0d386d6ea9",
+  "parent": "3839da725f038617bb0907b53fb39b0d386d6ea9",
+  "scip": "scip-cargo/index.scip",
+  "date": "2026-12-08",
+  "title": "Which functions can write to the filesystem?",
+  "src_files": [],
+  "test_files": [],
+  "other_files": [],
+  "stratum": "question",
+  "status": "question",
+  "answers": {
+    "util::rustc::Rustc::new": true,
+    "sources::registry::git_remote::GitRegistry::current_version": true,
+    "sources::registry::RegistrySource::remote": true,
+    "compiler::rustc": true,
+    "util::flock::Filesystem::open_ro_shared": false,
+    "compiler::future_incompat::OnDiskReports::load": false,
+    "ops::lockfile::resolve_to_string": false,
+    "sources::replaced::ReplacedSource::invalidate_cache": false
+  },
+  "categories": {
+    "util::rustc::Rustc::new": "Drop impl",
+    "sources::registry::git_remote::GitRegistry::current_version": "looks pure (getter)",
+    "sources::registry::RegistrySource::remote": "looks-pure constructor",
+    "compiler::rustc": "closure (eager vs deferred work)",
+    "util::flock::Filesystem::open_ro_shared": "similar names (open_ro_shared_create does write)",
+    "compiler::future_incompat::OnDiskReports::load": "similar names (save_report writes the same file)",
+    "ops::lockfile::resolve_to_string": "similar names (shares helper with write_pkg_lockfile)",
+    "sources::replaced::ReplacedSource::invalidate_cache": "trait object + misleading name ('invalidate cache' does not touch disk)"
+  },
+  "note": "Blind set: written by an agent that read only the source (no lod), every answer re-derived independently by a second agent (24/24 agreement); one item with an invariant-dependent answer dropped. lod was frozen at 2a27896 and run only after the key was final."
+}

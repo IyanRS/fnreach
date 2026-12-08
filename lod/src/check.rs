@@ -170,9 +170,21 @@ pub fn witness(k: &Crate, node: &str, effect: &str) -> String {
                 hops.push(node.clone());
                 cur = node;
             }
-            Some(Reason::Via { callee, .. }) => {
-                hops.push(callee.clone());
+            Some(Reason::Via { callee, hop, .. }) => {
+                hops.push(match hop {
+                    Hop::Call => callee.clone(),
+                    Hop::OneOf(n) => format!("{callee} (one of {n} possible targets)"),
+                    Hop::Drop => format!("{callee} (if the value is dropped here)"),
+                });
                 cur = callee;
+            }
+            Some(Reason::Extern { path, line, chain }) => {
+                let file = k.fns.get(&cur).map(|f| k.rel(&f.file)).unwrap_or_default();
+                hops.push(format!("{path} at {file}:{line}"));
+                if !chain.is_empty() {
+                    hops.push(chain);
+                }
+                break;
             }
             Some(Reason::Direct { source, line }) => {
                 let file = k.fns.get(&cur).map(|f| k.rel(&f.file)).unwrap_or_default();

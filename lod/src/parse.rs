@@ -14,12 +14,17 @@ use crate::hash::hash_str;
 use crate::model::*;
 
 pub fn load_crate(root: &Path) -> Result<Crate, String> {
-    let src = root.join("src");
-    let entry = ["lib.rs", "main.rs"]
-        .iter()
-        .map(|f| src.join(f))
+    // The library's root file: `[lib] path` in Cargo.toml if set, else src/lib.rs or src/main.rs.
+    let lib_path = std::fs::read_to_string(root.join("Cargo.toml"))
+        .ok()
+        .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
+        .and_then(|t| t.get("lib")?.get("path")?.as_str().map(|p| root.join(p)));
+    let entry = lib_path
+        .into_iter()
+        .chain(["lib.rs", "main.rs"].iter().map(|f| root.join("src").join(f)))
         .find(|p| p.exists())
         .ok_or_else(|| format!("no src/lib.rs or src/main.rs in {}", root.display()))?;
+    let src = entry.parent().unwrap_or(root).to_path_buf();
     let file = parse_file(&entry)?;
     let mut k = Crate { root: root.to_path_buf(), modules: BTreeMap::new(), fns: BTreeMap::new(), warnings: vec![], test_lines: BTreeMap::new() };
     let cx = ModCtx { path: "crate".into(), parent: None, file: entry, child_dir: src, inline: false, is_pub: true };
@@ -56,6 +61,7 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
         uses: BTreeMap::new(),
         globs: vec![],
         effects: BTreeMap::new(),
+        unsure: BTreeSet::new(),
         errors: BTreeSet::new(),
         todo: 0,
     };
@@ -210,7 +216,20 @@ fn make_fn(
         Some(t) => format!("{t}::{}", sig.ident),
         None => sig.ident.to_string(),
     };
-    let mut v = BodyVisitor::default();
+    let bool_params: Vec<(usize, String)> = sig
+        .inputs
+        .iter()
+        .filter(|a| matches!(a, syn::FnArg::Typed(_)))
+        .enumerate()
+        .filter_map(|(i, a)| match a {
+            syn::FnArg::Typed(pt) => match (&*pt.pat, &*pt.ty) {
+                (syn::Pat::Ident(pi), syn::Type::Path(tp)) if tp.path.is_ident("bool") => Some((i, pi.ident.to_string())),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    let mut v = BodyVisitor { bool_params: bool_params.iter().map(|(_, n)| n.clone()).collect(), ..Default::default() };
     v.visit_block(block);
     let is_pub = trait_impl.is_some() || is_pub_vis(vis);
     let mut display = pretty_sig(sig);
@@ -243,8 +262,13 @@ fn make_fn(
         method_calls: v.methods,
         direct: v.direct,
         errors: error_types(sig),
+        ret_types: ret_types(sig, self_ty),
+        bool_params,
+        guards: v.guards,
+        const_args: v.const_args,
         callees: BTreeMap::new(),
         effects: BTreeMap::new(),
+        unsure: BTreeSet::new(),
     }
 }
 
@@ -254,6 +278,55 @@ struct BodyVisitor {
     methods: Vec<(String, usize, usize, bool)>,
     direct: Vec<(String, String, usize)>,
     todo: bool,
+    bool_params: Vec<String>,
+    /// The `bool` parameter values the code being visited runs under.
+    guard: Guard,
+    guards: BTreeMap<(usize, usize), Guard>,
+    const_args: BTreeMap<(usize, usize), (Vec<(usize, bool)>, bool)>,
+}
+
+impl BodyVisitor {
+    fn at(&mut self, line: usize, col: usize) {
+        if !self.guard.is_empty() {
+            self.guards.insert((line, col), self.guard.clone());
+        }
+    }
+
+    /// What `cond` being true, and being false, says about `bool` parameters.
+    fn cond_guard(&self, cond: &syn::Expr) -> (Guard, Guard) {
+        match cond {
+            syn::Expr::Path(p) => match p.path.get_ident().map(|i| i.to_string()) {
+                Some(n) if self.bool_params.contains(&n) => (vec![(n.clone(), true)], vec![(n, false)]),
+                _ => (vec![], vec![]),
+            },
+            syn::Expr::Unary(u) if matches!(u.op, syn::UnOp::Not(_)) => {
+                let (t, f) = self.cond_guard(&u.expr);
+                (f, t)
+            }
+            syn::Expr::Paren(p) => self.cond_guard(&p.expr),
+            syn::Expr::Binary(b) if matches!(b.op, syn::BinOp::And(_)) => {
+                let (mut t, _) = self.cond_guard(&b.left);
+                t.extend(self.cond_guard(&b.right).0);
+                (t, vec![])
+            }
+            syn::Expr::Binary(b) if matches!(b.op, syn::BinOp::Or(_)) => {
+                let (_, mut f) = self.cond_guard(&b.left);
+                f.extend(self.cond_guard(&b.right).1);
+                (vec![], f)
+            }
+            _ => (vec![], vec![]),
+        }
+    }
+}
+
+/// Literal `true`/`false` arguments: (position, value).
+fn const_bools<'a>(args: impl Iterator<Item = &'a syn::Expr>) -> Vec<(usize, bool)> {
+    args.enumerate()
+        .filter_map(|(i, a)| match a {
+            syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Bool(b), .. }) => Some((i, b.value)),
+            _ => None,
+        })
+        .collect()
 }
 
 impl<'ast> Visit<'ast> for BodyVisitor {
@@ -264,15 +337,48 @@ impl<'ast> Visit<'ast> for BodyVisitor {
             let segs = e.path.segments.iter().map(|s| s.ident.to_string()).collect();
             let at = e.path.segments.last().map_or(e.span().start(), |s| s.ident.span().start());
             self.refs.push((segs, at.line, at.column));
+            self.at(at.line, at.column);
         }
         visit::visit_expr_path(self, e);
+    }
+
+    fn visit_expr_call(&mut self, e: &'ast syn::ExprCall) {
+        if let syn::Expr::Path(p) = &*e.func {
+            if let Some(last) = p.path.segments.last() {
+                let c = const_bools(e.args.iter());
+                if !c.is_empty() {
+                    let at = last.ident.span().start();
+                    self.const_args.insert((at.line, at.column), (c, true));
+                }
+            }
+        }
+        visit::visit_expr_call(self, e);
     }
 
     fn visit_expr_method_call(&mut self, e: &'ast syn::ExprMethodCall) {
         let on_self = matches!(&*e.receiver, syn::Expr::Path(p) if p.path.is_ident("self"));
         let at = e.method.span().start();
         self.methods.push((e.method.to_string(), at.line, at.column, on_self));
+        self.at(at.line, at.column);
+        let c = const_bools(e.args.iter());
+        if !c.is_empty() {
+            self.const_args.insert((at.line, at.column), (c, false));
+        }
         visit::visit_expr_method_call(self, e);
+    }
+
+    fn visit_expr_if(&mut self, e: &'ast syn::ExprIf) {
+        self.visit_expr(&e.cond);
+        let (on_true, on_false) = self.cond_guard(&e.cond);
+        let n = self.guard.len();
+        self.guard.extend(on_true);
+        self.visit_block(&e.then_branch);
+        self.guard.truncate(n);
+        if let Some((_, el)) = &e.else_branch {
+            self.guard.extend(on_false);
+            self.visit_expr(el);
+            self.guard.truncate(n);
+        }
     }
 
     fn visit_expr_unsafe(&mut self, e: &'ast syn::ExprUnsafe) {
@@ -356,6 +462,44 @@ pub fn pretty_sig(sig: &syn::Signature) -> String {
     let s = prettyplease::unparse(&file);
     let joined = s.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
     joined.trim_end().trim_end_matches("{}").trim_end().replace("( ", "(").replace(", )", ")")
+}
+
+/// The types a function returns by value: `CargoResult<Option<Cache>>` gives `CargoResult`,
+/// `Option` and `Cache`. Borrows (`&T`, `Ref<T>`, guards) are skipped: the caller does not
+/// own a `T` through them, so dropping them does not drop a `T`.
+fn ret_types(sig: &syn::Signature, self_ty: Option<&str>) -> Vec<String> {
+    fn walk(ty: &syn::Type, self_ty: Option<&str>, out: &mut Vec<String>) {
+        match ty {
+            syn::Type::Path(tp) => {
+                let Some(last) = tp.path.segments.last() else { return };
+                let name = last.ident.to_string();
+                if ["Ref", "RefMut", "MutexGuard", "RwLockReadGuard", "RwLockWriteGuard", "Cow", "PhantomData"]
+                    .contains(&name.as_str())
+                {
+                    return;
+                }
+                out.push(if name == "Self" { self_ty.unwrap_or("Self").to_string() } else { name });
+                if let syn::PathArguments::AngleBracketed(ab) = &last.arguments {
+                    for a in &ab.args {
+                        if let syn::GenericArgument::Type(t) = a {
+                            walk(t, self_ty, out);
+                        }
+                    }
+                }
+            }
+            syn::Type::Tuple(t) => t.elems.iter().for_each(|e| walk(e, self_ty, out)),
+            syn::Type::Paren(p) => walk(&p.elem, self_ty, out),
+            syn::Type::Group(g) => walk(&g.elem, self_ty, out),
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    if let syn::ReturnType::Type(_, ty) = &sig.output {
+        walk(ty, self_ty, &mut out);
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
 fn error_types(sig: &syn::Signature) -> BTreeSet<String> {

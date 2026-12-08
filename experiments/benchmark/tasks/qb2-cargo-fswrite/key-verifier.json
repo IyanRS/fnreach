@@ -1,0 +1,86 @@
+[
+ {
+  "fn": "util::command_prelude::get_target_tuples_with_all",
+  "effect": "fs.write",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "src/util/command_prelude.rs:1237 get_target_tuples_with_all -> get_target_tuples (1208)",
+   "command_prelude.rs:1211-1217 if `rustup target list` fails/empty -> get_target_tuples_from_rustc (1265)",
+   "command_prelude.rs:1270 gctx.load_global_rustc(ws.as_ref().ok()) -> src/context/mod.rs:460-486 Rustc::new with cache_location = build_dir/.rustc_info.json (when cache_rustc_info)",
+   "src/util/rustc.rs:53 Cache::load -> dirty=true if no valid cache file; rustc.rs:68 / command_prelude.rs:1273 cached_output -> rustc.rs:256-283 cache miss runs rustc and sets dirty=true",
+   "end of get_target_tuples_from_rustc drops Rustc -> Mutex<Cache> -> src/util/rustc.rs:303-309 impl Drop for Cache -> paths::write(path, json)"
+  ],
+  "reason": "When rustup isn't usable and the cwd is in a workspace, the rustc info cache (.rustc_info.json in the build dir) is rewritten by Cache's Drop impl."
+ },
+ {
+  "fn": "sources::registry::index::RegistryIndex::query_inner",
+  "effect": "fs.write",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "src/sources/registry/index/mod.rs:462 query_inner -> query_inner_with_online (469) -> summaries (477, 285) -> load_summaries (295, 359) -> load_summaries_uncached (391, 403)",
+   "index/mod.rs:413 Summaries::parse(.., &self.cache_manager) (521) -> load.load(..) (548) returns LoadResponse::Data with index_version",
+   "index/mod.rs:617 cache_manager.put(lowered_name, &cache_bytes) -> src/sources/registry/index/cache.rs:260 put -> put_inner (275): fs::create_dir_all (276), fs::write (280)",
+   "alt: index/mod.rs:562-563 LoadResponse::NotFound -> cache_manager.invalidate -> cache.rs:287 fs::remove_file"
+  ],
+  "reason": "Parsing an index file not in the in-memory cache writes (or removes) the on-disk index cache entry. (HttpRegistry::load can also write config.json, http_remote.rs:165-166.)"
+ },
+ {
+  "fn": "context::GlobalContext::acquire_package_cache_lock",
+  "effect": "fs.write",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "src/context/mod.rs:1420-1421 acquire_package_cache_lock -> self.package_cache_lock.lock(self, mode)",
+   "src/util/cache_lock.rs:500-502 CacheLocker::lock -> CacheState::lock (365) -> e.g. DownloadExclusive: cache_lock.lock_exclusive -> lock_exclusive_blocking (282)",
+   "cache_lock.rs:289-291 gctx.cargo_home().open_rw_exclusive_create(filename, ..)",
+   "src/util/flock.rs:238-249 OpenOptions read+write+create -> Filesystem::open (337): opts.open, on NotFound paths::create_dir_all(parent) (346)"
+  ],
+  "reason": "Acquiring the lock creates the lock file (OpenOptions write+create) and possibly CARGO_HOME. Interpretation: the lock itself doesn't count, but opening with write/create and create_dir_all do per the effect definition (shared mode uses open_ro_shared_create, also with create)."
+ },
+ {
+  "fn": "workspace::package::PackageSet::get_one",
+  "effect": "fs.write",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "src/workspace/package.rs:635-639 get_one (package not yet loaded) -> get_many (642-643) -> block_on(Downloads::download)",
+   "package.rs:362-364 gctx.acquire_package_cache_lock(CacheLockMode::DownloadExclusive) -> (see acquire_package_cache_lock chain) src/util/flock.rs:248 OpenOptions write+create / create_dir_all",
+   "also package.rs:463 source.finish_download(id, contents) unpacks the downloaded .crate to disk; package.rs:391-394 deferred_global_last_use().save_no_error"
+  ],
+  "reason": "Downloading a missing package takes the package cache lock (creating the lock file) and extracts the crate."
+ },
+ {
+  "fn": "ops::cargo_install::Transaction::success",
+  "effect": "fs.write",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "success (cargo_install.rs:33-35) clears self.bins and then drops self; Drop for Transaction (38-43) iterates the now-empty bins, so paths::remove_file is never called."
+ },
+ {
+  "fn": "compiler::shared_storage::is_same_filesystem",
+  "effect": "fs.write",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "Unix: std::fs::metadata only. Windows: OpenOptions::new().access_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(path) with no write/create/append/truncate, then GetFileInformationByHandle. Also env var check. No writes."
+ },
+ {
+  "fn": "sources::registry::http_remote::HttpRegistry::config_from_filesystem",
+  "effect": "fs.write",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "assert_index_locked (http_remote.rs:256-259) -> gctx.assert_package_cache_locked (context/mod.rs:1399: as_path_unlocked + is_locked asserts, no I/O), then fs::read and serde_json::from_slice (180-197). Read-only."
+ },
+ {
+  "fn": "context::GlobalContext::assert_package_cache_locked",
+  "effect": "fs.write",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "Filesystem::as_path_unlocked, CacheLocker::is_locked (cache_lock.rs:530, just reads in-memory state under a Mutex), assert starts_with cargo_home. No filesystem access."
+ }
+]

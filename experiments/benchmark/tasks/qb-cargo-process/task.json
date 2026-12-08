@@ -1,0 +1,35 @@
+{
+  "id": "qb-cargo-process",
+  "kind": "question",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "3839da725f038617bb0907b53fb39b0d386d6ea9",
+  "parent": "3839da725f038617bb0907b53fb39b0d386d6ea9",
+  "scip": "scip-cargo/index.scip",
+  "date": "2026-12-08",
+  "title": "Which functions can start a child process?",
+  "src_files": [],
+  "test_files": [],
+  "other_files": [],
+  "stratum": "question",
+  "status": "question",
+  "answers": {
+    "sources::registry::index::RegistryIndex::hash": true,
+    "util::auth::auth_token": true,
+    "util::auth::AuthorizationError::new": false,
+    "util::vcs::existing_vcs_repo": true,
+    "util::vcs::GitRepo::init": false,
+    "sources::registry::http_remote::HttpRegistry::load": true,
+    "util::credential::token::TokenCredential::perform": false
+  },
+  "categories": {
+    "sources::registry::index::RegistryIndex::hash": "misleading name + deep + trait object (dyn RegistryData)",
+    "util::auth::auth_token": "trait object (Box<dyn Credential>)",
+    "util::auth::AuthorizationError::new": "misleading (calls credential_provider, not credential_action)",
+    "util::vcs::existing_vcs_repo": "misleading name (boolean predicate) + short-circuit",
+    "util::vcs::GitRepo::init": "similar names (HgRepo/PijulRepo/FossilRepo::init all spawn)",
+    "sources::registry::http_remote::HttpRegistry::load": "deep cross-module + trait object (dyn Credential)",
+    "util::credential::token::TokenCredential::perform": "similar names (same trait method as process-based providers)"
+  },
+  "note": "Blind set: written by an agent that read only the source (no lod), every answer re-derived independently by a second agent (24/24 agreement); one item with an invariant-dependent answer dropped. lod was frozen at 2a27896 and run only after the key was final."
+}

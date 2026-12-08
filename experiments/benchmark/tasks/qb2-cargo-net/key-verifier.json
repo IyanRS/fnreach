@@ -1,0 +1,85 @@
+[
+ {
+  "fn": "ops::cargo_fix::FixArgs::can_run_rustfix",
+  "effect": "net",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "src/ops/cargo_fix/mod.rs:1360-1363 FixArgs::can_run_rustfix -> Message::Fixing{..}.post(gctx) (also Message::EditionAlreadyEnabled/Migrating .post on other branches)",
+   "src/util/diagnostic_server.rs:58 Message::post -> reads __CARGO_FIX_DIAGNOSTICS_SERVER env",
+   "src/util/diagnostic_server.rs:63 std::net::TcpStream::connect(&addr), then write_all/shutdown/read_to_end on the socket"
+  ],
+  "reason": "Every branch posts a diagnostic Message, which opens a localhost TCP connection to the parent cargo's diagnostic server."
+ },
+ {
+  "fn": "ops::registry::registry",
+  "effect": "net",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "src/ops/registry/mod.rs:122 RegistrySource::remote (sparse -> HttpRegistry, src/sources/registry/mod.rs:441-442)",
+   "src/ops/registry/mod.rs:129 block_on(src.config()) -> RegistrySource::config (src/sources/registry/mod.rs:503-504) -> ops.config()",
+   "src/sources/registry/http_remote.rs:287-288 <HttpRegistry as RegistryData>::config -> HttpRegistry::config (100) -> config_opt (109) -> config_opt_inner (122) -> HttpBackend::fetch_uncached (138-141, 476) -> fetch_uncached_no_retry (503)",
+   "src/sources/registry/http_remote.rs:535-539 gctx.http_async()?.request(..).await",
+   "src/util/network/http_async.rs:110-118 Client::request sends Easy2 to worker thread -> WorkerServer::worker_loop enqueue_request (315/404) -> self.multi.perform() (319) = curl Multi::perform"
+  ],
+  "reason": "Unless config.json is fresh in the cache, loading the registry config does an HTTP fetch of config.json on the http_async worker thread, which this call triggers (git registries instead update the index via git fetch)."
+ },
+ {
+  "fn": "compiler::job_queue::JobQueue::execute",
+  "effect": "net",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "src/compiler/job_queue/mod.rs:552-558 takes build_config.rustfix_diagnostic_server (set by cargo fix: src/ops/cargo_fix/mod.rs:196-202) and calls srv.start(..)",
+   "src/util/diagnostic_server.rs:268-277 RustfixDiagnosticServer::start spawns thread running run()",
+   "src/util/diagnostic_server.rs:287 self.listener.accept() on std::net::TcpListener, read_to_string from TcpStream (293)",
+   "on return of execute, _diagnostic_server (StartedServer) is dropped -> src/util/diagnostic_server.rs:309-313 Drop: TcpStream::connect(&self.addr)"
+  ],
+  "reason": "Under `cargo fix`, execute starts the localhost diagnostic server thread (accept/read on TCP sockets) and its Drop connects to it at the end of execute. Localhost sockets count."
+ },
+ {
+  "fn": "sources::git::oxide::fetch_with_gitoxide",
+  "effect": "net",
+  "answer": true,
+  "confidence": "high",
+  "chain": [
+   "src/sources/git/oxide.rs:423 with_retry_and_progress(.., &closure) -> oxide.rs:47-50 scoped thread calls cb",
+   "src/sources/git/oxide.rs:461 remote.connect(gix::remote::Direction::Fetch)",
+   "src/sources/git/oxide.rs:474-477 connection.prepare_fetch(..).with_shallow(..).receive(..) (gix connect + receive pack)"
+  ],
+  "reason": "The closure passed to with_retry_and_progress is run on a scoped thread during the call and connects to the remote and receives a pack with gix."
+ },
+ {
+  "fn": "util::network::http_async::Client::request_helper",
+  "effect": "net",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "Only builds a curl Easy2<Collector>: Collector::new (433), HandleConfiguration::configure2 (src/util/network/http.rs:203, only setters: proxy/cainfo/useragent/ssl/verbose), HttpTimeout::configure2 is not called here, handle.url/follow_location/progress/get/post/put/custom_request/http_headers setters. No perform; on error, Collector::drop (490) just adjusts an atomic counter."
+ },
+ {
+  "fn": "sources::git::libgit2::checkout_with_libgit2",
+  "effect": "net",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "Clones from the local database path (url = database.path().into_url(), line 318) with RepoBuilder::clone_local(Local).clone (324-330); no git2 Remote::fetch, curl, or socket. Checked with_fetch_options (379: Progress, net_config, retry::with_retry, with_authentication which only builds credential callbacks, certificate_check callback -> known_hosts::certificate_check, no I/O to network), std::fs::copy of shallow file, set_checkout_config (utils.rs:520, config set_bool), reset (359, repo.reset). Interpretation: a libgit2 local filesystem clone is not counted as a network fetch (and RepoBuilder::clone is not one of the named calls)."
+ },
+ {
+  "fn": "sources::git::utils::GitRemote::db_at",
+  "effect": "net",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "Only git2::Repository::open(db_path) and clones the GitRemote (a URL) into a GitDatabase struct (utils.rs:154-161). No Drop impl for these types in the repo."
+ },
+ {
+  "fn": "util::diagnostic_server::RustfixDiagnosticServer::configure",
+  "effect": "net",
+  "answer": false,
+  "confidence": "high",
+  "chain": null,
+  "reason": "Only process.env(DIAGNOSTICS_SERVER_VAR, addr.to_string()) (diagnostic_server.rs:264-266); ProcessBuilder::env just inserts into a map (crates/cargo-util/src/process_builder.rs:150-153). The listener was bound in new(), not here."
+ }
+]

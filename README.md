@@ -81,6 +81,8 @@ doesn't) is an error before any code is written.
 | Direct effects | `parse.rs`, `analyze.rs` | `println!`/`eprintln!`, `panic!`/`assert!`, `.unwrap()`, `unsafe`, and std/extern path rules (`std::fs::*`, `std::env`, `std::net`, `reqwest`, ...). Extend per project with an `[effects]` table in `lod.toml`, e.g. `"rusqlite" = "db"` |
 | Call graph + effect fixpoint | `analyze.rs` | Paths are resolved through `use`, `self`/`super`/`Self`, globs. Method calls resolve **by name** (no type inference), linking to every crate method with that name: an over-approximation, which is the safe direction for "never does X" contracts |
 | Exact resolution (optional) | `scip.rs`, `analyze.rs` | With `--scip FILE`, calls in functions the index covers resolve through rust-analyzer's own name resolution and type inference, including method calls on std types. `process` then means a child process is started (`Command::spawn`/`output`/`status`), not "uses `std::process`". Functions the index doesn't cover (cfg'd out for the indexed target) fall back to resolution by name |
+| Workspace crates | `deps.rs` | Path dependencies (helper crates of the same workspace, such as cargo's `cargo-util`) are read and analysed the same way, with the same index, so a call into one carries the effects of what it does, with the witness chain through it. Registry dependencies are not read; the effect rules name what matters in those |
+| Possible effects | `analyze.rs`, `render.rs` | An effect is marked `?` (possible, not certain) when every witness of it goes through a call that can run one of several functions (a trait method, or a name match) and not all of them have it, or through the `Drop` impl of a value the function gets from a call and may drop. Literal `true`/`false` arguments prune effects in the callee that only happen under an `if` on that parameter (`open(path, false)` doesn't get what `open` does only `if create`) |
 | Summary + early cutoff | `model.rs` (`Facts`), `lock.rs` | Summary = interface + effects + errors. Body hash is kept separately and is not part of the summary. Signatures and bodies are compared as token streams, so formatting and comments don't count |
 | Spec, contracts | `spec.rs`, `check.rs` | Effects are transitive; `fs` covers `fs.read`/`fs.write`; `[]` means pure |
 | Staleness | `lock.rs`, `check.rs` | Each node records the hash of its parent's spec when reviewed. Old spec versions are kept in the lock while referenced so the diff can be shown. Added interface items / newly allowed effects are compatible; intent changes, removals, signature changes and narrowed effects aren't |
@@ -128,9 +130,11 @@ real call paths that a runtime check makes unreachable, which no call graph can 
   and has to be remade after edits. rust-analyzer's index has no trait-implementation relationships, so a call
   through a trait method of the crate links to every implementation of it (and to the trait's default body, if it
   has one).
-- Effects through trait objects, closures passed into other crates, and `Display`/`Drop` impls invoked implicitly
-  are not tracked. Macro arguments are analysed only when they parse as comma-separated expressions.
-- One crate at a time; no workspace/service level yet. The same roll-up would work one level higher: a service's
+- Calls through closures stored in fields or passed into other crates (`(self.work)()`, a callback a library calls
+  later) are not followed, and `Display` impls invoked implicitly are not tracked. `Drop` impls only give possible
+  effects, found from the types functions return. Macro arguments are analysed only when they parse as
+  comma-separated expressions.
+- One crate at a time (plus its path dependencies, for effects); no workspace/service level yet. The same roll-up would work one level higher: a service's
   interface is its API schema, its effects are the union of its crates'.
 - Contracts are interfaces and effects only. Natural next contracts: error types, invariants as property tests,
   "no direct effect X" (vs transitive), dependency rules ("model must not depend on storage").

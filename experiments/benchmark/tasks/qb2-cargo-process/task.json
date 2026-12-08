@@ -1,0 +1,37 @@
+{
+  "id": "qb2-cargo-process",
+  "kind": "question",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "3839da725f038617bb0907b53fb39b0d386d6ea9",
+  "parent": "3839da725f038617bb0907b53fb39b0d386d6ea9",
+  "scip": "scip-cargo/index.scip",
+  "date": "2026-12-08",
+  "title": "Which functions can start a child process?",
+  "src_files": [],
+  "test_files": [],
+  "other_files": [],
+  "stratum": "question",
+  "status": "question",
+  "answers": {
+    "compiler::job_queue::job::Job::run": true,
+    "workspace::package::Downloads::fetch": false,
+    "sources::git::cli::should_checkout_with_cli": true,
+    "compiler::compilation::Compilation::rustdoc_process": false,
+    "util::auth::login": true,
+    "compiler::job_queue::job::Work::then": false,
+    "util::auth::cache_token_from_commandline": false,
+    "compiler::build_context::target_info::TargetInfo::rustc_outputs": true
+  },
+  "categories": {
+    "compiler::job_queue::job::Job::run": "trait object / closure (Box<dyn FnOnce>)",
+    "workspace::package::Downloads::fetch": "plain (network fn near credential code)",
+    "sources::git::cli::should_checkout_with_cli": "misleading name (predicate) / flag-dependent",
+    "compiler::compilation::Compilation::rustdoc_process": "builds command without running",
+    "util::auth::login": "trait object (Box<dyn Credential>)",
+    "compiler::job_queue::job::Work::then": "closure returned, not run",
+    "util::auth::cache_token_from_commandline": "similarly named (auth sibling)",
+    "compiler::build_context::target_info::TargetInfo::rustc_outputs": "lazy cache miss / deep"
+  },
+  "note": "Second blind set: written by an agent that read only the source (no lod), every answer re-derived independently by a second agent (24/24 agreement, all high confidence). lod was changed (helper crates, read-only opens, possible effects, literal bool arguments) before this set was written and run only after the key was final."
+}

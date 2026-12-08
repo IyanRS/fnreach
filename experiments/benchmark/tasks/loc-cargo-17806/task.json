@@ -1,0 +1,33 @@
+{
+  "id": "loc-cargo-17806",
+  "kind": "localize",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "1c15deee3cd6c5e49d7f1189dba9be2b6a7af938",
+  "parent": "a579be8c3796f0ac91e9b58a4bdeeef024a139ce",
+  "scip": "scip-cargo-a579be8c/index.scip",
+  "date": "2026-11-26",
+  "title": "Cargo scripts ignore frontmatter when the file starts with a UTF-8 BOM",
+  "issue": 17810,
+  "pr": 17806,
+  "src_files": [
+    "src/util/frontmatter.rs",
+    "src/workspace/editor/manifest.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/cargo_add/mod.rs",
+    "tests/testsuite/cargo_add/script_bom_bare/in/cargo-test-fixture.rs",
+    "tests/testsuite/cargo_add/script_bom_bare/mod.rs",
+    "tests/testsuite/cargo_add/script_bom_bare/out/cargo-test-fixture.rs",
+    "tests/testsuite/cargo_add/script_bom_bare/stderr.term.svg",
+    "tests/testsuite/cargo_add/script_bom_frontmatter/in/cargo-test-fixture.rs",
+    "tests/testsuite/cargo_add/script_bom_frontmatter/mod.rs",
+    "tests/testsuite/cargo_add/script_bom_frontmatter/out/cargo-test-fixture.rs",
+    "tests/testsuite/cargo_add/script_bom_frontmatter/stderr.term.svg",
+    "tests/testsuite/script/cargo.rs"
+  ],
+  "other_files": [],
+  "stratum": "localize",
+  "status": "localize",
+  "note": "Statement: the issue's title and body. Gold: the non-test .rs files under src/ that the fixing PR changed."
+}

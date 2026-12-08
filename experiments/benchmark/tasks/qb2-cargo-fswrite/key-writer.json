@@ -1,0 +1,110 @@
+[
+ {
+  "fn": "util::command_prelude::get_target_tuples_with_all",
+  "file": "src/util/command_prelude.rs",
+  "effect": "fs.write",
+  "answer": true,
+  "category": "Drop / deep",
+  "chain": [
+   "src/util/command_prelude.rs:1233,1237 get_target_tuples_with_all -> get_target_tuples()",
+   "src/util/command_prelude.rs:1208,1215-1217 get_target_tuples: if rustup gave no candidates (e.g. rustup missing) -> get_target_tuples_from_rustc()",
+   "src/util/command_prelude.rs:1266-1271 get_target_tuples_from_rustc: Workspace::new, gctx.load_global_rustc(ws.as_ref().ok()) -> local Rustc, then rustc.cached_output(...)",
+   "src/context/mod.rs:460-462,479-480 load_global_rustc: cache_location = ws.build_dir()/.rustc_info.json when cache_rustc_info -> Rustc::new",
+   "src/util/rustc.rs:53,68 Rustc::new: Cache::load (dirty=true if no/different cache, 214) and cache.cached_output for -vV (miss -> dirty=true at 283)",
+   "src/util/command_prelude.rs:1279 end of get_target_tuples_from_rustc: local Rustc dropped -> its Cache dropped",
+   "src/util/rustc.rs:303-310 impl Drop for Cache: if dirty && cache_location is Some -> paths::write(path, json)"
+  ],
+  "reason": "A shell-completion helper that only lists target names, yet the Drop of the locally created Rustc writes target/.rustc_info.json. (It also spawns rustup/rustc, but that is a different effect.)"
+ },
+ {
+  "fn": "sources::registry::index::RegistryIndex::query_inner",
+  "file": "src/sources/registry/index/mod.rs",
+  "effect": "fs.write",
+  "answer": true,
+  "category": "misleading name (query) / trait object / deep",
+  "chain": [
+   "src/sources/registry/index/mod.rs:431,462 query_inner -> query_inner_with_online(name, req, load, f, true)",
+   "src/sources/registry/index/mod.rs:469,477 query_inner_with_online -> self.summaries(name, &req, load)",
+   "src/sources/registry/index/mod.rs:285,295 summaries -> self.load_summaries(name, load)",
+   "src/sources/registry/index/mod.rs:359,387 load_summaries (not in memory cache) -> load_summaries_uncached",
+   "src/sources/registry/index/mod.rs:403,413 load_summaries_uncached -> Summaries::parse(root, &name, ..., load, ..., &self.cache_manager)",
+   "src/sources/registry/index/mod.rs:521,548-549,563 Summaries::parse: load.load(...) (dyn RegistryData); on NotFound -> cache_manager.invalidate (fs::remove_file, cache.rs:285-287)",
+   "src/sources/registry/index/mod.rs:566,606-612 on LoadResponse::Data with an index_version -> cache_manager.put(lowered_name, &cache_bytes)",
+   "src/sources/registry/index/cache.rs:260-262,275-280 CacheManager::put -> put_inner: fs::create_dir_all then fs::write(cache_path, value)"
+  ],
+  "reason": "A query that writes (or removes) the on-disk index summary cache."
+ },
+ {
+  "fn": "context::GlobalContext::acquire_package_cache_lock",
+  "file": "src/context/mod.rs",
+  "effect": "fs.write",
+  "answer": true,
+  "category": "misleading name (lock creates file)",
+  "chain": [
+   "src/context/mod.rs:1420-1421 acquire_package_cache_lock -> self.package_cache_lock.lock(self, mode)",
+   "src/util/cache_lock.rs:500-502 CacheLocker::lock -> state.lock(gctx, mode, Blocking)",
+   "src/util/cache_lock.rs:365,390-392 CacheState::lock (DownloadExclusive) -> self.cache_lock.lock_exclusive(...)  [Shared mode: 385 lock_shared -> lock_shared_blocking 218-224 -> open_ro_shared_create, which also uses write(true).create(true) at flock.rs:311]",
+   "src/util/cache_lock.rs:260,274 lock_exclusive (Blocking) -> lock_exclusive_blocking",
+   "src/util/cache_lock.rs:282,288-291 lock_exclusive_blocking (count == 0) -> gctx.cargo_home().open_rw_exclusive_create(self.filename, ...)",
+   "src/util/flock.rs:238,247-249 Filesystem::open_rw_exclusive_create: OpenOptions read(true).write(true).create(true) -> self.open(path, &opts, true)",
+   "src/util/flock.rs:337-347 Filesystem::open: opts.open(&path) (opens for write, creates the .package-cache file); on NotFound -> paths::create_dir_all(parent) and retry"
+  ],
+  "reason": "Taking a lock alone does not count, but this one creates/opens the lock file (and CARGO_HOME if missing) with write+create, which is fs.write by the definition."
+ },
+ {
+  "fn": "workspace::package::PackageSet::get_one",
+  "file": "src/workspace/package.rs",
+  "effect": "fs.write",
+  "answer": true,
+  "category": "deep / trait object (dyn Source) / async",
+  "chain": [
+   "src/workspace/package.rs:635-639 get_one: if not already loaded -> self.get_many(Some(id))",
+   "src/workspace/package.rs:642-643 get_many -> crate::util::block_on(Downloads::download(self, ids))",
+   "src/workspace/package.rs:344,362-366 Downloads::download: acquire_package_cache_lock(DownloadExclusive) (creates the lock file, see that item) then dl.run(ids)",
+   "src/workspace/package.rs:369-371 run -> self.get_package(id)",
+   "src/workspace/package.rs:400,416-417 get_package -> source.download(id).await (dyn Source)",
+   "src/sources/registry/mod.rs:873-876 RegistrySource::download: ops.download -> MaybeLock::Ready(file) (crate already in cache) -> self.get_pkg(package, &file)",
+   "src/sources/registry/mod.rs:649-651 get_pkg -> self.unpack_package(package, path)",
+   "src/sources/registry/mod.rs:555,588 unpack_package (no .cargo-ok yet) -> dst.create_dir() (paths::create_dir_all, flock.rs:218-219), unpack(...) extracts files",
+   "src/sources/registry/mod.rs:595-603 OpenOptions::new().create_new(true).read(true).write(true).open(.cargo-ok); write!(ok, ...)",
+   "alt: MaybePackage::Download path -> package.rs:463 source.finish_download -> registry/mod.rs:889-892 ops.finish_download -> download.rs:112-126 cache_path.create_dir(), OpenOptions create+write, dst.write_all(data)"
+  ],
+  "reason": "A getter that, on first access to a registry package, writes the .crate file and unpacks it (and creates the package-cache lock file)."
+ },
+ {
+  "fn": "ops::cargo_install::Transaction::success",
+  "file": "src/ops/cargo_install.rs",
+  "effect": "fs.write",
+  "answer": false,
+  "category": "Drop (runs, but with emptied state)",
+  "chain": null,
+  "reason": "fn success(mut self) { self.bins.clear(); } (33-35). self is dropped at the end, so Drop for Transaction (38-43) runs, but it iterates the just-cleared bins and calls paths::remove_file zero times. Dropping a Transaction elsewhere (e.g. on error) does remove files, which is the trap."
+ },
+ {
+  "fn": "compiler::shared_storage::is_same_filesystem",
+  "file": "src/compiler/shared_storage.rs",
+  "effect": "fs.write",
+  "answer": false,
+  "category": "cfg-specific code",
+  "chain": null,
+  "reason": "Lines 215-256: env var check (std::env::var_os); cfg unix: std::fs::metadata x2 and compare dev; cfg windows: volume_serial_number opens with OpenOptions::new().access_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS) (no write/create/append/truncate) and GetFileInformationByHandle. No write on any platform. (The nearby linux-only ensure_no_writers only does File::open + fcntl lease.)"
+ },
+ {
+  "fn": "sources::registry::http_remote::HttpRegistry::config_from_filesystem",
+  "file": "src/sources/registry/http_remote.rs",
+  "effect": "fs.write",
+  "answer": false,
+  "category": "similarly named",
+  "chain": null,
+  "reason": "Lines 180-197: assert_index_locked (257-261 -> gctx.assert_package_cache_locked, a lock-count assert), fs::read(config.json), serde_json::from_slice, tracing::debug. Read-only. Its sibling config_opt_inner (122-176) does create_dir_all + fs::write of the same config.json."
+ },
+ {
+  "fn": "context::GlobalContext::assert_package_cache_locked",
+  "file": "src/context/mod.rs",
+  "effect": "fs.write",
+  "answer": false,
+  "category": "similarly named (lock sibling)",
+  "chain": null,
+  "reason": "Lines 1399-1412: f.as_path_unlocked() (flock.rs:210-211, returns &self.root), self.package_cache_lock.is_locked(mode) (cache_lock.rs:530-542: Mutex lock + reading counts), assert! on path prefix. No file is opened or created, unlike acquire_package_cache_lock which creates the lock file."
+ }
+]

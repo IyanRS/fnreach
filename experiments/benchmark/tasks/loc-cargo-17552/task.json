@@ -1,0 +1,23 @@
+{
+  "id": "loc-cargo-17552",
+  "kind": "localize",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "33f504c39f7a041a263d563ae4e4f856baf42090",
+  "parent": "29c5daa1afc262323364e039bb70c83372cc702c",
+  "scip": "scip-cargo-29c5daa1/index.scip",
+  "date": "2026-10-08",
+  "title": "`cargo install` from a directory-source-replaced registry fails for dependency-free crates",
+  "issue": 17458,
+  "pr": 17552,
+  "src_files": [
+    "src/sources/directory.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/directory.rs"
+  ],
+  "other_files": [],
+  "stratum": "localize",
+  "status": "localize",
+  "note": "Statement: the issue's title and body. Gold: the non-test .rs files under src/ that the fixing PR changed."
+}
