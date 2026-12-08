@@ -254,6 +254,20 @@ questions. The one test made from tasks nobody chose, localization from real car
 no gain. The next comparison is real work: fix real issues in a large crate, graded by the
 project's own tests, on tasks picked by a rule before `lod` is looked at.
 
+**Amended 2026-12-08, before any task is built.** A review of the plan found three gaps, and
+the plan below closes them:
+
+1. Grading only re-ran the tests in the files the PR touched. That cannot see a change that
+   breaks something elsewhere, which is the mistake `lod_callers` exists to prevent. Runs that
+   pass that grade now also run the whole testsuite (see *Task build* and *Primary measures*).
+2. In every earlier run on real work (the `just` pilot, cargo localization), arm B called `lod`
+   0 times. A null B − A result would not say whether `lod` doesn't help or the agent just
+   doesn't reach for it. An exploratory arm **B+** tells the agent what the tools are for (see
+   *Arms*).
+3. Most candidates change one module, and grep finds those quickly. A stratum of the candidates
+   whose fix spans several modules is now fixed in advance (see *Strata*). It is reported
+   separately and is not the headline.
+
 ### Fixed in advance
 
 - **Task pool.** `python -m bench.cargo_prs list --since 2026-06-01 --until 2026-12-07` on cargo
@@ -269,9 +283,21 @@ project's own tests, on tasks picked by a rule before `lod` is looked at.
   - F2P: the tests that fail on parent + test patch and pass with the gold patch too, run twice.
   - P2P: the tests in the test files the PR touched that pass in both states. The whole
     testsuite is too slow for every grade.
+  - Full P2P: the whole `testsuite` binary is run twice in the gold state. Every test that passes
+    in both runs is in the full set. A test that passes in only one run is recorded as flaky and
+    left out, but the task is not dropped for it.
   - A candidate is dropped only if it has no F2P test, if it is flaky (an F2P or P2P test that
     gives different results in two gold runs), or if it does not build offline.
   - The validation log records every drop and its reason.
+- **Strata.** The *module span* of a candidate counts the top-level modules its non-test code
+  changes. Paths are normalized first: `src/cargo/X/...` (cargo's older layout) counts as
+  `src/X/...`, a module is `src/<dir>` (or the file itself directly under `src/`), a helper
+  crate is `crates/<name>`, and `crates/cargo-test-support` and `crates/xtask-*` are ignored as
+  test or dev tooling. Computed from `mining/cargo-prs.json` before validation:
+  - **Multi-module (span ≥ 2), 12 candidates:** PRs 16632, 16927, 17126, 17135, 17208, 17238,
+    17298, 17333, 17335, 17388, 17806, 17826.
+  - **Single-module, 28 candidates:** the other 28.
+  - Validation drops are taken out of their stratum. Nothing is moved between strata.
 - **Statement.** The linked issue's title and body as the user wrote them (from
   `mining/cargo-issues/`), followed by the acceptance tests as a diff, as in the `just` tasks.
   cargo's tests compare exact output, so without them both arms would mostly fail on wording.
@@ -279,40 +305,77 @@ project's own tests, on tasks picked by a rule before `lod` is looked at.
     conservative direction.
   - No other hints, and no edits by hand.
   - If an issue links several, use the first one the PR names.
-- **Arms.** Only the tools differ between the two arms:
+- **Arms.** Only the tools differ between A and B. B+ differs from B only in its system prompt:
   - **A:** `list_dir`, `read_file`, `grep`, `edit`, `write_file`, `cargo`.
   - **B:** A plus `lod_tree`, `lod_show`, `lod_callers` and `lod_path`, with a SCIP index of the
     task's parent commit.
+  - **B+ (exploratory):** B's tools and index. Its system prompt is B's plus this paragraph,
+    word for word:
+
+    > The `lod_*` tools answer questions about the code's structure from a call graph that
+    > rust-analyzer resolved: `lod_callers` lists the functions that can reach the one you are
+    > changing, `lod_path` shows how one function ends up calling another, `lod_show` gives a
+    > function's callers, callees and effects, and `lod_tree` gives a module's public items.
+    > They can save reading when you need to know where something is used or how a code path
+    > is reached, for example to check what else a change affects. They are optional.
+
   - The tool descriptions stay as committed in `bench/tools.py` at the commit that adds this
-    plan. Nothing tells the agent to prefer `lod`; whether it uses `lod` is part of the result.
+    plan. In A and B, nothing tells the agent to prefer `lod`, and whether it uses `lod` is part
+    of the result. B+ exists to tell "`lod` doesn't help when used" apart from "the agent doesn't
+    use it".
+  - The `just` system prompt in `bench/agent.py` names `just`. The cargo prompt is the same text
+    with "Cargo, the Rust package manager" in its place, as `SYSTEM_QUESTION` already does.
   - Arm C (map preloaded) is dropped. Arm R (whole repo in context) is dropped too: cargo's `src/`,
     about 105k lines, is around the 1M-token limit, with no room left for the work.
 - **Model and samples.**
   - Sonnet 5.5, effort `high`.
-  - 3 samples per task and arm, with A and B interleaved.
+  - 3 samples per task for A and B, and 1 for B+. All three arms are interleaved.
   - Same turn and token budgets as the `just` pilot.
-- **Budget gate.** Run the first 10 runs (5 tasks × A/B, 1 sample each), compute the cost per
-  run, and quote the total before running the rest. Stop if the quote is over $150.
-- **Primary measures, per arm.**
-  - Resolve rate (all F2P pass, no P2P broken).
+- **Budget gate.** Run the first 15 runs (5 tasks × A/B/B+, 1 sample each), compute the cost
+  per run, and quote the total before running the rest. If the quote is over $150, drop B+
+  first. Stop if A and B alone are still over $150.
+- **Full-suite check.** It runs after the agent is done and costs machine time, not tokens.
+  - A run that passes the local grade (every F2P test, every local P2P test) then runs the whole
+    `testsuite` binary. A failing test from the full P2P set is retried once on its own, as in
+    the `just` grading. If it still fails, it is a regression.
+  - Runs that fail the local grade are unresolved already and skip the full suite.
+  - If step 2 shows that full checks for all locally resolved runs would take more than 48 hours
+    of machine time, the full check is limited to every run of a subset of tasks. The subset is
+    drawn with a fixed seed before the first model run and is half of each stratum, rounded up.
+    The results say so, and the primary measure uses the full check only where it ran.
+- **Primary measures, per arm (A and B).**
+  - Resolve rate: all F2P pass, no local P2P broken, and no regression in the full-suite check.
   - Cost per resolved task: the sum of cost over all runs, divided by the resolved runs.
 - **Secondary measures.**
+  - Resolve rate by the local grade alone, so the full check's effect is visible.
+  - Regressions per arm: runs the full check failed, and the tests they broke.
   - Cost per run, turns and tokens by kind.
   - Source characters read.
   - Recall of gold files among read and edited files.
-  - How many B runs call `lod`, and which tools.
+  - How many B and B+ runs call `lod`, which tools, and how often.
+  - Everything above for B+, against A, as exploratory results.
 - **Analysis.**
   - Paired by task.
   - The resolve-rate difference B − A, with a bootstrap 95% interval over tasks.
   - The ratio of cost per resolved task, with a bootstrap over tasks.
+  - The same two measures within each stratum, single-module and multi-module. These are
+    exploratory: about 12 tasks cannot show a small effect.
+  - B+ − A and B+ − B, from B+'s single sample per task, without a decision rule.
   - Every run is reported. A run is rerun only if the harness failed: an API error, an
     infrastructure timeout, or a grading crash. Such reruns are listed.
+- **Expected precision.** The pool has about 35 valid tasks and 3 samples per arm. Suppose
+  resolve rates are near 50%. Then the 95% interval on B − A is about ±14 points wide, and only
+  a difference of about 20 points or more is likely to exclude zero. The result is reported as
+  an interval. "No evidence either way" is the most likely outcome unless the effect is large.
 - **Reading the result.**
   - **`lod` helps real work:** B's resolve rate is not lower than A's by more than one task in
     ten, and its cost per resolved task is lower, with the interval excluding 1.
   - **No evidence either way:** the intervals include no difference.
-  - Whether B helps more on tasks where it actually called `lod` is exploratory. It is reported
-    as such.
+  - **If B rarely calls `lod`:** the B − A result is about whether agents use `lod` unprompted.
+    B+ against A then gives the first hint of whether `lod` helps when it is used, at 1 sample
+    per task.
+  - Whether B helps more on tasks where it actually called `lod`, and on multi-module tasks, is
+    exploratory. It is reported as such.
 
 ### Steps, in order
 
@@ -329,23 +392,32 @@ project's own tests, on tasks picked by a rule before `lod` is looked at.
    - Time a cold `cargo test --test testsuite --no-run` and a rebuild after a one-line change in
      `src/`, and note peak memory.
    - Time one filtered test run (`cargo test --test testsuite <module>::`).
+   - Time one full `cargo test --test testsuite` run, and project the full-suite check: two runs
+     per task at validation, plus one per locally resolved run (assume half of all runs). This
+     decides whether the 48-hour subset rule applies.
    - Write the numbers into the README. They set `BENCH_JOBS` and the grading timeout.
 3. **Mining support for cargo.** `bench/mine.py` handles `just` only (the `tests/` layout, one
    test binary per file).
    - Add a cargo path: split patches as above, run the touched test modules through the
-     `testsuite` binary, and write `task.json`, `tests.json` and `statement.md`.
+     `testsuite` binary, run the full suite twice in the gold state for the full P2P set, and
+     write `task.json` (with its `stratum`), `tests.json` and `statement.md`.
    - Task ids are `fix-cargo-<PR>`.
    - Fill in missing issue texts with `python -m bench.cargo_prs issues`.
+   - Harness: a cargo system prompt, arm B+ (B's tools, plus the paragraph above), and the
+     full-suite check in `bench/grade.py`. Results record the local grade and the full check
+     separately.
 4. **Dependencies and indexes.**
    - `python -m bench prefetch` for the cargo parents, with the network as the harness user.
    - One SCIP index per distinct parent with `python -m bench scip --repo cargo --commit <parent>
      --out scip-cargo-<short>`, as the agent account, offline.
    - Then rerun `winagent/setup-dirs.ps1` (Windows).
 5. **Validate** every candidate, and record the drops.
-6. **Dry runs.** `scripted-oracle` must resolve every valid task, and `scripted-noop` none.
-7. **Freeze.** Commit the tasks, the validation log and the harness before the first model run.
-   Changes after that are bug fixes only, listed in the results.
-8. **Budget gate:** 10 runs, then the quote.
+6. **Dry runs.** `scripted-oracle` must resolve every valid task, including the full-suite
+   check, and `scripted-noop` none.
+7. **Freeze.** Commit the tasks, the validation log, the harness and, if the subset rule
+   applies, the drawn subset before the first model run. Changes after that are bug fixes only,
+   listed in the results.
+8. **Budget gate:** 15 runs, then the quote.
 9. **Main run, then write-up.** Results go in the README, with the runs in `runs/fix-cargo-sonnet55/`.
 
 ## Threats to validity

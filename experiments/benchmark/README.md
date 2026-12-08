@@ -52,8 +52,14 @@
 >
 > **Next: real work.** The question sets measure `lod` where it is strongest. The next
 > comparison fixes real cargo issues, graded by cargo's own tests, on tasks picked by a fixed rule
-> (`bench/cargo_prs.py`, pool in `mining/cargo-prs.json`). The plan, with what is fixed in
-> advance and the steps to run it on another machine, is in
+> (`bench/cargo_prs.py`, pool in `mining/cargo-prs.json`). It was amended before any task was
+> built:
+> - Locally resolved runs are checked against the whole testsuite, to catch regressions.
+> - An exploratory arm B+ tells the agent what the `lod` tools are for, because B never called
+>   `lod` on real work so far.
+> - The 12 candidates whose fix spans several modules form their own stratum.
+>
+> The plan, with what is fixed in advance and the steps to run it on another machine, is in
 > [DESIGN.md, "Real work on cargo"](DESIGN.md#real-work-on-cargo-plan-fixed-2026-12-08-before-any-task-is-built).
 
 [DESIGN.md](DESIGN.md) has the method and its reasons. This page covers how to run the
