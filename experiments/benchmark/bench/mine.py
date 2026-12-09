@@ -259,9 +259,11 @@ def cargo_test_modules(test_files: list[str]) -> list[str]:
 def validate_cargo(tid: str, worker: int = 0, log=print) -> dict:
     """F2P: tests of the touched modules that fail on parent + test patch (a build failure fails
     them all) and pass in both gold runs. P2P: the touched modules' other tests that pass before
-    and in both gold runs. Full P2P: every test that passes both full gold runs, minus F2P.
-    Dropped only for no F2P, an F2P or P2P test that differs between the gold runs, or no
-    offline build."""
+    and in both gold runs. Full P2P: every test that passes the full gold run, minus F2P and
+    flaky ones. The second gold run covers only the touched modules: cargo's whole suite takes
+    about 40 minutes, and a test that fails in the first run is not in P2P anyway, so a second
+    full run would only find tests that pass once by luck. Dropped only for no F2P, an F2P or
+    P2P test that differs between the gold runs, or no offline build."""
     d = TASKS / tid
     task = load_json(d / "task.json")
     target = TARGETS / f"target-cargo-{worker}"
@@ -286,16 +288,17 @@ def validate_cargo(tid: str, worker: int = 0, log=print) -> dict:
         f"{before.seconds:.0f}s", flush=True)
     apply_patch(ws, (d / "gold.patch").read_text(encoding="utf-8"))
     runs = []
-    for i in range(2):
-        g = run_suite(ws, target, test_bin=CARGO_SUITE, timeout=4 * 3600)
+    for i, flt in enumerate([None, mods]):
+        g = run_suite(ws, target, filters=flt, test_bin=CARGO_SUITE, timeout=4 * 3600)
         if not g.built:
             return _finish(d, task, "invalid", "gold state does not build", t0, log_tail=g.log_tail)
-        log(f"  {tid}: gold run {i + 1}: {len(g.passed())}/{len(g.results)} passed, {g.seconds:.0f}s", flush=True)
+        log(f"  {tid}: gold run {i + 1}{' (touched modules)' if flt else ''}: "
+            f"{len(g.passed())}/{len(g.results)} passed, {g.seconds:.0f}s", flush=True)
         runs.append(g)
     g1, g2 = runs
     in_mods = lambda t: any(t.startswith(m) for m in mods)
-    stable = g1.passed() & g2.passed()
-    flaky = sorted(g1.passed() ^ g2.passed())
+    stable = {t for t in g1.passed() if not in_mods(t)} | (g1.passed() & g2.passed())
+    flaky = sorted(t for t in g1.passed() ^ g2.passed() if in_mods(t))
     f2p = sorted(t for t in stable if in_mods(t) and before.results.get(t) != "ok")
     p2p = sorted(t for t in stable if in_mods(t) and before.results.get(t) == "ok")
     full = sorted(stable - set(f2p))
