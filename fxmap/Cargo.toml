@@ -7,7 +7,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/IyanRS/fxmap"
 
 [dependencies]
-syn = { version = "2", features = ["full", "visit", "extra-traits"] }
+syn = { version = "2", features = ["full", "visit", "visit-mut", "extra-traits"] }
 quote = "1"
 proc-macro2 = { version = "1", features = ["span-locations"] }
 prettyplease = "0.2"

@@ -1492,6 +1492,62 @@ mod tests {
     /// Without an index, a method call goes to the receiver's type's method when syntax says
     /// what the type is, and to every crate method of that name only when it does not.
     #[test]
+    fn features_leave_out_disabled_code() {
+        let dir = std::env::temp_dir().join(format!("fxmap-test-features-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]
+name = \"demo\"
+version = \"0.1.0\"
+").unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            r#"
+#[cfg(feature = "b")]
+mod debug;
+pub fn on(x: u8) {
+    #[cfg(feature = "b")]
+    std::fs::write("x", "").ok();
+    helper();
+    match x {
+        #[cfg(feature = "b")]
+        1 => { std::env::var("X").ok(); }
+        _ => {}
+    }
+}
+#[cfg(feature = "a")]
+fn helper() { std::fs::read("x").ok(); }
+#[cfg(feature = "b")]
+fn helper() { std::net::TcpStream::connect("h:1").ok(); }
+#[cfg(any(feature = "b", unix))]
+pub fn maybe() { std::process::Command::new("x").spawn().ok(); }
+#[cfg(all(feature = "b", unix))]
+pub fn never() {}
+#[cfg(not(feature = "a"))]
+pub fn not_a() {}
+pub struct S;
+impl S {
+    #[cfg(feature = "b")]
+    pub fn gone(&self) {}
+}
+"#,
+        )
+        .unwrap();
+        let feats: BTreeSet<String> = ["a".to_string()].into();
+        let mut k = crate::parse::load_crate_with(&dir, Some(&feats)).unwrap();
+        let all = crate::parse::load_crate(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        analyze(&mut k, &BTreeMap::new(), None, &Default::default());
+        assert_eq!(k.fns["crate::on"].effects.keys().collect::<Vec<_>>(), ["fs.read"]);
+        assert!(k.fns.contains_key("crate::maybe"));
+        for f in ["never", "not_a", "S::gone"] {
+            assert!(!k.fns.contains_key(&format!("crate::{f}")), "{f}");
+        }
+        assert!(!k.modules.contains_key("crate::debug") && k.warnings.is_empty(), "{:?}", k.warnings);
+        // Without features, nothing is left out.
+        assert!(all.fns.contains_key("crate::never") && all.fns.contains_key("crate::S::gone"));
+    }
+
+    #[test]
     fn receiver_types_pick_the_method() {
         let dir = std::env::temp_dir().join(format!("fxmap-test-recv-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("src")).unwrap();

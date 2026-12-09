@@ -9,11 +9,18 @@ use quote::ToTokens;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
+use syn::visit_mut::VisitMut;
 
 use crate::hash::hash_str;
 use crate::model::*;
 
 pub fn load_crate(root: &Path) -> Result<Crate, String> {
+    load_crate_with(root, None)
+}
+
+/// `load_crate`, leaving out code behind `#[cfg(feature = "..")]` for features not in
+/// `features` (a dependency, with the features cargo enables for it).
+pub fn load_crate_with(root: &Path, features: Option<&BTreeSet<String>>) -> Result<Crate, String> {
     // The library's root file: `[lib] path` in Cargo.toml if set, else src/lib.rs or src/main.rs.
     let lib_path = std::fs::read_to_string(root.join("Cargo.toml"))
         .ok()
@@ -25,9 +32,13 @@ pub fn load_crate(root: &Path) -> Result<Crate, String> {
         .find(|p| p.exists())
         .ok_or_else(|| format!("no src/lib.rs or src/main.rs in {}", root.display()))?;
     let src = entry.parent().unwrap_or(root).to_path_buf();
-    let file = parse_file(&entry)?;
+    let mut file = parse_file(&entry)?;
+    let features = features.map(|f| std::rc::Rc::new(f.clone()));
+    if let Some(f) = &features {
+        CfgFilter(f).visit_file_mut(&mut file);
+    }
     let mut k = Crate { root: root.to_path_buf(), modules: BTreeMap::new(), fns: BTreeMap::new(), warnings: vec![], test_lines: BTreeMap::new() };
-    let cx = ModCtx { path: "crate".into(), parent: None, file: entry, child_dir: src, inline: false, is_pub: true };
+    let cx = ModCtx { path: "crate".into(), parent: None, file: entry, child_dir: src, inline: false, is_pub: true, features };
     walk_module(&mut k, cx, &file.attrs, &file.items)?;
     Ok(k)
 }
@@ -44,6 +55,8 @@ struct ModCtx {
     child_dir: PathBuf,
     inline: bool,
     is_pub: bool,
+    /// The enabled features, when code behind others is left out.
+    features: Option<std::rc::Rc<BTreeSet<String>>>,
 }
 
 fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn::Item]) -> Result<(), String> {
@@ -189,7 +202,15 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
         let is_pub = is_pub_vis(&im.vis);
         let child_dir = cx.child_dir.join(&name);
         if let Some((_, items)) = &im.content {
-            let ccx = ModCtx { path: child_path, parent: Some(path.clone()), file: cx.file.clone(), child_dir, inline: true, is_pub };
+            let ccx = ModCtx {
+                path: child_path,
+                parent: Some(path.clone()),
+                file: cx.file.clone(),
+                child_dir,
+                inline: true,
+                is_pub,
+                features: cx.features.clone(),
+            };
             walk_module(k, ccx, &im.attrs, items)?;
         } else {
             let a = match path_attr(&im.attrs) {
@@ -207,7 +228,7 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
                 k.modules.get_mut(&path).unwrap().children.retain(|c| c != &child_path);
                 continue;
             };
-            let f = match parse_file(&file_path) {
+            let mut f = match parse_file(&file_path) {
                 Ok(f) => f,
                 Err(e) => {
                     k.warnings.push(e);
@@ -215,9 +236,20 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
                     continue;
                 }
             };
+            if let Some(feats) = &cx.features {
+                CfgFilter(feats).visit_file_mut(&mut f);
+            }
             let mut all_attrs = im.attrs.clone();
             all_attrs.extend(f.attrs.iter().cloned());
-            let ccx = ModCtx { path: child_path, parent: Some(path.clone()), file: file_path, child_dir, inline: false, is_pub };
+            let ccx = ModCtx {
+                path: child_path,
+                parent: Some(path.clone()),
+                file: file_path,
+                child_dir,
+                inline: false,
+                is_pub,
+                features: cx.features.clone(),
+            };
             walk_module(k, ccx, &all_attrs, &f.items)?;
         }
     }
@@ -985,6 +1017,161 @@ fn path_attr(attrs: &[syn::Attribute]) -> Option<String> {
 
 fn is_pub_vis(v: &syn::Visibility) -> bool {
     !matches!(v, syn::Visibility::Inherited)
+}
+
+/// What a `cfg` predicate is, knowing only the enabled features (and that tests are not
+/// built): None when it depends on anything else (`unix`, `debug_assertions`, ...).
+fn cfg_value(m: &syn::Meta, feats: &BTreeSet<String>) -> Option<bool> {
+    match m {
+        syn::Meta::NameValue(nv) if nv.path.is_ident("feature") => match &nv.value {
+            syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) => Some(feats.contains(&s.value())),
+            _ => None,
+        },
+        syn::Meta::Path(p) if p.is_ident("test") => Some(false),
+        syn::Meta::List(l) => {
+            let args = l.parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated).ok()?;
+            let vals: Vec<Option<bool>> = args.iter().map(|a| cfg_value(a, feats)).collect();
+            if l.path.is_ident("not") {
+                match vals[..] {
+                    [v] => v.map(|b| !b),
+                    _ => None,
+                }
+            } else if l.path.is_ident("all") {
+                if vals.contains(&Some(false)) {
+                    Some(false)
+                } else if vals.iter().all(|v| *v == Some(true)) {
+                    Some(true)
+                } else {
+                    None
+                }
+            } else if l.path.is_ident("any") {
+                if vals.contains(&Some(true)) {
+                    Some(true)
+                } else if vals.iter().all(|v| *v == Some(false)) {
+                    Some(false)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Whether a `#[cfg(..)]` among `attrs` is known to be false.
+fn cfg_off(attrs: &[syn::Attribute], feats: &BTreeSet<String>) -> bool {
+    attrs
+        .iter()
+        .any(|a| a.path().is_ident("cfg") && a.parse_args::<syn::Meta>().ok().and_then(|m| cfg_value(&m, feats)) == Some(false))
+}
+
+fn item_attrs(i: &syn::Item) -> &[syn::Attribute] {
+    use syn::Item::*;
+    match i {
+        Const(x) => &x.attrs,
+        Enum(x) => &x.attrs,
+        ExternCrate(x) => &x.attrs,
+        Fn(x) => &x.attrs,
+        ForeignMod(x) => &x.attrs,
+        Impl(x) => &x.attrs,
+        Macro(x) => &x.attrs,
+        Mod(x) => &x.attrs,
+        Static(x) => &x.attrs,
+        Struct(x) => &x.attrs,
+        Trait(x) => &x.attrs,
+        TraitAlias(x) => &x.attrs,
+        Type(x) => &x.attrs,
+        Union(x) => &x.attrs,
+        Use(x) => &x.attrs,
+        _ => &[],
+    }
+}
+
+fn expr_attrs(e: &syn::Expr) -> &[syn::Attribute] {
+    use syn::Expr::*;
+    match e {
+        Assign(x) => &x.attrs,
+        Block(x) => &x.attrs,
+        Call(x) => &x.attrs,
+        ForLoop(x) => &x.attrs,
+        If(x) => &x.attrs,
+        Loop(x) => &x.attrs,
+        Macro(x) => &x.attrs,
+        Match(x) => &x.attrs,
+        MethodCall(x) => &x.attrs,
+        Path(x) => &x.attrs,
+        Return(x) => &x.attrs,
+        Try(x) => &x.attrs,
+        Unsafe(x) => &x.attrs,
+        While(x) => &x.attrs,
+        _ => &[],
+    }
+}
+
+/// Removes what `#[cfg(feature = "..")]` turns off: items, impl and trait members, statements,
+/// `match` arms.
+struct CfgFilter<'a>(&'a BTreeSet<String>);
+
+impl syn::visit_mut::VisitMut for CfgFilter<'_> {
+    fn visit_file_mut(&mut self, f: &mut syn::File) {
+        f.items.retain(|i| !cfg_off(item_attrs(i), self.0));
+        syn::visit_mut::visit_file_mut(self, f);
+    }
+
+    fn visit_item_mod_mut(&mut self, m: &mut syn::ItemMod) {
+        if let Some((_, items)) = &mut m.content {
+            items.retain(|i| !cfg_off(item_attrs(i), self.0));
+        }
+        syn::visit_mut::visit_item_mod_mut(self, m);
+    }
+
+    fn visit_item_impl_mut(&mut self, i: &mut syn::ItemImpl) {
+        i.items.retain(|ii| {
+            let attrs: &[syn::Attribute] = match ii {
+                syn::ImplItem::Const(x) => &x.attrs,
+                syn::ImplItem::Fn(x) => &x.attrs,
+                syn::ImplItem::Type(x) => &x.attrs,
+                syn::ImplItem::Macro(x) => &x.attrs,
+                _ => &[],
+            };
+            !cfg_off(attrs, self.0)
+        });
+        syn::visit_mut::visit_item_impl_mut(self, i);
+    }
+
+    fn visit_item_trait_mut(&mut self, t: &mut syn::ItemTrait) {
+        t.items.retain(|ti| {
+            let attrs: &[syn::Attribute] = match ti {
+                syn::TraitItem::Const(x) => &x.attrs,
+                syn::TraitItem::Fn(x) => &x.attrs,
+                syn::TraitItem::Type(x) => &x.attrs,
+                syn::TraitItem::Macro(x) => &x.attrs,
+                _ => &[],
+            };
+            !cfg_off(attrs, self.0)
+        });
+        syn::visit_mut::visit_item_trait_mut(self, t);
+    }
+
+    fn visit_block_mut(&mut self, b: &mut syn::Block) {
+        b.stmts.retain(|s| {
+            let attrs: &[syn::Attribute] = match s {
+                syn::Stmt::Local(l) => &l.attrs,
+                syn::Stmt::Item(i) => item_attrs(i),
+                syn::Stmt::Expr(e, _) => expr_attrs(e),
+                syn::Stmt::Macro(m) => &m.attrs,
+            };
+            !cfg_off(attrs, self.0)
+        });
+        syn::visit_mut::visit_block_mut(self, b);
+    }
+
+    fn visit_expr_match_mut(&mut self, m: &mut syn::ExprMatch) {
+        m.arms.retain(|a| !cfg_off(&a.attrs, self.0));
+        syn::visit_mut::visit_expr_match_mut(self, m);
+    }
 }
 
 fn is_cfg_test(attrs: &[syn::Attribute]) -> bool {

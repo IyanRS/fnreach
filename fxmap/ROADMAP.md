@@ -26,6 +26,8 @@ have ideas worth taking.
    - ~~the cache keeps every old summary~~ *done*: summaries unused for 30 days are deleted (a
      read refreshes a file's time; another project's lockfile cannot be known);
    - method calls between crates resolve by name (no index for dependencies); check precision.
+   - *Done 2026-12-10*: dependencies are read with the features cargo builds them with (`cargo
+     metadata --all-features`, cached by the lockfile); code behind disabled features is left out.
      *Partly done 2026-12-09*: method calls without an index are resolved by the receiver's
      written type (README, "Method calls without an index"), in the crate and in the dependency
      summaries. On cargo's main crate, calls linked exactly as the index does go from 4019 to

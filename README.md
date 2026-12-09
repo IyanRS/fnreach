@@ -141,7 +141,20 @@ from cargo's source cache (`~/.cargo/registry/src`), bottom-up. The summaries ar
 crate version (`%LOCALAPPDATA%\fxmap\deps` or `~/.cache/fxmap/deps`). The first run on cargo's
 365 dependencies takes about 30 s, and later runs about 0.3 s more than without them. Binding
 crates (`*-sys`) are not read; built-in rules mark the C functions that move data (curl,
-libgit2). Add your own rules in `fxmap.toml`:
+libgit2).
+
+Each dependency is read with the features it is built with: code behind `#[cfg(feature = "..")]`
+for a feature that is off is left out (items, impl members, statements, `match` arms), and of
+two `cfg` variants of a module the enabled one is kept. The features come from `cargo metadata
+--offline --locked --all-features` (all of the workspace's own features on, so none of them can
+turn on code left out), cached until `Cargo.lock` or a workspace manifest changes. Other `cfg`
+predicates (`unix`, `windows`, `debug_assertions`) are not decided: both sides are kept. If cargo
+cannot read the workspace (a toolchain too old for its edition: set `RUSTUP_TOOLCHAIN`), fxmap
+warns and reads all code. On cargo this changes the effects of 46 of 3009 functions: a false
+`stderr` from `toml`'s debug tracing is gone, and `jiff`'s time zone code is now its real module
+instead of the disabled stub declared first.
+
+Add your own rules in `fxmap.toml`:
 
 ```toml
 [effects]   # path prefix = effect; the longest prefix wins
@@ -151,6 +164,7 @@ libgit2). Add your own rules in `fxmap.toml`:
 
 Switches:
 - `FXMAP_NO_REGISTRY=1` turns the dependency summaries off.
+- `FXMAP_NO_FEATURES=1` reads dependencies' code behind every feature.
 - `FXMAP_CACHE_DIR` moves their cache.
 - `FXMAP_NO_EFFECTS=1` gives a call graph without effects (the benchmark's baseline).
 
@@ -163,7 +177,7 @@ Each function is shown once per session. Install instructions are at the top of 
 
 | Piece | Where | Notes |
 |---|---|---|
-| Module tree, items, uses | `parse.rs` | `syn`; follows `mod x;` to files; skips `#[cfg(test)]` |
+| Module tree, items, uses | `parse.rs` | `syn`; follows `mod x;` to files; skips `#[cfg(test)]`, and in dependencies code behind disabled features |
 | Direct effects | `parse.rs`, `analyze.rs` | `println!`, `panic!`/`.unwrap()`, `unsafe`, and path rules for std and common crates (`std::fs::*`, `std::net`, `std::process`, ...) |
 | Call graph and effect fixpoint | `analyze.rs` | Paths resolve through `use`, `self`/`super`/`Self` and globs; method calls by the receiver's written type, by name, or exactly with a SCIP index |
 | Exact resolution | `scip.rs` | rust-analyzer's index: calls, trait implementations, declared types of receivers |

@@ -31,22 +31,128 @@ pub fn load(
 ) -> Extern {
     let mut done = BTreeSet::new();
     let mut ext = Extern::new();
+    let feats = features(&abs(lock_root), warnings);
     // Registry crates first: path dependencies (such as `cargo-util`) call into them too.
     if std::env::var_os("FXMAP_NO_REGISTRY").is_none() {
-        load_registry(&abs(lock_root), rules, &mut ext, warnings);
+        load_registry(&abs(lock_root), rules, &feats, &mut ext, warnings);
     }
     let index_root = abs(index_root);
     for dir in path_deps(&abs(root), warnings) {
-        load_dep(&dir, &index_root, rules, index, &mut done, &mut ext, warnings);
+        load_dep(&dir, &index_root, rules, index, &feats, &mut done, &mut ext, warnings);
     }
     ext
 }
 
+/// (name, version) -> the features cargo enables for that package.
+type Features = BTreeMap<(String, String), BTreeSet<String>>;
+
+/// The features each package of the workspace at `root` is built with, from `cargo metadata`
+/// with all the workspace's own features on (so no feature of the crate can turn on code left
+/// out here). Offline and `--locked`: no network, no change to `Cargo.lock`. Empty if cargo
+/// cannot say (then nothing is left out).
+fn features(root: &Path, warnings: &mut Vec<String>) -> Features {
+    let mut out = Features::new();
+    if std::env::var_os("FXMAP_NO_FEATURES").is_some() {
+        return out;
+    }
+    // Cached by the lockfile, and checked against every workspace manifest it was made from.
+    let lock = root.ancestors().map(|d| d.join("Cargo.lock")).find(|p| p.exists());
+    let file_hash = |p: &Path| std::fs::read(p).ok().map(|b| crate::hash::hash_str(&String::from_utf8_lossy(&b)));
+    let cache = cache_dir().zip(lock.as_deref().and_then(file_hash)).map(|(c, h)| {
+        c.join(format!("features-{}.json", crate::hash::hash_str(&format!("{SUMMARY_VERSION}|{}|{h}", root.display()))))
+    });
+    if let Some(hit) = cache.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+    {
+        let fresh = hit["manifests"]
+            .as_object()
+            .is_some_and(|m| m.iter().all(|(path, h)| file_hash(Path::new(path)).as_deref() == h.as_str()));
+        if fresh {
+            // Used now: `prune_cache` keeps it.
+            if let Some(f) = &cache {
+                let _ = std::fs::File::options().write(true).open(f).and_then(|h| h.set_modified(std::time::SystemTime::now()));
+            }
+            for e in hit["features"].as_array().into_iter().flatten() {
+                if let (Some(n), Some(v), Some(f)) = (e[0].as_str(), e[1].as_str(), e[2].as_array()) {
+                    out.insert((n.into(), v.into()), f.iter().filter_map(|x| x.as_str()).map(String::from).collect());
+                }
+            }
+            return out;
+        }
+    }
+    let run = std::process::Command::new("cargo")
+        .args(["metadata", "--format-version", "1", "--offline", "--locked", "--all-features", "--manifest-path"])
+        .arg(root.join("Cargo.toml"))
+        .output();
+    let meta = match run {
+        Ok(o) if o.status.success() => serde_json::from_slice::<serde_json::Value>(&o.stdout).ok(),
+        Ok(o) => {
+            let err = String::from_utf8_lossy(&o.stderr);
+            warnings.push(format!(
+                "deps: `cargo metadata` failed, so code behind disabled features is summarized too: {}",
+                err.lines().find(|l| l.starts_with("error")).unwrap_or(err.trim())
+            ));
+            None
+        }
+        Err(e) => {
+            warnings.push(format!("deps: cargo not run ({e}), so code behind disabled features is summarized too"));
+            None
+        }
+    };
+    let Some(meta) = meta else { return out };
+    let mut ids: BTreeMap<&str, (String, String)> = BTreeMap::new();
+    let mut manifests = serde_json::Map::new();
+    for p in meta["packages"].as_array().into_iter().flatten() {
+        if let (Some(id), Some(n), Some(v)) = (p["id"].as_str(), p["name"].as_str(), p["version"].as_str()) {
+            ids.insert(id, (n.to_string(), v.to_string()));
+        }
+        // The workspace's own packages (no registry source): their manifests set features.
+        if p["source"].is_null() {
+            if let Some(m) = p["manifest_path"].as_str() {
+                manifests.insert(m.to_string(), file_hash(Path::new(m)).unwrap_or_default().into());
+            }
+        }
+    }
+    for n in meta["resolve"]["nodes"].as_array().into_iter().flatten() {
+        let Some(key) = n["id"].as_str().and_then(|id| ids.get(id)) else { continue };
+        let f = n["features"].as_array().into_iter().flatten().filter_map(|f| f.as_str()).map(String::from).collect();
+        out.insert(key.clone(), f);
+    }
+    if let Some(f) = &cache {
+        if let Some(m) = root.join("Cargo.toml").to_str() {
+            manifests.insert(m.to_string(), file_hash(&root.join("Cargo.toml")).unwrap_or_default().into());
+        }
+        let features: Vec<serde_json::Value> =
+            out.iter().map(|((n, v), f)| serde_json::json!([n, v, f.iter().collect::<Vec<_>>()])).collect();
+        let _ = std::fs::create_dir_all(f.parent().unwrap());
+        let _ = std::fs::write(f, serde_json::json!({"manifests": manifests, "features": features}).to_string());
+    }
+    out
+}
+
+/// The features of the path dependency in `dir`: by its name and version, or by name alone
+/// when its version comes from the workspace (`version.workspace = true`) and the name is
+/// unique.
+fn dep_features<'a>(dir: &Path, feats: &'a Features) -> Option<&'a BTreeSet<String>> {
+    let t = read_toml(&dir.join("Cargo.toml"))?;
+    let p = t.get("package")?;
+    let name = p.get("name")?.as_str()?;
+    if let Some(v) = p.get("version").and_then(|v| v.as_str()) {
+        return feats.get(&(name.to_string(), v.to_string()));
+    }
+    let mut same = feats.iter().filter(|((n, _), _)| n == name);
+    match (same.next(), same.next()) {
+        (Some((_, f)), None) => Some(f),
+        _ => None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn load_dep(
     dir: &Path,
     index_root: &Path,
     rules: &BTreeMap<String, String>,
     index: Option<&scip::Index>,
+    feats: &Features,
     done: &mut BTreeSet<PathBuf>,
     ext: &mut Extern,
     warnings: &mut Vec<String>,
@@ -56,10 +162,11 @@ fn load_dep(
     }
     // Its own dependencies first, so calls from it into them are summarized too.
     for d in path_deps(dir, warnings) {
-        load_dep(&d, index_root, rules, index, done, ext, warnings);
+        load_dep(&d, index_root, rules, index, feats, done, ext, warnings);
     }
     let Some(name) = lib_name(dir) else { return };
-    let mut k = match parse::load_crate(dir) {
+    let enabled = dep_features(dir, feats);
+    let mut k = match parse::load_crate_with(dir, enabled) {
         Ok(k) => k,
         Err(e) => {
             warnings.push(format!("deps: {name} not read: {e}"));
@@ -196,7 +303,7 @@ fn skipped(name: &str) -> bool {
 }
 
 /// Summaries of the registry crates the crate at `root` depends on, transitively, into `ext`.
-fn load_registry(root: &Path, rules: &BTreeMap<String, String>, ext: &mut Extern, warnings: &mut Vec<String>) {
+fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features, ext: &mut Extern, warnings: &mut Vec<String>) {
     let Some(lock_path) = root.ancestors().map(|d| d.join("Cargo.lock")).find(|p| p.exists()) else { return };
     let Some(lock) = read_toml(&lock_path) else { return };
     let Some(pkgs) = lock.get("package").and_then(|p| p.as_array()) else { return };
@@ -287,7 +394,10 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, ext: &mut Extern
             continue;
         }
         let dep_keys: Vec<&str> = p.deps.iter().filter_map(|d| resolve(d)).filter_map(|j| keys.get(&j)).map(String::as_str).collect();
-        let key = crate::hash::hash_str(&format!("{}-{}|{rules_key}|{}", p.name, p.version, dep_keys.join(",")));
+        let enabled = feats.get(&(p.name.clone(), p.version.clone()));
+        // The features it is built with: another project may enable others.
+        let fkey = enabled.map(|f| f.iter().cloned().collect::<Vec<_>>().join(",")).unwrap_or_else(|| "*".into());
+        let key = crate::hash::hash_str(&format!("{}-{}|{rules_key}|{fkey}|{}", p.name, p.version, dep_keys.join(",")));
         keys.insert(i, key.clone());
         let file = cache.as_ref().map(|c| c.join(format!("{}-{}-{key}.json", p.name, p.version)));
         if let Some(fx) = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str::<Extern>(&t).ok()) {
@@ -300,7 +410,7 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, ext: &mut Extern
             continue;
         }
         let Some(name) = lib_name(&dir) else { continue };
-        let mut k = match parse::load_crate(&dir) {
+        let mut k = match parse::load_crate_with(&dir, enabled) {
             Ok(k) => k,
             Err(e) => {
                 warnings.push(format!("deps: {name} {} not read: {e}", p.version));
