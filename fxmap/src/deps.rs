@@ -1,0 +1,394 @@
+//! Path dependencies: crates of the same workspace that this one uses (helper crates such as
+//! cargo's `cargo-util`). fxmap reads and analyzes them the same way, with the same index, so a
+//! call into one carries the effects of what it does instead of relying on hand-written rules.
+//!
+//! Registry dependencies (crates.io) are read the same way from cargo's source cache, as
+//! `Cargo.lock` resolves them, dependencies first. There is no index for them, so their calls
+//! are resolved by name. Binding crates (`*-sys`, `windows*`, `libc`, ...) and proc macros are
+//! skipped: the effect rules name what matters in those. A registry crate's sources never change
+//! for a version, so its summary is cached under a key made of its version, the effect rules and
+//! its own dependencies' keys.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use crate::analyze::{self, Extern};
+use crate::check::witness;
+use crate::parse;
+use crate::scip;
+
+/// The summaries of every path dependency of the crate at `root`, transitively, keyed by
+/// the path a caller names (`cargo_util::paths::write`). `index_root` is the directory the
+/// index's paths are relative to. Problems (a dependency fxmap cannot read) become warnings.
+pub fn load(
+    root: &Path,
+    index_root: &Path,
+    rules: &BTreeMap<String, String>,
+    index: Option<&scip::Index>,
+    warnings: &mut Vec<String>,
+) -> Extern {
+    let mut done = BTreeSet::new();
+    let mut ext = Extern::new();
+    // Registry crates first: path dependencies (such as `cargo-util`) call into them too.
+    if std::env::var_os("FXMAP_NO_REGISTRY").is_none() {
+        load_registry(&abs(root), rules, &mut ext, warnings);
+    }
+    let index_root = abs(index_root);
+    for dir in path_deps(&abs(root), warnings) {
+        load_dep(&dir, &index_root, rules, index, &mut done, &mut ext, warnings);
+    }
+    ext
+}
+
+fn load_dep(
+    dir: &Path,
+    index_root: &Path,
+    rules: &BTreeMap<String, String>,
+    index: Option<&scip::Index>,
+    done: &mut BTreeSet<PathBuf>,
+    ext: &mut Extern,
+    warnings: &mut Vec<String>,
+) {
+    if !done.insert(dir.to_path_buf()) {
+        return;
+    }
+    // Its own dependencies first, so calls from it into them are summarized too.
+    for d in path_deps(dir, warnings) {
+        load_dep(&d, index_root, rules, index, done, ext, warnings);
+    }
+    let Some(name) = lib_name(dir) else { return };
+    let mut k = match parse::load_crate(dir) {
+        Ok(k) => k,
+        Err(e) => {
+            warnings.push(format!("deps: {name} not read: {e}"));
+            return;
+        }
+    };
+    // Show and match its files relative to where the index was made.
+    k.root = index_root.to_path_buf();
+    analyze::analyze(&mut k, rules, index, ext);
+    let prefix = format!("{name}::");
+    for (id, f) in &k.fns {
+        let Some(rest) = id.strip_prefix("crate::") else { continue };
+        let fx = f
+            .effects
+            .keys()
+            .map(|e| (e.clone(), witness(&k, id, e).replace("crate::", &prefix), f.unsure.contains(e)))
+            .collect();
+        ext.insert(format!("{prefix}{rest}"), fx);
+    }
+}
+
+/// The directories of the path dependencies in `dir/Cargo.toml` (normal and target-specific
+/// ones; not dev- or build-dependencies), including `workspace = true` ones with a path.
+fn path_deps(dir: &Path, warnings: &mut Vec<String>) -> Vec<PathBuf> {
+    let Some(manifest) = read_toml(&dir.join("Cargo.toml")) else { return vec![] };
+    let ws = workspace_root(dir);
+    let ws_deps = ws.as_ref().and_then(|w| {
+        let t = read_toml(&w.join("Cargo.toml"))?;
+        Some((w.clone(), t.get("workspace")?.get("dependencies")?.as_table()?.clone()))
+    });
+    let mut tables = vec![];
+    if let Some(t) = manifest.get("dependencies").and_then(|d| d.as_table()) {
+        tables.push(t.clone());
+    }
+    if let Some(targets) = manifest.get("target").and_then(|t| t.as_table()) {
+        for t in targets.values() {
+            if let Some(d) = t.get("dependencies").and_then(|d| d.as_table()) {
+                tables.push(d.clone());
+            }
+        }
+    }
+    let mut out = vec![];
+    for t in tables {
+        for (name, spec) in &t {
+            if let Some(p) = spec.get("path").and_then(|p| p.as_str()) {
+                out.push(abs(&dir.join(p)));
+            } else if spec.get("workspace").and_then(|w| w.as_bool()) == Some(true) {
+                if let Some((w, deps)) = &ws_deps {
+                    if let Some(p) = deps.get(name).and_then(|d| d.get("path")).and_then(|p| p.as_str()) {
+                        out.push(abs(&w.join(p)));
+                    }
+                }
+            }
+        }
+    }
+    out.retain(|d| {
+        let ok = d.join("Cargo.toml").exists();
+        if !ok {
+            warnings.push(format!("deps: no Cargo.toml in {}", d.display()));
+        }
+        ok
+    });
+    out
+}
+
+/// The nearest directory at or above `dir` whose Cargo.toml has a `[workspace]` table.
+fn workspace_root(dir: &Path) -> Option<PathBuf> {
+    dir.ancestors().find(|d| read_toml(&d.join("Cargo.toml")).is_some_and(|t| t.get("workspace").is_some())).map(Path::to_path_buf)
+}
+
+/// The library's crate name: `[lib] name`, or the package name with `-` as `_`.
+fn lib_name(dir: &Path) -> Option<String> {
+    let t = read_toml(&dir.join("Cargo.toml"))?;
+    if let Some(n) = t.get("lib").and_then(|l| l.get("name")).and_then(|n| n.as_str()) {
+        return Some(n.to_string());
+    }
+    Some(t.get("package")?.get("name")?.as_str()?.replace('-', "_"))
+}
+
+/// An absolute path with `.` and `..` resolved, without the `\\?\` prefix (which
+/// `canonicalize` adds and which would stop paths from matching the index's).
+fn abs(p: &Path) -> PathBuf {
+    let p = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn read_toml(p: &Path) -> Option<toml::Value> {
+    toml::from_str(&std::fs::read_to_string(p).ok()?).ok()
+}
+
+/// Bumped when what a summary holds or how it is made changes, so old cache files are not used.
+const SUMMARY_VERSION: &str = "2";
+
+struct LockPkg {
+    name: String,
+    version: String,
+    registry: bool,
+    deps: Vec<String>,
+}
+
+/// Binding and platform crates: huge, generated, and their effects are FFI calls that rules
+/// name better than an analysis of declarations can.
+fn skipped(name: &str) -> bool {
+    name.ends_with("-sys")
+        || name.ends_with("_sys")
+        || ["windows", "winapi", "objc2", "wasm-bindgen", "web-sys", "js-sys", "libc", "linux-raw-sys", "core-foundation"]
+            .iter()
+            .any(|p| name == *p || name.starts_with(&format!("{p}-")) || name.starts_with(&format!("{p}_")))
+        || name.starts_with("windows")
+}
+
+/// Summaries of the registry crates the crate at `root` depends on, transitively, into `ext`.
+fn load_registry(root: &Path, rules: &BTreeMap<String, String>, ext: &mut Extern, warnings: &mut Vec<String>) {
+    let Some(lock_path) = root.ancestors().map(|d| d.join("Cargo.lock")).find(|p| p.exists()) else { return };
+    let Some(lock) = read_toml(&lock_path) else { return };
+    let Some(pkgs) = lock.get("package").and_then(|p| p.as_array()) else { return };
+    let pkgs: Vec<LockPkg> = pkgs
+        .iter()
+        .filter_map(|p| {
+            Some(LockPkg {
+                name: p.get("name")?.as_str()?.to_string(),
+                version: p.get("version")?.as_str()?.to_string(),
+                registry: p.get("source").and_then(|s| s.as_str()).is_some_and(|s| s.starts_with("registry+")),
+                deps: p
+                    .get("dependencies")
+                    .and_then(|d| d.as_array())
+                    .map(|d| d.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default(),
+            })
+        })
+        .collect();
+    let mut by_name: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (i, p) in pkgs.iter().enumerate() {
+        by_name.entry(p.name.as_str()).or_default().push(i);
+    }
+    // A dependency entry is "name" (unique in the lock) or "name version [(source)]".
+    let resolve = |d: &str| -> Option<usize> {
+        let mut it = d.split(' ');
+        let name = it.next()?;
+        let cands = by_name.get(name)?;
+        match it.next() {
+            None => cands.first().copied(),
+            Some(v) => cands.iter().copied().find(|&i| pkgs[i].version == v),
+        }
+    };
+    let Some(root_name) = read_toml(&root.join("Cargo.toml"))
+        .and_then(|t| Some(t.get("package")?.get("name")?.as_str()?.to_string()))
+    else {
+        return;
+    };
+    let Some(start) = by_name.get(root_name.as_str()).and_then(|c| c.iter().copied().find(|&i| !pkgs[i].registry)) else { return };
+    let srcs = registry_src_dirs();
+    if srcs.is_empty() {
+        return;
+    }
+    let cache = cache_dir();
+    let rules_key = format!(
+        "{SUMMARY_VERSION}|{}|{}|{}",
+        env!("CARGO_PKG_VERSION"),
+        // The built-in rules too: a new one (an FFI boundary) changes every summary above it.
+        crate::analyze::RULES.iter().map(|(a, b)| format!("{a}={b}")).collect::<Vec<_>>().join(";"),
+        rules.iter().map(|(a, b)| format!("{a}={b}")).collect::<Vec<_>>().join(";")
+    );
+    let t0 = std::time::Instant::now();
+    let mut keys: BTreeMap<usize, String> = BTreeMap::new();
+    let (mut made, mut cached) = (0, 0);
+    let mut visiting = BTreeSet::new();
+    // Post-order: a crate after the crates it depends on.
+    fn visit(
+        i: usize,
+        pkgs: &[LockPkg],
+        resolve: &dyn Fn(&str) -> Option<usize>,
+        order: &mut Vec<usize>,
+        visiting: &mut BTreeSet<usize>,
+    ) {
+        if !visiting.insert(i) {
+            return;
+        }
+        for d in &pkgs[i].deps {
+            if let Some(j) = resolve(d) {
+                if !(pkgs[j].registry && skipped(&pkgs[j].name)) {
+                    visit(j, pkgs, resolve, order, visiting);
+                }
+            }
+        }
+        order.push(i);
+    }
+    let mut order = vec![];
+    visit(start, &pkgs, &resolve, &mut order, &mut visiting);
+    for i in order {
+        let p = &pkgs[i];
+        if !p.registry {
+            continue;
+        }
+        let Some(dir) = srcs.iter().map(|s| s.join(format!("{}-{}", p.name, p.version))).find(|d| d.join("Cargo.toml").exists()) else {
+            continue;
+        };
+        if read_toml(&dir.join("Cargo.toml"))
+            .is_some_and(|t| t.get("lib").and_then(|l| l.get("proc-macro")).and_then(|b| b.as_bool()) == Some(true))
+        {
+            continue;
+        }
+        let dep_keys: Vec<&str> = p.deps.iter().filter_map(|d| resolve(d)).filter_map(|j| keys.get(&j)).map(String::as_str).collect();
+        let key = crate::hash::hash_str(&format!("{}-{}|{rules_key}|{}", p.name, p.version, dep_keys.join(",")));
+        keys.insert(i, key.clone());
+        let file = cache.as_ref().map(|c| c.join(format!("{}-{}-{key}.json", p.name, p.version)));
+        if let Some(fx) = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str::<Extern>(&t).ok()) {
+            ext.extend(fx);
+            cached += 1;
+            continue;
+        }
+        let Some(name) = lib_name(&dir) else { continue };
+        let mut k = match parse::load_crate(&dir) {
+            Ok(k) => k,
+            Err(e) => {
+                warnings.push(format!("deps: {name} {} not read: {e}", p.version));
+                continue;
+            }
+        };
+        analyze::analyze(&mut k, rules, None, ext);
+        let prefix = format!("{name}::");
+        let mut fx = Extern::new();
+        for (id, f) in &k.fns {
+            let Some(rest) = id.strip_prefix("crate::") else { continue };
+            if f.effects.is_empty() {
+                continue;
+            }
+            let v = f
+                .effects
+                .keys()
+                .map(|e| (e.clone(), witness(&k, id, e).replace("crate::", &prefix), f.unsure.contains(e)))
+                .collect();
+            fx.insert(format!("{prefix}{rest}"), v);
+        }
+        export_aliases(&k, &prefix, &mut fx);
+        if let Some(f) = &file {
+            let _ = std::fs::create_dir_all(f.parent().unwrap());
+            let _ = std::fs::write(f, serde_json::to_string(&fx).unwrap_or_default());
+        }
+        ext.extend(fx);
+        made += 1;
+    }
+    if made > 0 {
+        warnings.push(format!(
+            "deps: summarized {made} registry crates in {:.1}s ({cached} from the cache{})",
+            t0.elapsed().as_secs_f64(),
+            cache.as_ref().map(|c| format!(", {}", c.display())).unwrap_or_default()
+        ));
+    }
+}
+
+/// cargo's unpacked registry sources: `$CARGO_HOME/registry/src/*`.
+fn registry_src_dirs() -> Vec<PathBuf> {
+    let home = std::env::var_os("CARGO_HOME").map(PathBuf::from).or_else(|| {
+        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(|h| PathBuf::from(h).join(".cargo"))
+    });
+    let Some(home) = home else { return vec![] };
+    std::fs::read_dir(home.join("registry").join("src"))
+        .map(|r| r.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir()).collect())
+        .unwrap_or_default()
+}
+
+/// Where dependency summaries are cached: `FXMAP_CACHE_DIR`, else the user's cache directory.
+fn cache_dir() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("FXMAP_CACHE_DIR") {
+        return Some(PathBuf::from(d).join("deps"));
+    }
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from))
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
+    Some(base.join("fxmap").join("deps"))
+}
+
+/// Other crates name a function by the path they import it from, which is often a re-export
+/// (`pub use connect::function::connect`). So the summary also holds every `use` alias of the
+/// crate whose target has a summary, chased through chains of re-exports.
+fn export_aliases(k: &crate::model::Crate, prefix: &str, fx: &mut Extern) {
+    let key = |abs: &[String]| -> Option<String> {
+        (abs.first().map(String::as_str) == Some("crate")).then(|| format!("{prefix}{}", abs[1..].join("::")))
+    };
+    let split = |m: &str| -> Vec<String> { m.split("::").map(str::to_string).collect() };
+    for _ in 0..6 {
+        let mut add: Vec<(String, Vec<(String, String, bool)>)> = vec![];
+        for (mpath, m) in &k.modules {
+            let here = split(mpath);
+            for (alias, segs) in &m.uses {
+                let Some(first) = segs.first() else { continue };
+                // The target as an absolute path in this crate, if it is one.
+                let abs: Vec<String> = match first.as_str() {
+                    "crate" => segs.clone(),
+                    "self" => here.iter().chain(&segs[1..]).cloned().collect(),
+                    "super" => {
+                        let mut base = here.clone();
+                        let mut rest = &segs[..];
+                        while rest.first().map(String::as_str) == Some("super") {
+                            base.pop();
+                            rest = &rest[1..];
+                        }
+                        base.into_iter().chain(rest.iter().cloned()).collect()
+                    }
+                    // `use function::connect`: relative to this module when it names a child.
+                    _ if k.modules.contains_key(&format!("{mpath}::{first}")) => here.iter().chain(segs).cloned().collect(),
+                    _ => continue,
+                };
+                let (Some(t), Some(a)) = (key(&abs), key(&here.iter().cloned().chain([alias.clone()]).collect::<Vec<_>>())) else {
+                    continue;
+                };
+                // A module and the function it re-exports often share a name (`mod connect;
+                // pub use connect::connect`): the alias then also stands for `t::name`.
+                let found = fx.get(&t).or_else(|| fx.get(&format!("{t}::{}", abs.last().unwrap())));
+                if let Some(v) = found {
+                    if !fx.contains_key(&a) {
+                        add.push((a, v.clone()));
+                    }
+                }
+            }
+        }
+        if add.is_empty() {
+            break;
+        }
+        fx.extend(add);
+    }
+}

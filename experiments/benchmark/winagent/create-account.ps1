@@ -25,7 +25,7 @@ public static class LodCred {
 }
 "@
 
-Write-Host "Setting up the '$name' account for the lod benchmark." -ForegroundColor Cyan
+Write-Host "Setting up the '$name' account for the fxmap benchmark." -ForegroundColor Cyan
 if (Get-LocalUser -Name $name -ErrorAction SilentlyContinue) {
     Write-Host "The account already exists; only the password store and firewall rule are refreshed."
 }
@@ -47,7 +47,7 @@ try {
         Set-LocalUser -Name $name -Password $p1
     } else {
         New-LocalUser -Name $name -Password $p1 -PasswordNeverExpires -UserMayNotChangePassword `
-            -Description "lod benchmark builds and tests" | Out-Null   # at most 48 characters
+            -Description "fxmap benchmark builds and tests" | Out-Null   # at most 48 characters
         Add-LocalGroupMember -SID "S-1-5-32-545" -Member $name   # Users (standard, not admin)
     }
     Write-Host "ok    account $name (standard user)" -ForegroundColor Green
@@ -64,7 +64,7 @@ $ptr = [Runtime.InteropServices.Marshal]::SecureStringToGlobalAllocUnicode($p1)
 try {
     $c = New-Object LodCred+CREDENTIAL
     $c.Type = 1; $c.Persist = 2; $c.TargetName = "lodbench-agent"; $c.UserName = $name
-    $c.Comment = "Password of the lodagent account (lod benchmark harness)"
+    $c.Comment = "Password of the lodagent account (fxmap benchmark harness)"
     $c.CredentialBlob = $ptr; $c.CredentialBlobSize = $p1.Length * 2
     if ([LodCred]::CredWrite([ref]$c, 0)) { Write-Host "ok    password stored in Credential Manager (lodbench-agent)" -ForegroundColor Green }
     else { Write-Host "FAIL  storing the password: error $([Runtime.InteropServices.Marshal]::GetLastWin32Error())" -ForegroundColor Red }

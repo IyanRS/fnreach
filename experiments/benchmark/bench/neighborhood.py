@@ -32,7 +32,7 @@ import subprocess
 from collections import defaultdict
 from pathlib import Path
 
-from .common import BENCH, LOD, ROOT
+from .common import BENCH, FXMAP, ROOT
 
 CARGO = ROOT / "repos" / "cargo"
 SCRATCH = BENCH / "work" / "neighborhood"
@@ -54,7 +54,7 @@ def checkout(commit: str) -> Path:
 
 
 def lod_json(ws: Path, *args: str):
-    r = subprocess.run([str(LOD), "--root", str(ws), *args], capture_output=True, text=True,
+    r = subprocess.run([str(FXMAP), "--root", str(ws), *args], capture_output=True, text=True,
                        encoding="utf-8", errors="replace")
     return json.loads(r.stdout)
 

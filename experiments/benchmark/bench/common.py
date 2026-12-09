@@ -19,8 +19,8 @@ TASKS = BENCH / "tasks"                                 # committed: task.json +
 # scratch: workspaces, target dirs. In the sandbox it is a dir shared with the agent user.
 WORK = Path(os.environ["BENCH_WORK"]) if os.environ.get("BENCH_WORK") else BENCH / "work"
 RUNS = BENCH / "runs"                                   # run logs and results
-LOD = (Path(os.environ["BENCH_LOD"]) if os.environ.get("BENCH_LOD")
-       else ROOT / "target" / "release" / ("lod.exe" if os.name == "nt" else "lod"))
+FXMAP = (Path(os.environ["BENCH_FXMAP"]) if os.environ.get("BENCH_FXMAP")
+       else ROOT / "target" / "release" / ("fxmap.exe" if os.name == "nt" else "fxmap"))
 CARGO_HOME_BIN = (Path(shutil.which("cargo")).parent if os.name != "nt" and shutil.which("cargo")
                   else Path.home() / ".cargo" / "bin")
 # Windows resolves the program from the parent's PATH, not the env we pass, so use a full path.
@@ -37,7 +37,7 @@ def sh(args: list[str], cwd: Path | None = None, env: dict | None = None, timeou
     return p
 
 
-# Sandbox (see sandbox/README.md): code the model can influence (cargo, tests, lod) runs as this
+# Sandbox (see sandbox/README.md): code the model can influence (cargo, tests, fxmap) runs as this
 # user, which has no sudo, no network and no access to the harness user's files.
 RUN_AS = os.environ.get("BENCH_RUN_AS") or None
 AGENT_CARGO_HOME = os.environ.get("BENCH_AGENT_CARGO_HOME") or None
@@ -49,7 +49,7 @@ if RUN_AS and not WIN_AGENT:
 AGENT_ROOT = Path(os.environ.get("BENCH_AGENT_ROOT", r"C:\lodbench"))
 if WIN_AGENT:
     WORK = Path(os.environ.get("BENCH_WORK") or AGENT_ROOT / "work")
-    LOD = Path(os.environ.get("BENCH_LOD") or AGENT_ROOT / "bin" / "lod.exe")
+    FXMAP = Path(os.environ.get("BENCH_FXMAP") or AGENT_ROOT / "bin" / "fxmap.exe")
     AGENT_CARGO_HOME = AGENT_CARGO_HOME or str(AGENT_ROOT / "cargo")
 AGENT_CARGO = AGENT_ROOT / "toolchain" / "bin" / "cargo.exe"   # a plain toolchain copy, no rustup
 

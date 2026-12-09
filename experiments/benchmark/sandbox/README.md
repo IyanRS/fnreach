@@ -29,7 +29,7 @@ wsl --terminate Ubuntu-24.04
 ```
 
 `setup.sh` installs packages and Rust, creates the users, copies the project into
-`/home/bench/Rust-experiment`, builds `lod`, fetches dependencies, and writes the firewall and
+`/home/bench/Rust-experiment`, builds `fxmap`, fetches dependencies, and writes the firewall and
 `wsl.conf`. After `--terminate`, the distro restarts without Windows drives.
 
 Then check the isolation. Every line must say `ok`:

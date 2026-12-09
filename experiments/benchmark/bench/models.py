@@ -206,7 +206,9 @@ class LocalModel:
             self.last_prompt = 0          # a new run
         # Allow a small dip: chat templates render the latest turn slightly differently (seen:
         # 7 tokens). The truncations seen cut thousands (31,800 -> 16,334).
-        if prompt and prompt < self.last_prompt - max(256, self.last_prompt // 50):
+        # A turn sent without tools (the forced answer) drops the tool definitions, so its prompt
+        # is legitimately shorter: no check then.
+        if tools and prompt and prompt < self.last_prompt - max(256, self.last_prompt // 50):
             raise ContextLimit(f"the server truncated the conversation: the prompt was {prompt} "
                                f"tokens after {self.last_prompt}")
         self.last_prompt = max(self.last_prompt, prompt)
@@ -291,7 +293,7 @@ def oracle_steps(task_dir: Path, ws: Path, arm: str) -> list:
     steps: list = [[("list_dir", {"path": "src"})],
                    [("grep", {"pattern": task["title"].split()[0], "path": "src", "glob": "*.rs"})]]
     if arm in ("B", "B+", "C"):
-        steps.append([("lod_tree", {"depth": 1}), ("lod_show", {"node": "crate"})])
+        steps.append([("fxmap_tree", {"depth": 1}), ("fxmap_show", {"node": "crate"})])
     steps.append([("read_file", {"path": f, "end_line": 40}) for f in changed if (ws / f).exists()])
     steps.append([("write_file", {"path": f, "content": c}) for f, c in after.items()])
     steps.append([("cargo", {"args": ["build"]})])

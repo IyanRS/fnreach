@@ -1,5 +1,8 @@
 # Agent benchmark: phase 0 (build)
 
+> **Name.** `fxmap` was called `lod` until 2026-12-09. Runs before then show the old names
+> (`lod_show`, `lod.toml`); see the amendment "The rename to fxmap" in [DESIGN.md](DESIGN.md).
+
 > **Runs natively on Windows (2026-12-08).** The WSL2 sandbox (`sandbox/`) crashed the
 > development PC twice under load (bug check `HYPERVISOR_ERROR`): do not run it, or any VM, on
 > that machine. Instead the model's builds and tests run as a separate standard Windows account
@@ -8,57 +11,66 @@
 > `runs/pilot-sonnet55` (Sonnet 5.5, arms A/B/C, $3.38). Effect questions (`tasks/q-*`,
 > `kind: "question"`: true/false per function, graded against `answers` in `task.json`, no
 > build): `runs/effects-sonnet55` (arms A/B, A 6/6 perfect, B 5/6, $1.04) and
-> `runs/effects-haiku55` (A 9/10, B 10/10, $1.10). Neither shows a gain from `lod`.
+> `runs/effects-haiku55` (A 9/10, B 10/10, $1.10). Neither shows a gain from `fxmap`.
 > On a large crate it does: `tasks/q-cargo-*` ask the same kind of questions about cargo
-> (105k lines; `repo`, `scip` and `lod.toml` in `task.json`/the task folder; index made with
+> (105k lines; `repo`, `scip` and `fxmap.toml` in `task.json`/the task folder; index made with
 > `python -m bench scip --repo cargo --commit ... --out scip-cargo`). `runs/cargo-sonnet55`
 > (Sonnet 5.5, 3 samples): both arms 6/6 perfect, but A averaged 29 turns, 800k input tokens
 > and $0.27 a run, B 4 turns, 51k tokens and $0.064 (4.2x cheaper). B answered from 12
-> `lod_show` calls and rarely checked the source, so its accuracy is lod's: lod with the index
+> `fxmap_show` calls and rarely checked the source, so its accuracy is fxmap's: fxmap with the index
 > gets all 24 items right, after a fix (trait default methods were missing from the graph)
 > found while checking the answers.
 > `tasks/qb-cargo-*` is a blind set: 23 items written by an agent that read only the source
-> (no lod), every answer re-derived independently by a second agent (full agreement), lod run
-> only after the key was final. lod gets 16/23 (fs.write 2/8: read-only opens counted as writes,
+> (no fxmap), every answer re-derived independently by a second agent (full agreement), fxmap run
+> only after the key was final. fxmap gets 16/23 (fs.write 2/8: read-only opens counted as writes,
 > writes through cargo-util and a `Drop` impl missed). `runs/blind-sonnet55` (3 samples): A 9/9
-> perfect, $0.153 and 14 turns a run; B 8/9, $0.071 and 6 turns. B checked the source where lod
-> looked doubtful and overrode lod in 20 of the 21 cases where lod was wrong; once it copied a
+> perfect, $0.153 and 14 turns a run; B 8/9, $0.071 and 6 turns. B checked the source where fxmap
+> looked doubtful and overrode fxmap in 20 of the 21 cases where fxmap was wrong; once it copied a
 > false positive (`GitSource::download`) without reading the code.
 > `tasks/loc-cargo-*` are 11 file-localization tasks from merged cargo PRs (`kind: "localize"`:
 > the statement is the issue text, the agent names up to 5 files, resolved when every gold
 > source file is named; each task has its own SCIP index of the PR's parent commit).
 > `runs/loc-sonnet55` (3 samples): A 26/33, $0.035 and 4.8 turns a run; B 26/33, $0.043 and
-> 5.1 turns. B never called lod: the issues name error messages, flags and config keys, and
+> 5.1 turns. B never called fxmap: the issues name error messages, flags and config keys, and
 > grep finds those in one or two calls. The misses are the same in both arms: 17238 and 17556
 > every time (a second gold file the issue text does not point at), 17503 once each.
-> Localization from issue text does not need lod.
-> lod was then fixed for the causes of its blind-set errors: it reads the workspace's helper
+> Localization from issue text does not need fxmap.
+> fxmap was then fixed for the causes of its blind-set errors: it reads the workspace's helper
 > crates (path dependencies) with the same index, `OpenOptions` counts as a write only with a
 > write mode, effects reached only through dynamic dispatch or a `Drop` impl are marked `?`
 > (possible), and literal `bool` arguments prune effects the callee has only under that flag.
 > On the questions above it now gets 46/47 (the blind set was seen while fixing, so this is
 > not a fair test). `tasks/qb2-cargo-*` is a second blind set made the same way after the
-> fixes (24 items, 24/24 agreement between writer and verifier): old lod 22/24, new lod 23/24
+> fixes (24 items, 24/24 agreement between writer and verifier): old fxmap 22/24, new fxmap 23/24
 > (it misses a call through a closure stored in a field). `runs/blind2-sonnet55` (3 samples,
-> new lod; the old binary is kept as `C:\lodbench\bin\lod-2a27896.exe`): A 9/9 perfect,
+> new fxmap; the old binary is kept as `C:\lodbench\bin\lod-2a27896.exe`): A 9/9 perfect,
 > $0.081 and 7.6 turns a run; B 9/9, $0.051 and 4.1 turns, 1.6x cheaper and 3.6x less source
-> read. B answered the item lod misses correctly in all 3 runs (it recognized the boxed
+> read. B answered the item fxmap misses correctly in all 3 runs (it recognized the boxed
 > closure as the unit of work that runs rustc).
-> Arms B and C now also have `lod_callers` (who calls a function, upward with call sites, then
-> every transitive caller by module) and `lod_path` (a shortest call chain between two
+> Arms B and C now also have `fxmap_callers` (who calls a function, upward with call sites, then
+> every transitive caller by module) and `fxmap_path` (a shortest call chain between two
 > functions or modules). The runs above predate them; the binary they used is kept as
 > `C:\lodbench\bin\lod-06a4893.exe` (same `tree` and `show` output, apart from `show`
 > accepting a unique tail of a path).
 >
-> **Next: real work.** The question sets measure `lod` where it is strongest. The next
+> **Small models, 2026-12-09.** `runs/qmix-qwen35-9b-c64k` (Qwen 3.5 9B in LM Studio, 64k
+> context) and `runs/qmix-haiku55` (Haiku 5.5): 3 cargo question tasks (`q-cargo-process`,
+> `qb-cargo-net`, `qb2-cargo-fswrite`), 2 samples, arms A, L (fxmap inside read and grep), T (L
+> plus a paragraph on when to trust fxmap) and T2 (T with other words for uncertain answers).
+> 9B, mean share of items right: A 0.33 (45 turns a run), L 0.60 (25), T 0.96 (4), T2 0.96 (25).
+> Haiku, runs with every item right: A 5/6 ($0.71 in all, 22 turns a run), L 6/6 ($0.24, 10),
+> T 6/6 ($0.05, 7), T2 6/6 ($0.06, 7). Exploratory: few tasks, and `qb-cargo-*` was seen while
+> fixing fxmap.
+>
+> **Next: real work.** The question sets measure `fxmap` where it is strongest. The next
 > comparison fixes real cargo issues, graded by cargo's own tests, on tasks picked by a fixed rule
 > (`bench/cargo_prs.py`, pool in `mining/cargo-prs.json`). It was amended before any task was
 > built:
 > - Locally resolved runs are checked against the whole testsuite, to catch regressions.
-> - An exploratory arm B+ tells the agent what the `lod` tools are for, because B never called
->   `lod` on real work so far.
-> - `lod show` is compact by default (one line per effect, at most 8 callers and callees).
-> - An exploratory arm H has no `lod` tools: each read of a `.rs` file ends with `lod`'s facts
+> - An exploratory arm B+ tells the agent what the `fxmap` tools are for, because B never called
+>   `fxmap` on real work so far.
+> - `fxmap show` is compact by default (one line per effect, at most 8 callers and callees).
+> - An exploratory arm H has no `fxmap` tools: each read of a `.rs` file ends with `fxmap`'s facts
 >   about the functions in the lines read.
 > - The 12 candidates whose fix spans several modules form their own stratum.
 >
@@ -84,7 +96,7 @@ phase 0 pieces.
 ## Setup
 
 The subject repository is not part of this repo (`repos/` is gitignored). Clone it once from the
-project root, and build `lod`:
+project root, and build `fxmap`:
 
 ```
 git clone https://github.com/casey/just repos/just
@@ -112,8 +124,10 @@ Real-model runs (`--model claude-opus-5-5`, `claude-sonnet-5-5` or `claude-haiku
 start unless `BENCH_SANDBOXED=1` is set. The agent's `cargo` calls compile and run code it wrote
 (build scripts, and tests that execute justfiles), so they run in the WSL2 sandbox described in
 [sandbox/README.md](sandbox/README.md). There, the harness runs as `bench`, and every cargo and
-`lod` process runs as `agent`, which has no network, no sudo and no access to the API key
+`fxmap` process runs as `agent`, which has no network, no sudo and no access to the API key
 (`BENCH_RUN_AS`). Credentials come from `ant auth login` or `ANTHROPIC_API_KEY`, as `bench`.
+API models need Anthropic's Python SDK in the harness's Python (`python -m pip install anthropic`);
+local models and the scripted dry runs don't.
 
 ### Local models
 
@@ -134,7 +148,7 @@ python -m bench run --out q-local --model local:qwen3.5-9b --arms A,B --ids q-ca
   (LM Studio does).
 - **Context limit.** History is never compacted. When a request no longer fits the model's
   context, the run ends with the outcome `context_limit` and counts as unresolved. This outcome
-  is the measure of whether `lod` lets a small-context model finish what plain reading can't.
+  is the measure of whether `fxmap` lets a small-context model finish what plain reading can't.
 - **Output limits.** Below 200k tokens of context, tool results are capped in proportion to it,
   in every arm: a result at 5% of the context (4 characters a token), a read at that many
   characters / 40 lines, grep at / 100 matches, and the tool results of one turn at three

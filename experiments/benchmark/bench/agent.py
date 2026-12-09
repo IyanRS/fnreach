@@ -32,7 +32,16 @@ cargo). Answer the user's question about the code accurately. You work alone: no
 answer questions. When you are done, reply with your answer in the requested format and stop \
 calling tools."""
 
+# Question and localization tasks, every arm: one note when the run nears a limit, and one last
+# turn without tools if it hits one (a small model otherwise reads until the budget ends).
+WRAP_NOTE = ("(Note: {why}. If you can answer from what you have read, give your answer now in the "
+             "requested format; otherwise make only the reads you still need.)")
+FINAL_ASK = ("You have reached the limit of this task, so you cannot call tools any more. Reply now "
+             "with your best answer from what you have read, in the requested format.")
+
 BUDGET = {"max_turns": 80, "max_input_tokens": 3_000_000, "max_seconds": 45 * 60}
+# Localization asks for a file list, not a fix: half the turns and time.
+LOC_BUDGET = {"max_turns": 40, "max_seconds": 25 * 60}
 
 # Added to the system prompt of every arm when the limits are scaled to a small context.
 CONTEXT_NOTE = """\
@@ -41,6 +50,16 @@ tool result stays in it until you finish, and if the context fills up, the task 
 answer. A tool result is cut to {out:,} characters, a file read to {lines} lines, and the tool \
 results of one turn together to {turn:,} characters."""
 
+
+
+def fxmap_build() -> str | None:
+    """The first 12 hex digits of the fxmap binary's SHA-256: which fxmap a run used."""
+    import hashlib
+    from .common import FXMAP
+    try:
+        return hashlib.sha256(Path(FXMAP).read_bytes()).hexdigest()[:12]
+    except OSError:
+        return None
 
 def grade_answer(task: dict, text: str) -> dict:
     """Question tasks: the last ```json block of the final reply, scored item by item."""
@@ -88,16 +107,17 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
             budget: dict | None = None, keep_workspace: bool = False) -> dict:
     """`make_model(ws, task_dir, arm)` returns the model for this run (scripted models need the
     workspace; API models ignore it)."""
-    budget = {**BUDGET, **(budget or {})}
     task_dir = Path(__file__).resolve().parent.parent / "tasks" / task_id
     task = load_json(task_dir / "task.json")
+    budget = {**BUDGET, **(LOC_BUDGET if task.get("kind") == "localize" else {}), **(budget or {})}
     run_id = f"{task_id}.{arm}.{sample}"
     kill_agent_processes()
     ws = make_workspace(task["parent"], WORK / f"ws-{worker}", task["repo"].split("/")[-1])
-    if (task_dir / "lod.toml").exists():
-        # Project effect rules for lod (e.g. which helper-crate calls start a process). Every arm
+    spec = next((task_dir / n for n in ("fxmap.toml", "lod.toml") if (task_dir / n).exists()), None)
+    if spec:
+        # Project effect rules for fxmap (e.g. which helper-crate calls start a process). Every arm
         # gets the file so the workspaces only differ in the tools.
-        shutil.copyfile(task_dir / "lod.toml", ws / "lod.toml")
+        shutil.copyfile(spec, ws / "fxmap.toml")
     # A rust-analyzer index of the parent commit (made with `python -m bench scip`), under WORK.
     scip = WORK / task["scip"] if task.get("scip") else None
     if scip and not scip.exists():
@@ -132,6 +152,10 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
                                               lines=limits.read_lines, turn=limits.turn_out)
     system += "\n\n" + pre if pre else ""
     tools = arm_tools(arm, scip is not None, limits)
+    if task.get("kind") == "localize":
+        # Nothing to change: without the editing tools a run spends no turns on edits.
+        tools = [t for t in tools if t["name"] not in ("edit", "write_file")]
+        box.names = {t["name"] for t in tools}
     statement = (task_dir / "statement.md").read_text(encoding="utf-8")
     messages: list = [{"role": "user", "content": statement}]
 
@@ -152,6 +176,7 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
     outcome = "turn_limit"
     turn = None
     turns = 0
+    warned = None   # the turn a wrap-up note was added (question tasks)
     for turns in range(1, budget["max_turns"] + 1):
         if total.total_input() > budget["max_input_tokens"]:
             outcome = "token_limit"
@@ -210,7 +235,34 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
             # max_tokens without a tool call: let the model continue
             messages.append({"role": "user", "content": "(Your previous reply hit the output limit. Continue.)"})
         else:
+            note = None
+            if question and not warned:
+                ctx = getattr(model, "context_tokens", None)
+                left = budget["max_turns"] - turns
+                if ctx and turn.usage.total_input() > 0.7 * ctx:
+                    note = WRAP_NOTE.format(why=f"{turn.usage.total_input() * 100 // ctx}% of your context is used")
+                elif left <= 8:
+                    note = WRAP_NOTE.format(why=f"you have {left} turns left")
+                elif time.time() - t0 > 0.75 * budget["max_seconds"]:
+                    note = WRAP_NOTE.format(why="most of your time is used")
+            if note:
+                warned = turns
+                results = results + [{"type": "text", "text": note}]
             messages.append({"role": "user", "content": results})
+    forced = False
+    if question and outcome in ("turn_limit", "time_limit", "token_limit"):
+        # Same for every arm: a run that hit a limit gets one turn without tools to answer from
+        # what it has read, so the score measures what it found, not whether it knew to stop.
+        messages.append({"role": "user", "content": FINAL_ASK})
+        try:
+            turn = model.turn(system, [], messages)
+            total.add(turn.usage)
+            forced = True
+            log.write(json.dumps({"kind": "turn", "turn": turns + 1, "forced_answer": True,
+                                  "stop_reason": turn.stop_reason, "usage": asdict(turn.usage),
+                                  "blocks": turn.blocks, "raw": turn.raw}, default=str) + "\n")
+        except ContextLimit as e:
+            log.write(json.dumps({"kind": "context_limit", "turn": turns + 1, "error": str(e)}) + "\n")
     agent_seconds = time.time() - t0
 
     patch = agent_patch(ws)
@@ -228,7 +280,7 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
         "run": run_id, "task": task_id, "arm": arm, "sample": sample, "model": model.model,
         "effort": getattr(model, "effort", None), "context_tokens": getattr(model, "context_tokens", None),
         "stratum": task["stratum"],
-        "outcome": outcome, "resolved": g["resolved"], "built": g.get("built"),
+        "outcome": outcome, "forced_answer": forced, "wrap_note_turn": warned, "resolved": g["resolved"], "built": g.get("built"),
         "f2p_passed": g.get("f2p_passed"), "f2p_total": g.get("f2p_total"), "p2p_failed": g.get("p2p_failed"),
         "p2p_failed_names": g.get("p2p_failed_names", []),
         "turns": turns, "tool_calls": calls,
@@ -239,7 +291,7 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
         "gold_recall": round(len(hit) / len(gold), 3) if gold else None,
         "gold_precision": round(len(hit) / len(edited_src), 3) if edited_src else None,
         "first_gold_read_turn": first_gold_read,
-        "grade_error": g.get("grade_error"), "limits": limits.as_dict(),
+        "grade_error": g.get("grade_error"), "limits": limits.as_dict(), "fxmap_build": fxmap_build(),
     }
     if task.get("kind") == "question":
         result.update(score=g["score"], answers=g["answers"], wrong=g["wrong"])

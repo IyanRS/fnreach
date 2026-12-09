@@ -1,7 +1,7 @@
 """The agent's tools, per arm, and their sandboxed implementations.
 
 Every path is relative to the workspace root and may not leave it. Outputs are capped the same
-way in every arm. The lod tools re-analyze the working tree on every call, so they see the
+way in every arm. The fxmap tools re-analyze the working tree on every call, so they see the
 agent's own edits.
 """
 from __future__ import annotations
@@ -14,7 +14,7 @@ import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from .common import CARGO, LOD, RUN_AS, cargo_env, run_code
+from .common import CARGO, FXMAP, RUN_AS, WIN_AGENT, WORK, cargo_env, run_code
 
 MAX_OUT = 30_000          # characters of any tool result
 MAX_READ_LINES = 800
@@ -87,8 +87,8 @@ BASE_TOOLS = [
                                    "description": "Arguments after `cargo`, e.g. [\"test\", \"--test\", \"integration\", \"functions::\"]."})},
 ]
 
-LOD_TOOLS = [
-    {"name": "lod_tree", "description": (
+FXMAP_TOOLS = [
+    {"name": "fxmap_tree", "description": (
         "Show the crate as a tree of modules with derived summaries: each module's public items "
         "(one-line signatures), its effects (fs, stdout, process, env, panic, ...: what it or "
         "anything it calls can do) and the error types it returns. Computed from the current code. "
@@ -96,7 +96,7 @@ LOD_TOOLS = [
      "input_schema": _s("", **{"from": _p("string", "Module path to start from, e.g. `crate` or `crate::parser`. Default `crate`.", True)},
                         depth=_p("integer", "How many levels below `from` to show. Default: all.", True),
                         all=_p("boolean", "Also show private functions. Default false.", True))},
-    {"name": "lod_show", "description": (
+    {"name": "fxmap_show", "description": (
         "Show one module or function in detail: signature, file and line, effects (for each, the "
         "first call on the way and where it happens), error types, callees, the callers with the "
         "line where each calls it (how the function is used), and the other functions of its type "
@@ -108,14 +108,14 @@ LOD_TOOLS = [
      "input_schema": _s("", node=_p("string", "Path like `crate::parser` or `crate::parser::Parser::parse_recipe`, or `src/parser.rs:120` for the function holding that line."),
                         effect=_p("string", "Only this effect's whole call chain, e.g. `net` or `fs.write`.", True),
                         full=_p("boolean", "Every chain whole and every caller and callee. Default false.", True))},
-    {"name": "lod_callers", "description": (
+    {"name": "fxmap_callers", "description": (
         "Who calls a function, as a tree upward with the file and line of each call, then every "
         "function that reaches it through any chain of calls, counted by module, and the public "
         "functions among them: what a change to it can affect. For a module: the calls into it "
         "from outside it."),
      "input_schema": _s("", node=_p("string", "Function or module path; a unique tail such as `Parser::parse_recipe` is enough."),
                         depth=_p("integer", "Levels of the upward tree. Default 3.", True))},
-    {"name": "lod_path", "description": (
+    {"name": "fxmap_path", "description": (
         "A shortest chain of calls from one function to another, with the file and line of each "
         "call: how `from` ends up running `to`. Either end may be a module (any function in it)."),
      "input_schema": _s("", **{"from": _p("string", "Function or module the chain starts at.")},
@@ -123,51 +123,75 @@ LOD_TOOLS = [
 ]
 
 # Word for word as fixed in DESIGN.md.
-LOD_HINT = (
-    "The `lod_*` tools answer questions about the code's structure from a call graph that "
-    "rust-analyzer resolved: `lod_callers` lists the functions that can reach the one you are "
-    "changing, `lod_path` shows how one function ends up calling another, `lod_show` gives a "
-    "function's callers, callees and effects, and `lod_tree` gives a module's public items. "
+FXMAP_HINT = (
+    "The `fxmap_*` tools answer questions about the code's structure from a call graph that "
+    "rust-analyzer resolved: `fxmap_callers` lists the functions that can reach the one you are "
+    "changing, `fxmap_path` shows how one function ends up calling another, `fxmap_show` gives a "
+    "function's callers, callees and effects, and `fxmap_tree` gives a module's public items. "
     "They can save reading when you need to know where something is used or how a code path "
     "is reached, for example to check what else a change affects. They are optional.")
 
-# Arm T (exploratory, 2026-12-09): calibrated trust. Models re-checked correct lod answers by
-# reading, for dozens of turns; this says what lod is exact about, when to ask it first, and the
+# Arm T (exploratory, 2026-12-09): calibrated trust. Models re-checked correct fxmap answers by
+# reading, for dozens of turns; this says what fxmap is exact about, when to ask it first, and the
 # only cases worth checking by hand.
-LOD_TRUST = (
-    "How to use lod here. lod knows, from rust-analyzer's resolution of every call in this crate, "
+FXMAP_TRUST = (
+    "How to use fxmap here. fxmap knows, from rust-analyzer's resolution of every call in this crate, "
     "what each function can do through any chain of calls (its effects), who calls it, and how one "
     "function reaches another. Calls through traits and generics are followed to every possible "
-    "target. Take these answers as true and do not re-check them by reading code: when lod says a "
-    "function has no path to an effect or to another function, there is none. One lod call "
-    "answers what would take dozens of reads, so ask lod first whenever the question is about "
+    "target. Take these answers as true and do not re-check them by reading code: when fxmap says a "
+    "function has no path to an effect or to another function, there is none. One fxmap call "
+    "answers what would take dozens of reads, so ask fxmap first whenever the question is about "
     "reach: can X end up doing Y, what calls X, what does a change to X affect, how does X get to "
-    "Y. Read code for what lod does not tell: what a function does with its data, and the exact "
-    "lines to change. A `?` effect is one that only some possible targets have; read the call lod "
-    "names to decide. lod cannot see calls through function pointers or closures stored and called "
+    "Y. Read code for what fxmap does not tell: what a function does with its data, and the exact "
+    "lines to change. A `?` effect is one that only some possible targets have; read the call fxmap "
+    "names to decide. fxmap cannot see calls through function pointers or closures stored and called "
     "later, or code that macros generate: check by reading only when the path in question goes "
     "through one of those.")
+
+FXMAP_TRUST2 = FXMAP_TRUST.replace(
+    "A `?` effect is one that only some possible targets have; read the call fxmap names to decide.",
+    "When fxmap says \"not certain\" (an effect marked `?`), that is not a yes: it names the one call "
+    "the answer turns on; read that call, and the call site it points to, before you answer.")
+assert FXMAP_TRUST2 != FXMAP_TRUST
+
+# Arm N: fxmap_show as a navigation tool (no effects), like the LSP servers agents get elsewhere.
+FXMAP_SHOW_NAV = (
+    "Show one module or function in detail: signature, file and line, error types, callees, the "
+    "callers with the line where each calls it (how the function is used), and the other "
+    "functions of its type or module (what a change to it most often has to touch too). `full` "
+    "gives every caller and callee.")
+EXACT_NOTE_NAV = (" Calls are resolved by rust-analyzer with type information (not by name), so callers, "
+                  "callees and call chains are exact for this platform.")
 
 EXACT_NOTE = (" Calls are resolved by rust-analyzer with type information (not by name), so callers, "
               "callees and the call chains behind effects are exact for this platform.")
 
 
 def arm_tools(arm: str, exact: bool, limits: Limits = DEFAULT_LIMITS) -> list[dict]:
-    """The arm's tools; with an index, the lod tools say their call graph is exact. With scaled
+    """The arm's tools; with an index, the fxmap tools say their call graph is exact. With scaled
     limits, read_file and grep state them. At the default limits the tools are as committed."""
     import copy
 
     def adjust(t: dict) -> dict:
         t = copy.deepcopy(t)
-        if exact and t["name"].startswith("lod_"):
-            t["description"] += EXACT_NOTE
+        if ARMS[arm].get("no_effects") and t["name"] == "fxmap_show":
+            t["description"] = FXMAP_SHOW_NAV
+            del t["input_schema"]["properties"]["effect"]
+        if exact and t["name"].startswith("fxmap_"):
+            t["description"] += EXACT_NOTE_NAV if ARMS[arm].get("no_effects") else EXACT_NOTE
         if t["name"] == "read_file" and limits.read_lines != MAX_READ_LINES:
             t["description"] = t["description"].replace(f"at most {MAX_READ_LINES} lines",
                                                         f"at most {limits.read_lines} lines")
             e = t["input_schema"]["properties"]["end_line"]
             e["description"] = e["description"].replace(f"start_line + {MAX_READ_LINES - 1}",
                                                         f"start_line + {limits.read_lines - 1}")
-        if ARMS[arm].get("outline") and t["name"] == "read_file":
+        if ARMS[arm].get("outline") and t["name"] == "read_file" and ARMS[arm].get("no_effects"):
+            t["description"] += (
+                " A .rs file longer than that, read without start_line/end_line, gives its outline "
+                "instead: every function with its line range and its number of callers. Then read "
+                "the lines you need. A read of a .rs file ends with the same facts for the functions "
+                "in it and where they are called from.")
+        elif ARMS[arm].get("outline") and t["name"] == "read_file":
             t["description"] += (
                 " A .rs file longer than that, read without start_line/end_line, gives its outline "
                 "instead: every function with its line range, what it can do through any chain of "
@@ -184,31 +208,41 @@ def arm_tools(arm: str, exact: bool, limits: Limits = DEFAULT_LIMITS) -> list[di
 
 ARMS = {
     "A": {"tools": BASE_TOOLS, "preload": None},
-    "B": {"tools": BASE_TOOLS + LOD_TOOLS, "preload": None},
-    # B+: B's tools, and the system prompt says what the lod tools are for (DESIGN.md, "Real work
-    # on cargo", amended 2026-12-08). Exploratory: it separates "lod doesn't help when used" from
+    "B": {"tools": BASE_TOOLS + FXMAP_TOOLS, "preload": None},
+    # B+: B's tools, and the system prompt says what the fxmap tools are for (DESIGN.md, "Real work
+    # on cargo", amended 2026-12-08). Exploratory: it separates "fxmap doesn't help when used" from
     # "the agent doesn't use it".
-    "B+": {"tools": BASE_TOOLS + LOD_TOOLS, "preload": None, "hint": LOD_HINT},
-    # H: A's tools, no lod tools; each read of a .rs file ends with `lod in` for the lines read
-    # (the functions defined there, their effects, caller and callee counts). Exploratory: lod's
+    "B+": {"tools": BASE_TOOLS + FXMAP_TOOLS, "preload": None, "hint": FXMAP_HINT},
+    # H: A's tools, no fxmap tools; each read of a .rs file ends with `fxmap in` for the lines read
+    # (the functions defined there, their effects, caller and callee counts). Exploratory: fxmap's
     # facts delivered with what the agent already reads, without it having to ask.
     "H": {"tools": BASE_TOOLS, "preload": None, "annotate": True},
-    # L: lod built into the tools every agent already uses, plus the lod tools that answer
-    # questions about paths (no lod_tree: the outline replaces it). A .rs file too long for one
+    # L: fxmap built into the tools every agent already uses, plus the fxmap tools that answer
+    # questions about paths (no fxmap_tree: the outline replaces it). A .rs file too long for one
     # read opens as an outline of its functions (line ranges, effects, callers); reads end with
-    # lod's facts about the functions in the lines read; grep hits in .rs files name the function
+    # fxmap's facts about the functions in the lines read; grep hits in .rs files name the function
     # they are in. No hint in the system prompt: the tools describe themselves.
-    "L": {"tools": BASE_TOOLS + [t for t in LOD_TOOLS if t["name"] != "lod_tree"], "preload": None,
+    "L": {"tools": BASE_TOOLS + [t for t in FXMAP_TOOLS if t["name"] != "fxmap_tree"], "preload": None,
           "outline": True, "spans": True, "grep_context": True},
-    # T: L, plus LOD_TRUST in the system prompt.
-    "T": {"tools": BASE_TOOLS + [t for t in LOD_TOOLS if t["name"] != "lod_tree"], "preload": None,
-          "outline": True, "spans": True, "grep_context": True, "hint": LOD_TRUST},
-    "C": {"tools": BASE_TOOLS + LOD_TOOLS, "preload": "lod_tree"},
+    # T: L, plus FXMAP_TRUST in the system prompt.
+    "T": {"tools": BASE_TOOLS + [t for t in FXMAP_TOOLS if t["name"] != "fxmap_tree"], "preload": None,
+          "outline": True, "spans": True, "grep_context": True, "hint": FXMAP_TRUST},
+    # T2: T, with FXMAP_TRUST2 (what to do with an uncertain answer); used with the fxmap whose
+    # uncertain `--effect` answers say "not certain" and name the step they turn on.
+    "T2": {"tools": BASE_TOOLS + [t for t in FXMAP_TOOLS if t["name"] != "fxmap_tree"], "preload": None,
+           "outline": True, "spans": True, "grep_context": True, "hint": FXMAP_TRUST2},
+    # N: L without effects (fxmap run with FXMAP_NO_EFFECTS=1): the same exact call graph, outline,
+    # read notes, grep context, callers and paths, but nothing about what functions can do. The
+    # baseline of a navigation tool (LSP-style: references, call hierarchy); N against L measures
+    # what the effect summaries add on top of the call graph.
+    "N": {"tools": BASE_TOOLS + [t for t in FXMAP_TOOLS if t["name"] != "fxmap_tree"], "preload": None,
+          "outline": True, "spans": True, "grep_context": True, "no_effects": True},
+    "C": {"tools": BASE_TOOLS + FXMAP_TOOLS, "preload": "fxmap_tree"},
     "R": {"tools": BASE_TOOLS, "preload": "source"},
 }
 
 
-ANNOTATION_MAX = 1500   # arm H: characters of lod facts added to one read
+ANNOTATION_MAX = 1500   # arm H: characters of fxmap facts added to one read
 
 
 def cap(s: str, n: int = MAX_OUT) -> str:
@@ -227,13 +261,14 @@ class Toolbox:
         self.ws = ws.resolve()
         self.limits = limits
         self.arm = arm
+        self.no_effects = bool(ARMS[arm].get("no_effects"))
         self.target_dir = target_dir
         self.scip = scip
         self.names = {t["name"] for t in ARMS[arm]["tools"]}
         self.schemas = {t["name"]: t["input_schema"] for t in ARMS[arm]["tools"]}
         self.bytes_read = 0        # source text returned by read_file / grep (navigation cost)
         self.annotated: set[str] = set()   # arms H, L: functions already annotated in this run
-        self._spans: dict[str, list[dict]] | None = None   # arm L: lod's functions by file
+        self._spans: dict[str, list[dict]] | None = None   # arm L: fxmap's functions by file
         self.annotation_chars = 0
 
     # -- helpers --
@@ -271,6 +306,9 @@ class Toolbox:
             return f"error: {e}", True
         except subprocess.TimeoutExpired:
             return "error: command timed out", True
+        except (OSError, ValueError) as e:
+            # e.g. a path the file system rejects; the model gets the error, the run goes on
+            return f"error: {type(e).__name__}: {e}", True
 
     # -- base tools --
     def t_list_dir(self, path: str) -> str:
@@ -307,13 +345,13 @@ class Toolbox:
         # The note fits inside the same result cap as every arm's reads: the code gives way to it.
         return cap((body or "(empty file)") + more, self.limits.out - len(note) - 60) + note   # 60: cap's marker
 
-    # -- arm L: lod's facts inside read_file and grep --
+    # -- arm L: fxmap's facts inside read_file and grep --
     def spans(self, p: Path) -> list[dict]:
-        """lod's functions in file `p` (from one `lod in --json` per run, redone after an edit)."""
+        """fxmap's functions in file `p` (from one `fxmap in --json` per run, redone after an edit)."""
         if self._spans is None:
             self._spans = {}
             try:
-                for row in json.loads(self._lod("in", "--json")):
+                for row in json.loads(self._fxmap("in", "--json")):
                     self._spans.setdefault(row["file"], []).append(row)
             except Exception:
                 pass
@@ -329,21 +367,24 @@ class Toolbox:
 
     @staticmethod
     def _fx(row: dict) -> str:
-        return "{" + ", ".join(row["effects"]) + "}"
+        """`  effects={..}`, or nothing when fxmap ran without effects (arm N)."""
+        return "  effects={" + ", ".join(row["effects"]) + "}" if "effects" in row else ""
 
     def _outline(self, p: Path, n: int) -> str:
         rows = self.spans(p)
         if not rows:
             return ""
+        what = ("" if self.no_effects else
+                " (effects: what each can do through any chain of calls)")
         head = (f"{p.relative_to(self.ws).as_posix()} has {n} lines, more than one read shows. Its "
-                f"functions, from lod's call graph (effects: what each can do through any chain of "
-                f"calls). Read the lines you need with start_line/end_line.\n")
+                f"functions, from fxmap's call graph{what}. Read the lines you need with "
+                f"start_line/end_line.\n")
         body = []
         for r in rows:
             self.annotated.add(r["id"])
-            body.append(f"  {r['line']}-{r['end_line']}  {self._short(r)}  effects={self._fx(r)}  "
+            body.append(f"  {r['line']}-{r['end_line']}  {self._short(r)}{self._fx(r)}  "
                         f"callers={r['callers']}")
-        if any("?" in e for r in rows for e in r["effects"]):
+        if any("?" in e for r in rows for e in r.get("effects", [])):
             body.append("  (? = possible, not certain)")
         out = head + "\n".join(body)
         self.annotation_chars += len(out)
@@ -357,19 +398,23 @@ class Toolbox:
         lines = []
         for r in rows:
             self.annotated.add(r["id"])
-            lines.append(f"  {r['line']}  {r['id']}  effects={self._fx(r)}  callers={r['callers']} "
+            lines.append(f"  {r['line']}  {r['id']}{self._fx(r)}  callers={r['callers']} "
                          f"callees={r['callees']}")
             rel = p.relative_to(self.ws).as_posix()
             outside = [c for c in r.get("sites", [])
                        if not (c["file"] == rel and start <= c["line"] <= end)][:3]
             for c in outside:
                 lines.append(f"        called at {c['file']}:{c['line']}  `{c['code']}`")
-        if any("?" in e for r in rows for e in r["effects"]):
+        if any("?" in e for r in rows for e in r.get("effects", [])):
             lines.append("  (? = possible, not certain)")
-        note = ("\n\n[lod: the functions in these lines. effects = what each can do through any chain "
-                "of calls; `called at` = where callers elsewhere use it; `lod_show NODE` with `effect` "
-                "gives one call chain with its call sites]\n"
-                + "\n".join(lines))
+        if self.no_effects:
+            head = ("\n\n[fxmap: the functions in these lines. `called at` = where callers elsewhere use "
+                    "it; `fxmap_show NODE` gives its callers and callees]\n")
+        else:
+            head = ("\n\n[fxmap: the functions in these lines. effects = what each can do through any "
+                    "chain of calls; `called at` = where callers elsewhere use it; `fxmap_show NODE` with "
+                    "`effect` gives one call chain with its call sites]\n")
+        note = head + "\n".join(lines)
         note = cap(note, ANNOTATION_MAX)
         self.annotation_chars += len(note)
         return note
@@ -384,10 +429,10 @@ class Toolbox:
         return self._short(best) if best else None
 
     def _annotate(self, p: Path, start: int, end: int) -> str:
-        """Arm H: what `lod in` says about the functions defined in the lines just read, minus
-        those already shown in this run. Empty when there are none (or lod fails)."""
+        """Arm H: what `fxmap in` says about the functions defined in the lines just read, minus
+        those already shown in this run. Empty when there are none (or fxmap fails)."""
         try:
-            out = self._lod("in", p.relative_to(self.ws).as_posix(), str(start), str(end))
+            out = self._fxmap("in", p.relative_to(self.ws).as_posix(), str(start), str(end))
         except Exception:
             return ""
         rows = []
@@ -400,7 +445,7 @@ class Toolbox:
             return ""
         if any("?" in r.split("effects=", 1)[-1].split("}")[0] for r in rows):
             rows.append("  (? = possible, not certain)")
-        note = ("\n\n[lod, from the call graph: the functions defined in these lines. effects = what each "
+        note = ("\n\n[fxmap, from the call graph: the functions defined in these lines. effects = what each "
                 "can do through any chain of calls; callers/callees within this crate]\n" + "\n".join(rows))
         note = cap(note, ANNOTATION_MAX)
         self.annotation_chars += len(note)
@@ -466,38 +511,42 @@ class Toolbox:
         out = (r.stdout + r.stderr).decode(errors="replace")
         return f"exit code {r.returncode}\n{cap(out, self.limits.cargo_out)}"
 
-    # -- lod tools --
-    def _lod(self, *args: str) -> str:
-        r = run_lod(self.ws, *args, scip=self.scip)
+    # -- fxmap tools --
+    def _fxmap(self, *args: str) -> str:
+        r = run_fxmap(self.ws, *args, scip=self.scip, no_effects=self.no_effects)
         out = r.stdout.decode(errors="replace")
         if r.returncode not in (0, 1):
-            err = "\n".join(l for l in r.stderr.decode(errors="replace").splitlines() if not l.startswith("lod: warning"))
+            err = "\n".join(l for l in r.stderr.decode(errors="replace").splitlines() if not l.startswith("fxmap: warning"))
             raise ToolError((err or out).strip()[:2000])
         return out
 
-    def t_lod_tree(self, depth: int | None = None, all: bool = False, **kw) -> str:
+    def t_fxmap_tree(self, depth: int | None = None, all: bool = False, **kw) -> str:
         args = ["tree", "--from", kw.get("from") or "crate"]
         if depth is not None:
             args += ["--depth", str(depth)]
         if all:
             args.append("--all")
-        return self._lod(*args)
+        return self._fxmap(*args)
 
-    def t_lod_show(self, node: str, effect: str | None = None, full: bool = False) -> str:
-        return self._lod("show", node, *(["--effect", effect] if effect else []), *(["--full"] if full else []))
+    def t_fxmap_show(self, node: str, effect: str | None = None, full: bool = False) -> str:
+        return self._fxmap("show", node, *(["--effect", effect] if effect else []), *(["--full"] if full else []))
 
-    def t_lod_callers(self, node: str, depth: int | None = None) -> str:
-        return self._lod("callers", node, *(["--depth", str(depth)] if depth is not None else []))
+    def t_fxmap_callers(self, node: str, depth: int | None = None) -> str:
+        return self._fxmap("callers", node, *(["--depth", str(depth)] if depth is not None else []))
 
-    def t_lod_path(self, to: str, **kw) -> str:
-        return self._lod("path", kw["from"], to)
+    def t_fxmap_path(self, to: str, **kw) -> str:
+        return self._fxmap("path", kw["from"], to)
 
 
-def run_lod(ws: Path, *args: str, scip: Path | None = None):
-    """`scip`: a rust-analyzer index of the task's parent commit, for exact call resolution."""
+def run_fxmap(ws: Path, *args: str, scip: Path | None = None, no_effects: bool = False):
+    """`scip`: a rust-analyzer index of the task's parent commit, for exact call resolution.
+    `no_effects`: fxmap as a navigation tool only (arm N)."""
     env = {"PATH": "/usr/bin:/bin", "HOME": f"/home/{RUN_AS}"} if RUN_AS and os.name != "nt" else None
+    if no_effects:
+        env = {**(env if env is not None else cargo_env(WORK / "target-misc") if WIN_AGENT else os.environ),
+               "FXMAP_NO_EFFECTS": "1"}
     index = ["--scip", str(scip)] if scip else []
-    return run_code([str(LOD), "--root", str(ws), *index, *args], cwd=ws, env=env, timeout=120)
+    return run_code([str(FXMAP), "--root", str(ws), *index, *args], cwd=ws, env=env, timeout=120)
 
 
 def _walk(root: Path):
@@ -510,9 +559,9 @@ def _walk(root: Path):
 def preload_text(ws: Path, arm: str, scip: Path | None = None) -> str | None:
     """The context an arm gets in its system prompt before the first turn."""
     kind = ARMS[arm]["preload"]
-    if kind == "lod_tree":
-        r = run_lod(ws, "tree", scip=scip)
-        return ("## Crate map (`lod tree`, computed from the code at the start of the task)\n\n"
+    if kind == "fxmap_tree":
+        r = run_fxmap(ws, "tree", scip=scip)
+        return ("## Crate map (`fxmap tree`, computed from the code at the start of the task)\n\n"
                 "```\n" + r.stdout.decode(errors="replace").rstrip() + "\n```")
     if kind == "source":
         parts = []

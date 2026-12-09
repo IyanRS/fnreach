@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .common import AGENT_CARGO, AGENT_ROOT, BENCH, LOD, RUN_AS, WORK, cargo_env
+from .common import AGENT_CARGO, AGENT_ROOT, BENCH, FXMAP, RUN_AS, WORK, cargo_env
 from .winrun import run_as
 
 SYS = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
@@ -42,8 +42,8 @@ def main() -> int:
         ("no network (raw IP)", [str(SYS / "curl.exe"), "-sS", "--max-time", "10", "-o", "NUL", RAW_IP_URL],
          lambda r: r.code != 0),
         ("cargo runs", [str(AGENT_CARGO), "--version"], lambda r: r.code == 0 and "cargo" in r.out),
-        # outside a crate lod exits with "lod: no src/lib.rs ..." -- that it ran at all is the check
-        ("lod runs", [str(LOD), "tree"], lambda r: r.out.startswith("lod")),
+        # outside a crate fxmap exits with "fxmap: no src/lib.rs ..." -- that it ran at all is the check
+        ("fxmap runs", [str(FXMAP), "tree"], lambda r: r.out.startswith("fxmap")),
     ]
     WORK.mkdir(parents=True, exist_ok=True)
     # control: the same requests as the signed-in user must work, or the network checks prove nothing

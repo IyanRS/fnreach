@@ -1,4 +1,4 @@
-//! notes: a tiny note keeper, built top-down from lod.toml.
+//! notes: a tiny note keeper, built top-down from fxmap.toml.
 
 pub mod cli;
 pub mod model;

@@ -1,0 +1,40 @@
+# Top-down design of the notes demo, written before any code existed.
+#
+# Per node:  intent    = what it is for (prose, for readers and reviewers)
+#            effects   = what it may do, transitively ([] = pure; "fs" covers fs.read/fs.write)
+#            interface = what it offers; `fn Type::method(...)` declares a method
+#            uses      = imports for `fxmap scaffold` (not part of the contract)
+
+[node.crate]
+intent = "Command-line note keeper: add, list and search short tagged notes kept in a local file."
+effects = ["fs", "stdout", "stderr", "env", "process"]
+
+[node."crate::model"]
+intent = "Plain data types for notes and the matching rule (case-insensitive). Pure: no I/O of any kind."
+effects = []
+interface = [
+  "struct Note",
+  "fn Note::new(id: u64, text: String, tags: Vec<String>) -> Note",
+  "fn Note::matches(&self, query: &str) -> bool",
+]
+
+[node."crate::storage"]
+intent = "Reads and appends the notes file, one note per line."
+effects = ["fs"]
+uses = ["std::path::Path", "crate::model::Note"]
+interface = [
+  "enum StorageError",
+  "fn load(path: &Path) -> Result<Vec<Note>, StorageError>",
+  "fn append(path: &Path, note: &Note) -> Result<(), StorageError>",
+  "fn remove(path: &Path, id: u64) -> Result<bool, StorageError>",
+]
+
+[node."crate::cli"]
+intent = "Parses arguments and runs commands. All user-facing output happens here."
+effects = ["fs", "stdout", "stderr", "env"]
+uses = ["crate::storage::StorageError"]
+interface = [
+  "enum Command",
+  "fn parse(args: &[String]) -> Result<Command, String>",
+  "fn run(cmd: Command) -> Result<(), StorageError>",
+]

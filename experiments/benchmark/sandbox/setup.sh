@@ -6,12 +6,12 @@
 #
 # Layout:
 #   bench   runs the harness and holds the API key (/home/bench is 700)
-#   agent   runs the model's code (cargo, tests, lod): no sudo, no network but loopback
+#   agent   runs the model's code (cargo, tests, fxmap): no sudo, no network but loopback
 #   /home/bench/Rust-experiment   copy of the project (tasks, runs, repos/just)
 #   /srv/bench/work               workspaces and target dirs, shared by both through group benchwork
 #   /srv/bench/cargo-agent        agent's CARGO_HOME, with every task's dependencies fetched in advance
 #   /opt/rustup, /opt/cargo       Rust toolchain, root-owned
-#   /opt/lod/bin/lod              lod, built from the project
+#   /opt/fxmap/bin/fxmap              fxmap, built from the project
 set -euo pipefail
 
 SRC=${SRC:-/mnt/c/Users/Proton/Documents/Rust-experiment}
@@ -62,10 +62,10 @@ tar -C "$SRC" --exclude=./target --exclude=./repos/just/target --exclude=./exper
 chown -R bench:bench "$EXP"
 sudo -u bench git config --global --add safe.directory '*'
 
-echo "== lod"
+echo "== fxmap"
 sudo -u bench env "${RUST_ENV[@]}" CARGO_HOME=/home/bench/.cargo \
     cargo build --release --quiet --manifest-path "$EXP/Cargo.toml"
-install -D -m 755 "$EXP/target/release/lod" /opt/lod/bin/lod
+install -D -m 755 "$EXP/target/release/fxmap" /opt/fxmap/bin/fxmap
 
 echo "== Python venv"
 [ -x /home/bench/venv/bin/python ] || sudo -u bench python3 -m venv /home/bench/venv
@@ -98,7 +98,7 @@ cat > /home/bench/.bench_env <<'EOF'
 export RUSTUP_HOME=/opt/rustup
 export PATH=/home/bench/venv/bin:/opt/cargo/bin:$PATH
 export BENCH_WORK=/srv/bench/work
-export BENCH_LOD=/opt/lod/bin/lod
+export BENCH_FXMAP=/opt/fxmap/bin/fxmap
 export BENCH_RUN_AS=agent
 export BENCH_AGENT_CARGO_HOME=/srv/bench/cargo-agent
 export BENCH_SANDBOXED=1

@@ -2,7 +2,7 @@
 # create-account.ps1. Safe to run again: it refreshes the copies and the permissions.
 #
 #   C:\lodbench\toolchain  copy of the Rust toolchain (no docs)   lodagent: read + run
-#   C:\lodbench\bin        lod.exe                                lodagent: read + run
+#   C:\lodbench\bin        fxmap.exe                                lodagent: read + run
 #   C:\lodbench\cargo      CARGO_HOME with the registry cache     lodagent: modify
 #   C:\lodbench\work       workspaces and target dirs             lodagent: modify
 #   C:\lodbench\home       USERPROFILE / APPDATA for builds       lodagent: modify
@@ -18,8 +18,8 @@ $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { "$HOME\.rustup" 
 $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$HOME\.cargo" }
 $toolchain = Get-ChildItem "$rustupHome\toolchains" -Directory | Where-Object Name -like "stable-*-msvc" | Select-Object -First 1
 if (-not $toolchain) { throw "no stable MSVC toolchain under $rustupHome\toolchains" }
-$lod = Join-Path $repo "target\release\lod.exe"
-if (-not (Test-Path $lod)) { throw "build lod first: cargo build --release (missing $lod)" }
+$fxmap = Join-Path $repo "target\release\fxmap.exe"
+if (-not (Test-Path $fxmap)) { throw "build fxmap first: cargo build --release (missing $fxmap)" }
 
 New-Item -ItemType Directory -Force $Root | Out-Null
 $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -37,7 +37,7 @@ if ($LASTEXITCODE -ge 8) { throw "robocopy toolchain failed ($LASTEXITCODE)" }
 Write-Host "copying cargo registry cache ..."
 robocopy "$cargoHome\registry" "$Root\cargo\registry" /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy registry failed ($LASTEXITCODE)" }
-Copy-Item $lod "$Root\bin\lod.exe" -Force
+Copy-Item $fxmap "$Root\bin\fxmap.exe" -Force
 
 $sid = try { (Get-LocalUser $Agent -ErrorAction Stop).SID.Value } catch { $null }
 if (-not $sid) { Write-Host "account $Agent not found: copies done, permissions for it skipped"; exit 1 }

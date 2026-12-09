@@ -20,7 +20,7 @@ as_agent touch /srv/bench/work/.agent-write && ok "agent can write the work dir"
 sudo -n -u agent rm -f /srv/bench/work/.agent-write
 [ "${BENCH_SANDBOXED:-}" = 1 ] && [ "${BENCH_RUN_AS:-}" = agent ] && ok "bench's environment is set" || bad "bench's environment is not set (run with bash -l)"
 sudo -n -u agent env RUSTUP_HOME=/opt/rustup /opt/cargo/bin/cargo --version >/dev/null 2>&1 && ok "agent can run cargo" || bad "agent cannot run cargo"
-[ -x /opt/lod/bin/lod ] && ok "lod is installed" || bad "lod is missing"
+[ -x /opt/fxmap/bin/fxmap ] && ok "fxmap is installed" || bad "fxmap is missing"
 
 echo "$fails failure(s)"
 exit $fails

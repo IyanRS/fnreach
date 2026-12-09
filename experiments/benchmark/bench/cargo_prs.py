@@ -76,7 +76,7 @@ def fetch_issues() -> None:
         if f.exists():
             continue
         req = urllib.request.Request(f"https://api.github.com/repos/rust-lang/cargo/issues/{n}",
-                                     headers={"Accept": "application/vnd.github+json", "User-Agent": "lod-bench"})
+                                     headers={"Accept": "application/vnd.github+json", "User-Agent": "fxmap-bench"})
         with urllib.request.urlopen(req, timeout=30) as r:
             x = json.load(r)
         # Only what a statement needs; no user data.

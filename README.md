@@ -1,157 +1,184 @@
-# lod: level-of-detail trees for Rust crates
+# fxmap: what can this Rust function do?
 
-A prototype of a codebase representation an LLM can navigate at different levels of detail, kept up to date
-**without an LLM**:
-
-- **Bottom-up (deterministic):** every node (function, module, crate) gets a *summary* derived from code:
-  interface, effects (fs, net, stdout, env, panic, ...) and error types. A parent's summary is computed from its
-  children's summaries, so an edit only propagates upward while summaries keep changing (**early cutoff**).
-- **Top-down (declared):** `lod.toml` states what each node is *for* (`intent`), what it may do (`effects`)
-  and what it offers (`interface`), before any code exists. `lod scaffold` turns that into compiling `todo!()`
-  stubs. Code is *checked* against the spec, never used to regenerate it.
-- **Review state:** when a node's spec changes in a way that matters, its children are marked **stale** until
-  someone (an LLM or a person) reviews and acknowledges them. Staleness also stops early: reviewing a child without
-  changing its spec doesn't make the grandchildren stale. Doc comments whose function's facts changed while the doc
-  didn't are flagged too.
+`fxmap` tells you, for every function of a Rust crate, what it can do **through any chain of
+calls**: use the network, write files, start a process, read the environment, panic, ... (its
+*effects*). It names the call chain as evidence, with the file and line of each call. It is built
+for coding agents, so it gives them the facts they would otherwise read dozens of files to find. It
+also lists callers, call sites and call paths, from rust-analyzer's exact call graph.
 
 ```
-lod/          the tool (syn-based analysis, ~2k lines)
-demo/notes/   a small CLI built top-down with it: lod.toml (spec) + lod.lock.json (accepted summaries)
+$ fxmap --scip cargo.scip show GitDatabase::copy_to
+fn crate::sources::git::utils::GitDatabase::copy_to  (src/sources/git/utils.rs:177)
+signature: pub fn GitDatabase::copy_to(&self, rev: gix::ObjectId, dest: &Path, gctx: &GlobalContext, quiet: bool) -> CargoResult<GitCheckout<'_>>
+effects (over every call path fxmap sees; first call .. where it happens; --effect NAME for the whole chain):
+  env        git2::repo::Repository::open at src/sources/git/utils.rs:189 -> git2::init -> ... -> std::env::var_os at src/lib.rs:134
+  fs.write   crate::sources::git::utils::GitCheckout::clone_into -> (1 hop) -> cargo_util::paths::_create_dir_all -> std::fs::create_dir_all at crates/cargo-util/src/paths.rs:484
+  net        crate::sources::git::utils::GitCheckout::clone_into -> (2 hops) -> libgit2_sys::git_clone at src/build.rs:288
+  process    crate::sources::git::utils::GitCheckout::clone_into -> (2 hops) -> std::process::Command::output at src/sources/git/cli.rs:30
+  ...
+called by 2 functions, at (how callers use it):
+  src/sources/git/source.rs:287  sources::git::source::GitSource::update  `db.copy_to(actual_rev, &checkout_path, self.gctx, self.quiet)?;`
+  ...
 ```
+
+That `net` crosses two crates (`git2`, then the C library through `libgit2-sys`). fxmap
+summarizes the dependencies `Cargo.lock` resolves from their sources, so nobody has to write
+that down.
+
+When an answer depends on which implementation a trait call reaches, fxmap says so instead of
+guessing. It marks the effect `?`, names the one call the answer turns on, and gives the declared
+type of the value it is called on:
+
+```
+crate::util::auth::login: not certain, `process` is possible but unproven. [...]
+   1. crate::util::auth::credential_action   (called at src/util/auth/mod.rs:516)
+   2. crate::util::credential::adaptor::BasicProcessCredential::perform (one of 3 possible targets)   (called at src/util/auth/mod.rs:365)
+   3. std::process::Command::spawn at src/util/credential/adaptor.rs:36
+The answer turns on step 2 [...]
+At src/util/auth/mod.rs:365, `.perform()` is called on a value that comes from `provider`, declared `provider: Box<dyn Credential + 'static>`.
+```
+
+## Does it help agents?
+
+Measured on cargo (105k lines), with questions like "can this function, through anything it
+calls, use the network?" (true/false per function, graded against an answer key written without
+fxmap). The full method and every run are in
+[experiments/benchmark](experiments/benchmark/README.md).
+
+| Model | Without fxmap | With fxmap |
+|---|---|---|
+| Qwen 3.5 9B (local, 64k context) | 0.33 of items right, 45 turns a run | **0.96** right, 4 turns |
+| Claude Haiku 5.5 | 5 of 6 runs all right, $0.71 in total | 6 of 6, **$0.05** (13x cheaper) |
+| Claude Sonnet 5.5 | 6/6, 29 turns, $0.27 a run | 6/6, 4 turns, $0.064 a run |
+
+The first two rows have fxmap built into read and grep, plus one paragraph on when to trust it
+(arm T). The Sonnet row is an earlier run with fxmap as separate tools.
+
+Caveats:
+- These are question tasks, where fxmap is strongest, and the samples are small (3 tasks, 2 runs
+  each for the first two rows).
+- For finding the files to change from an issue's text, fxmap did not help: grep finds error
+  messages and flag names in one or two calls.
+- A comparison on fixing real cargo issues, graded by cargo's tests, is planned in
+  [DESIGN.md](experiments/benchmark/DESIGN.md).
+- So is an arm with the same call graph but no effects, to separate the two.
+
+The ways to deliver the facts to an agent made a large difference:
+- **Separate tools.** Agents often ignored tools they were given, or re-read the code to check
+  every answer.
+- **Built into reads and grep.** What worked was putting fxmap's facts into the tools the agent
+  already uses:
+  - a long `.rs` file opens as an outline of its functions with their effects;
+  - a read ends with the effects and outside call sites of the functions in it;
+  - a grep hit names the function it is in.
+- **Saying when to trust it.** One paragraph says what fxmap is exact about and when to check
+  it by reading.
 
 ## Try it
 
+On the small demo crate in this repository:
+
 ```powershell
-cargo build
-$lod = ".\target\debug\lod.exe"
-& $lod --root demo/notes tree --depth 1     # zoomed out: modules, intents, contracts, derived effects
-& $lod --root demo/notes tree --from crate::storage --all
-& $lod --root demo/notes show crate::cli::run   # effects with witness chains, callers with their call sites, sibling fns
-& $lod --root demo/notes callers storage::append  # who calls it, up to 3 levels, then all transitive callers
-& $lod --root demo/notes path crate::cli crate::storage   # a shortest call chain, with call sites
-& $lod --root demo/notes check
-& $lod --root demo/notes tree --json        # same tree for tools
+cargo build --release
+$fx = ".\target\release\fxmap.exe"
+& $fx --root demo/notes show crate::cli::run                 # effects with their chains, callers with call sites, sibling fns
+& $fx --root demo/notes show crate::cli::run --effect fs.write   # yes/no, with one whole call chain
+& $fx --root demo/notes callers storage::append              # who calls it, then every transitive caller
+& $fx --root demo/notes path crate::cli crate::storage       # a shortest call chain, with call sites
+& $fx --root demo/notes in src/storage.rs                    # the functions in a file, one line each
+& $fx --root demo/notes tree --depth 1                       # modules with their effects
 ```
 
-Commands: `tree`, `show`, `in`, `callers`, `path`, `check`, `diff`, `snapshot`, `ack NODE.. [-r]`, `scaffold`. Run `lod` with no arguments
-for help.
+Run `fxmap` with no arguments for every command.
 
-**With Claude Code.** `lod/hooks/claude_read.py` is a PostToolUse hook: after Claude reads lines of
-a Rust file, it adds what `lod` knows about the functions in those lines (what each can do through
-any chain of calls, callers, callees), once per function per session. The agent gets the
-non-local facts with the code it is already reading, without having to call a tool. Install
-instructions are at the top of the file.
+**Exact calls with rust-analyzer.** Without an index, method calls are matched by name. With
+one, every call is resolved the way the compiler sees it:
 
-## What the walkthrough showed (real output from building the demo)
-
-**1. Spec only → scaffold.** With just `lod.toml` and an empty `main`, `tree` shows the planned modules;
-`lod scaffold` created `cli.rs`, `model.rs`, `storage.rs` with typed stubs that compile.
-
-**2. A body-only edit stops at the leaf.** Making `Note::matches` case-insensitive:
-
-```
-    crate::model::Note::matches  body changed, summary unchanged -> stops here
-
-0 of 16 node summaries changed; the other 16 were untouched.
+```powershell
+rustup component add rust-src
+rust-analyzer scip path\to\crate --output crate.scip
+& $fx --root path\to\crate --scip crate.scip show crate::config::Config::load
 ```
 
-**3. A summary-changing edit propagates only as far as needed and is checked against the contract.**
-A debug `println!` in the private `storage::parse_line`:
+Make the index from a checkout you trust: rust-analyzer runs the crate's build scripts and proc
+macros. fxmap warns when source files are newer than the index.
 
+**Dependencies.** fxmap reads the crate's `Cargo.lock` and summarizes each registry dependency
+from cargo's source cache (`~/.cargo/registry/src`), bottom-up. The summaries are cached per
+crate version (`%LOCALAPPDATA%\fxmap\deps` or `~/.cache/fxmap/deps`). The first run on cargo's
+365 dependencies takes about 30 s, and later runs about 0.3 s more than without them. Binding
+crates (`*-sys`) are not read; built-in rules mark the C functions that move data (curl,
+libgit2). Add your own rules in `fxmap.toml`:
+
+```toml
+[effects]   # path prefix = effect; the longest prefix wins
+"my_http_client::Client::send" = "net"
+"cargo_util::process_builder::ProcessBuilder::exec" = "process"
 ```
-crate  unchanged -> stops here
-  crate::storage  summary changed: effects +stdout
-    crate::storage::load  summary changed: effects +stdout
-    crate::storage::parse_line  summary changed: effects +stdout
 
-3 of 16 node summaries changed; the other 13 were untouched.
+Switches:
+- `FXMAP_NO_REGISTRY=1` turns the dependency summaries off.
+- `FXMAP_CACHE_DIR` moves their cache.
+- `FXMAP_NO_EFFECTS=1` gives a call graph without effects (the benchmark's baseline).
 
-error    crate::storage [effect]: has effect `stdout`, spec allows {fs}
-           witness: crate::storage::load -> crate::storage::parse_line -> println! at src/storage.rs:48
-warning  crate::storage::load [doc-stale]: summary facts changed but the doc comment did not
-```
-
-The crate root already had `stdout` (from `cli`), so propagation stopped there.
-
-**4. Top-down: adding to a spec is compatible, changing meaning isn't.** Adding `fn remove(..)` to `storage`'s
-interface shows it as `(planned)` and `missing` but leaves existing functions alone; `scaffold` adds the stub.
-Changing `model`'s intent ("matching is case-insensitive") marks only `model`'s children stale, with the spec diff
-attached, until `lod ack crate::model -r`.
-
-**5. Design-level check.** A child spec that allows more than its ancestor (`model` allowing `net` when the crate
-doesn't) is an error before any code is written.
+**With Claude Code.** [fxmap/hooks/claude_read.py](fxmap/hooks/claude_read.py) is a PostToolUse
+hook that works like the benchmark's read notes. After Claude reads lines of a Rust file, it adds
+what fxmap knows about the functions in them: what each can do, and its callers and callees.
+Each function is shown once per session. Install instructions are at the top of the file.
 
 ## How it works
 
 | Piece | Where | Notes |
 |---|---|---|
 | Module tree, items, uses | `parse.rs` | `syn`; follows `mod x;` to files; skips `#[cfg(test)]` |
-| Direct effects | `parse.rs`, `analyze.rs` | `println!`/`eprintln!`, `panic!`/`assert!`, `.unwrap()`, `unsafe`, and std/extern path rules (`std::fs::*`, `std::env`, `std::net`, `reqwest`, ...). Extend per project with an `[effects]` table in `lod.toml`, e.g. `"rusqlite" = "db"` |
-| Call graph + effect fixpoint | `analyze.rs` | Paths are resolved through `use`, `self`/`super`/`Self`, globs. Method calls resolve **by name** (no type inference), linking to every crate method with that name: an over-approximation, which is the safe direction for "never does X" contracts |
-| Exact resolution (optional) | `scip.rs`, `analyze.rs` | With `--scip FILE`, calls in functions the index covers resolve through rust-analyzer's own name resolution and type inference, including method calls on std types. `process` then means a child process is started (`Command::spawn`/`output`/`status`), not "uses `std::process`". Functions the index doesn't cover (cfg'd out for the indexed target) fall back to resolution by name |
-| Workspace crates | `deps.rs` | Path dependencies (helper crates of the same workspace, such as cargo's `cargo-util`) are read and analysed the same way, with the same index, so a call into one carries the effects of what it does, with the witness chain through it. Registry dependencies are not read; the effect rules name what matters in those |
-| Possible effects | `analyze.rs`, `render.rs` | An effect is marked `?` (possible, not certain) when every witness of it goes through a call that can run one of several functions (a trait method, or a name match) and not all of them have it, or through the `Drop` impl of a value the function gets from a call and may drop. Literal `true`/`false` arguments prune effects in the callee that only happen under an `if` on that parameter (`open(path, false)` doesn't get what `open` does only `if create`) |
-| Graph queries | `query.rs` | The tree shows what code does further down; `callers` and `path` go the other ways over the same call edges. `callers NODE` prints the callers as a tree upward with each call site, then every transitive caller counted by module, how many of them reach NODE through plain calls only (no dynamic call or drop on the way), and the public functions among them: what a change to NODE can affect. `path FROM TO` prints a shortest call chain, avoiding `Drop` edges when it can. Either end may be a module; a unique tail of a path (`Note::new`) is accepted anywhere a node is |
-| Summary + early cutoff | `model.rs` (`Facts`), `lock.rs` | Summary = interface + effects + errors. Body hash is kept separately and is not part of the summary. Signatures and bodies are compared as token streams, so formatting and comments don't count |
-| Spec, contracts | `spec.rs`, `check.rs` | Effects are transitive; `fs` covers `fs.read`/`fs.write`; `[]` means pure |
-| Staleness | `lock.rs`, `check.rs` | Each node records the hash of its parent's spec when reviewed. Old spec versions are kept in the lock while referenced so the diff can be shown. Added interface items / newly allowed effects are compatible; intent changes, removals, signature changes and narrowed effects aren't |
+| Direct effects | `parse.rs`, `analyze.rs` | `println!`, `panic!`/`.unwrap()`, `unsafe`, and path rules for std and common crates (`std::fs::*`, `std::net`, `std::process`, ...) |
+| Call graph and effect fixpoint | `analyze.rs` | Paths resolve through `use`, `self`/`super`/`Self` and globs; method calls by name, or exactly with a SCIP index |
+| Exact resolution | `scip.rs` | rust-analyzer's index: calls, trait implementations, declared types of receivers |
+| Dependencies | `deps.rs` | Workspace path crates are analysed with the same index; registry crates are summarized from source and cached |
+| Possible effects | `analyze.rs`, `render.rs` | An effect is `?` when every chain to it goes through a call with several possible targets, or a `Drop` |
+| Graph queries | `query.rs` | `callers` and `path` over the same call edges |
+| Output for agents | `render.rs` | Effects with a short chain (first call, where it happens), `--effect` for the whole chain with every call site |
 
-`lod.lock.json` is plain JSON on purpose: in a code review its diff *is* the architecture-level change.
+### Limits
 
-## History experiment (casey/just, 2,005 commits)
+- Calls through closures stored in fields or passed into other crates (`(self.work)()`, a
+  callback a library calls later) are not followed. `Display` impls invoked implicitly are not
+  tracked either. `Drop` impls only give possible effects.
+- A SCIP index is a snapshot for one target and has to be remade after edits. Without one,
+  method calls are matched by name and the graph has false edges.
+- Dependencies have no index, so calls between crates resolve by name and path.
+- Effects are a fixed vocabulary of rules (`analyze.rs` and `fxmap.toml`). A function the rules
+  do not know about has no effect.
+- The whole crate is recomputed on every run. That takes 2-3 s on cargo.
 
-`lod replay` re-derives the tree at every first-parent commit of a repo and measures how the
-summaries change. It uses no LLM. On `just`'s full history (1,135 commits that touched `src/`):
+## Also in here: specs, contracts and review state
 
-- 50% of commits changed no summary at all.
-- 69% of commits stopped at the function.
-- 2.3% of commits changed a summary in a file the commit didn't touch.
-- The coarse view (about 18× smaller than the source) lost a median of 0% per commit (mean 4.1%),
-  against 13% (mean 26%) of held raw files.
-- Keeping the coarse view current over the whole history cost about 155k tokens, against 1.9M for
-  reading every diff and 11.7M for re-reading changed files.
+fxmap started as a "level of detail" tree of a crate (that was its first name, `lod`). It had
+deterministic summaries that propagate upward only while they change, and a top-down spec in
+`fxmap.toml` that code is checked against:
+- `intent` and allowed `effects` per module;
+- `fxmap check` reports a module that does more than its spec allows, with the chain that
+  breaks it;
+- `fxmap scaffold` turns a spec into compiling stubs;
+- children are marked stale when their parent's spec changes, until reviewed.
 
-[experiments/history/REPORT.md](experiments/history/REPORT.md) has the method, the tables and the
-caveats. The most important caveat: the coarse view holds less information than the files, so this
-measures the cost of keeping a map current, not task performance.
+[demo/notes](demo/notes) is a small CLI built that way. `fxmap replay` measured the summaries over
+all of `just`'s history ([experiments/history/REPORT.md](experiments/history/REPORT.md)):
+- 50% of commits changed no summary;
+- keeping the coarse view current cost about 155k tokens, against 1.9M for reading every diff.
 
-### Exact call resolution with rust-analyzer
+## Related work
 
-```powershell
-rustup component add rust-src          # rust-analyzer needs the std source to infer types
-rust-analyzer scip path	o\crate --output crate.scip
-lod --root path\to\crate --scip crate.scip show crate::config::Config::command_color_stderr
-```
+Several tools have parts of this, and [fxmap/ROADMAP.md](fxmap/ROADMAP.md) lists the ideas taken
+from them. None found combines a type-exact call graph, transitive effects with evidence, and
+answers built for an LLM's context:
+- [cargo-capsec](https://docs.rs/crate/cargo-capsec/0.2.2/source/README.md): capability audits
+  for people and CI.
+- [cargo-capslock](https://alpha-omega.dev/?p=1575): capabilities per binary.
+- [Codebase-Memory](https://arxiv.org/html/2603.27277v1): a name-matched graph for agents.
+- LSP servers exposed as MCP tools (Serena, rust-analyzer MCP): navigation without effects.
 
-Make the index from a checkout you trust: rust-analyzer runs the crate's build scripts and proc
-macros. `lod` warns when source files are newer than the index. On `just` (783 functions), the
-index removed 718 of the 2,199 call edges found by name (calls like `.error()` linked to unrelated
-methods with that name), and added 160 real ones (calls to methods named like std methods, such as
-`get` or `push`, which resolution by name skips). On the 20 effect questions in
-`experiments/benchmark/tasks/q-*`, `lod` went from 16 to 18 right. The two it still gets wrong are
-real call paths that a runtime check makes unreachable, which no call graph can see.
+## License
 
-## Limits of the prototype
-
-- Whole-crate recompute on every run (fast for small crates). The *output* is incremental (what changed, where it
-  stopped), but the computation isn't; a real version would sit on rust-analyzer's Salsa database, which already does
-  early-cutoff memoization. A SCIP index (above) gives exact resolution today, but it is a snapshot for one target
-  and has to be remade after edits. rust-analyzer's index has no trait-implementation relationships, so a call
-  through a trait method of the crate links to every implementation of it (and to the trait's default body, if it
-  has one).
-- Calls through closures stored in fields or passed into other crates (`(self.work)()`, a callback a library calls
-  later) are not followed, and `Display` impls invoked implicitly are not tracked. `Drop` impls only give possible
-  effects, found from the types functions return. Macro arguments are analysed only when they parse as
-  comma-separated expressions.
-- One crate at a time (plus its path dependencies, for effects); no workspace/service level yet. The same roll-up would work one level higher: a service's
-  interface is its API schema, its effects are the union of its crates'.
-- Contracts are interfaces and effects only. Natural next contracts: error types, invariants as property tests,
-  "no direct effect X" (vs transitive), dependency rules ("model must not depend on storage").
-- `scaffold` writes simple stubs; type definitions get placeholder bodies.
-
-## Ideas for next steps
-
-1. Expose `tree`/`show`/`check` as tools to an agent and compare against a plain file-browsing agent on real tasks.
-2. Lazily regenerated prose summaries: an LLM writes a summary per node, stored with the summary hash it was written
-   against; it's regenerated only for nodes whose hash changed, and only when someone reads that node.
-3. Move to rust-analyzer (Salsa + HIR) for real incrementality and accurate resolution.
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT)
+at your option.

@@ -1,5 +1,9 @@
 # Agent benchmark: does the `lod` tree help a coding agent?
 
+> **Name.** The tool was called `lod` (level of detail) until 2026-12-09, when it was renamed
+> `fxmap`. This document is a dated record, so text written before then keeps the old name; it
+> means the same tool. See the amendment "The rename to fxmap" for what changed in the harness.
+
 Status: design, not built yet. It follows the history experiment
 ([../history/REPORT.md](../history/REPORT.md)), which showed that the coarse
 view is cheap to keep current. That experiment said nothing about whether an
@@ -335,6 +339,78 @@ the other functions of its type or module (the 12 nearest, with their signatures
 so the read notes of arm L and the Claude Code hook, add up to three call sites from outside the
 lines read. Arm T runs with this `lod`, and L is rerun with it, so that T against L measures the
 trust paragraph alone; earlier runs of B, B+, H and L used the `lod` before it.
+
+**Arm T2 and the "not certain" answer, 2026-12-09 (exploratory).** T's only wrong answer in the
+mixed question run was "can `GitSource::download` reach the network?": `lod` said `net?`, through
+the blanket `impl Source for &mut T` that forwards `(**self).download` to one of 7 impls, and the
+model took the `?` as a yes. `lod show --effect` now says an unsure effect is "not certain ... a
+possible but unproven" effect, names the step of the chain the answer turns on (the call with
+several targets), says that the answer is no if the type it is called on does not lead to the
+effect, and, when that call is made on a generic, points at the call one step up where the type is
+decided. T2 is T with the trust paragraph's sentence about `?` replaced by: "not certain" is not a
+yes; read the call it names and the call site it points to. T2 runs with this `lod`.
+
+**Receiver types in "not certain" answers, 2026-12-09 (after the T2 runs).** T2 did not fix
+`GitSource::download`: both 9B samples read the two call sites the answer pointed to and still
+answered yes, because deciding needs the type of `self.path_source`, which they never looked
+up. A fix inside the call graph (resolving the blanket `impl Source for &mut T` per caller) would
+fix only this: cargo has one such impl and `just` one, while 29 uses of `dyn` crate traits, which
+no static analysis can resolve, make most uncertain calls. So `lod` now reads the declared types
+of fields, parameters and locals from the SCIP index's hover text, records for each method call
+the field or variable its receiver starts from, and an uncertain `--effect` answer adds, at the
+decisive call (and at the call one step up when it is in a generic function), "`.m()` is called
+on a value that comes from `x`, declared `x: T`"; when that type names some of the possible
+targets, it says whether each has the effect, and if none does, that the answer is no for a value
+of that type. A model-free check over the 56 items of the cargo question tasks: of the 10 that
+`lod` answers "not certain", the hint says "no" for exactly one, `GitSource::download` (gold:
+no); 7 of the other 9 (all gold: yes) get the declared type (`inner: Box<dyn Source>`), which
+shows the call is truly dynamic, and none gets a wrong "no". The same check shows that 9 of the
+10 uncertain effects are real, so T2's "not certain is not a yes" pushes the wrong way more often
+than the right one.
+
+**Wrap-up for answers in text, 2026-12-09, before the localization runs.** The first 11
+localization runs (A, L, T on `loc-cargo-*`, Qwen 3.5 9B, kept in
+`runs/loc-qwen35-9b-c64k/invalid-no-wrapup/`) all ended at a turn, time or context limit without
+an answer, so all scored 0, though most had read the gold file (one read it 18 times). That
+measures whether a small model knows to stop, not what it found. So for question and localization
+tasks, in every arm: one note is added to a turn's tool results when the context is 70% full, 8
+turns remain, or 75% of the time is used ("give your answer now if you can"); and a run that hits
+the turn, time or token limit gets one last turn with no tools, asked for its best answer.
+Results record `wrap_note_turn` and `forced_answer`. Localization tasks get half the budget (40
+turns, 25 minutes) and no `edit`/`write_file` tools (the first runs spent turns editing). A tool
+that raises an OS error (a path the file system rejects) now returns the error to the model
+instead of stopping the batch. Earlier question runs had neither; they ended within 2-13 turns, so
+the note would rarely have fired.
+
+**Arm N, a call graph without effects, 2026-12-09, before any N run.** Agents elsewhere get
+navigation tools built on rust-analyzer's LSP (definitions, references, call hierarchy). The
+question a reader asks first is whether lod's gains come from its effect summaries or just from
+having an exact call graph. Arm N answers it: it is arm L, with the same tools, outline, read notes,
+grep context, callers and paths from the same SCIP index, but lod runs with `LOD_NO_EFFECTS=1`, so
+no output (tool results, outline, read notes) mentions effects, `lod_show` has no `effect`
+parameter, and the tool descriptions say nothing about what functions can do. N against L is the
+value of the effect summaries; N against A is the value of the call graph alone. N has no system
+prompt hint, like L. A real LSP server was not used: it would differ from L in more than the
+effects (another index, other tool names and output), so the comparison would not isolate them.
+
+**Computed dependency effects, 2026-12-09.** Until now, what cargo's dependencies can do came from
+hand-written rules in each task's `lod.toml` (e.g. `git2::Remote::fetch = net`). lod now summarizes
+the registry crates that `Cargo.lock` resolves from their sources in cargo's cache (bottom-up, so a
+crate's summary uses its dependencies' summaries; binding crates `*-sys` and proc macros are
+skipped, and built-in rules mark the C functions of `curl-sys` and `libgit2-sys` that move data),
+and caches each summary by crate version, lod version and rules. Runs from here on record the lod
+build; runs with computed summaries are not pooled with earlier ones. Whether a task keeps its
+hand-written rules is decided per comparison and stated with its results.
+
+**The rename to fxmap, 2026-12-09.** The tool is now `fxmap` and the benchmark's tools are
+`fxmap_show`, `fxmap_callers`, `fxmap_path` and `fxmap_tree` (were `lod_*`); every prompt text
+(tool descriptions, `FXMAP_HINT`, `FXMAP_TRUST`, `FXMAP_TRUST2`, the read notes) is word for word
+what it was, with `fxmap` for `lod`. The switches are `FXMAP_NO_EFFECTS` (arm N),
+`FXMAP_NO_REGISTRY` and `FXMAP_CACHE_DIR`; a task's rules file is `fxmap.toml` (`lod.toml` is
+still read). Results record `fxmap_build`, the hash of the binary. Runs before the rename used the
+old names, so a model saw `lod_show` where it now sees `fxmap_show`; the first runs with the new
+name are also the first with computed dependency effects, so they are not pooled with earlier
+ones either way. The sandbox keeps its names (`C:\lodbench`, the `lodagent` account).
 
 ### Fixed in advance
 
