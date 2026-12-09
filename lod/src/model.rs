@@ -93,6 +93,8 @@ pub struct Func {
     pub todo: bool,
     pub file: PathBuf,
     pub line: usize,
+    /// Last line of the body.
+    pub end_line: usize,
     /// 0-based column of the function's name, for matching a SCIP index.
     pub col: usize,
     /// (path, line, 0-based column of the last segment)

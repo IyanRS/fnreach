@@ -26,15 +26,21 @@ cargo build
 $lod = ".\target\debug\lod.exe"
 & $lod --root demo/notes tree --depth 1     # zoomed out: modules, intents, contracts, derived effects
 & $lod --root demo/notes tree --from crate::storage --all
-& $lod --root demo/notes show crate::cli::run   # effects with witness chains, callers/callees
+& $lod --root demo/notes show crate::cli::run   # effects with witness chains, callers with their call sites, sibling fns
 & $lod --root demo/notes callers storage::append  # who calls it, up to 3 levels, then all transitive callers
 & $lod --root demo/notes path crate::cli crate::storage   # a shortest call chain, with call sites
 & $lod --root demo/notes check
 & $lod --root demo/notes tree --json        # same tree for tools
 ```
 
-Commands: `tree`, `show`, `callers`, `path`, `check`, `diff`, `snapshot`, `ack NODE.. [-r]`, `scaffold`. Run `lod` with no arguments
+Commands: `tree`, `show`, `in`, `callers`, `path`, `check`, `diff`, `snapshot`, `ack NODE.. [-r]`, `scaffold`. Run `lod` with no arguments
 for help.
+
+**With Claude Code.** `lod/hooks/claude_read.py` is a PostToolUse hook: after Claude reads lines of
+a Rust file, it adds what `lod` knows about the functions in those lines (what each can do through
+any chain of calls, callers, callees), once per function per session. The agent gets the
+non-local facts with the code it is already reading, without having to call a tool. Install
+instructions are at the top of the file.
 
 ## What the walkthrough showed (real output from building the demo)
 
@@ -114,7 +120,7 @@ measures the cost of keeping a map current, not task performance.
 ```powershell
 rustup component add rust-src          # rust-analyzer needs the std source to infer types
 rust-analyzer scip path	o\crate --output crate.scip
-lod --root path	o\crate --scip crate.scip show crate::config::Config::command_color_stderr
+lod --root path\to\crate --scip crate.scip show crate::config::Config::command_color_stderr
 ```
 
 Make the index from a checkout you trust: rust-analyzer runs the crate's build scripts and proc

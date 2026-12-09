@@ -13,6 +13,18 @@ const SCOPE_NOTE: &str = "test code and other crates of the workspace are not in
 /// A node by its full path, or by a unique tail of it (`Note::new` for `crate::model::Note::new`).
 pub fn find_node(k: &Crate, name: &str) -> Result<String, String> {
     let name = name.trim().trim_start_matches("::");
+    // `src/x.rs:142`: the innermost function whose body holds that line.
+    if let Some((file, line)) = name.rsplit_once(':').filter(|(f, _)| f.ends_with(".rs")) {
+        let line: usize = line.parse().map_err(|_| format!("`{line}` is not a line number"))?;
+        let file = file.trim_start_matches("./").replace('\\', "/");
+        return k
+            .fns
+            .values()
+            .filter(|f| k.rel(&f.file) == file && f.line <= line && line <= f.end_line)
+            .max_by_key(|f| f.line)
+            .map(|f| f.id.clone())
+            .ok_or_else(|| format!("no function of the crate holds {file}:{line}"));
+    }
     if k.exists(name) {
         return Ok(name.to_string());
     }
@@ -31,7 +43,34 @@ pub fn find_node(k: &Crate, name: &str) -> Result<String, String> {
     let mut hits: Vec<&String> = k.modules.keys().chain(k.fns.keys()).filter(|id| id.ends_with(&tail)).collect();
     hits.sort();
     match hits.len() {
-        0 => Err(format!("no node `{name}`")),
+        0 => {
+            // Suggest nodes with the same last segment, then ones that contain it.
+            let last = name.rsplit("::").next().unwrap_or(name);
+            let all = || k.modules.keys().chain(k.fns.keys());
+            let mut near: Vec<&String> = all().filter(|id| id.rsplit("::").next() == Some(last)).collect();
+            if near.is_empty() {
+                let l = last.to_lowercase();
+                near = all()
+                    .filter(|id| {
+                        id.rsplit("::").next().is_some_and(|s| {
+                            let s = s.to_lowercase();
+                            s.contains(&l) || (s.len() >= 4 && l.contains(&s))
+                        })
+                    })
+                    .collect();
+            }
+            // Nodes under the same parent as the name asked for come first.
+            let parent = name.rsplit_once("::").map(|(p, _)| p.trim_start_matches("crate::")).unwrap_or("");
+            near.sort_by_key(|id| (parent.is_empty() || !id.contains(parent), id.len(), (*id).clone()));
+            if near.is_empty() {
+                Err(format!("no node `{name}`"))
+            } else {
+                let n = near.len();
+                let shown: Vec<&str> = near.iter().take(8).map(|s| s.as_str()).collect();
+                let more = if n > 8 { format!(", and {} more", n - 8) } else { String::new() };
+                Err(format!("no node `{name}`; did you mean: {}{more}", shown.join(", ")))
+            }
+        }
         1 => Ok(hits[0].clone()),
         n => {
             let shown: Vec<&str> = hits.iter().take(12).map(|s| s.as_str()).collect();

@@ -57,6 +57,9 @@
 > - Locally resolved runs are checked against the whole testsuite, to catch regressions.
 > - An exploratory arm B+ tells the agent what the `lod` tools are for, because B never called
 >   `lod` on real work so far.
+> - `lod show` is compact by default (one line per effect, at most 8 callers and callees).
+> - An exploratory arm H has no `lod` tools: each read of a `.rs` file ends with `lod`'s facts
+>   about the functions in the lines read.
 > - The 12 candidates whose fix spans several modules form their own stratum.
 >
 > The plan, with what is fixed in advance and the steps to run it on another machine, is in
@@ -132,9 +135,14 @@ python -m bench run --out q-local --model local:qwen3.5-9b --arms A,B --ids q-ca
 - **Context limit.** History is never compacted. When a request no longer fits the model's
   context, the run ends with the outcome `context_limit` and counts as unresolved. This outcome
   is the measure of whether `lod` lets a small-context model finish what plain reading can't.
-- **Output limits.** Tool results are capped at the same sizes as for API models (30,000
-  characters, 800 lines a read), in both arms. At 32k tokens, one long read takes about a quarter
-  of the context.
+- **Output limits.** Below 200k tokens of context, tool results are capped in proportion to it,
+  in every arm: a result at 5% of the context (4 characters a token), a read at that many
+  characters / 40 lines, grep at / 100 matches, and the tool results of one turn at three
+  results. At 32k tokens: 6,553 characters, 163 lines, 65 matches, 19,659 characters a turn. The
+  system prompt states these limits and the context size.
+- **Truncation.** LM Studio can silently drop the start of a conversation that no longer fits.
+  A prompt that shrinks by more than 2% (at least 256 tokens) from the previous turn ends the
+  run as `context_limit` too.
 - **Reasoning.** It is logged as a thinking block but not sent back in later turns.
 
 A run resumes where it stopped: runs already in `results.jsonl` are skipped. The plan is shuffled

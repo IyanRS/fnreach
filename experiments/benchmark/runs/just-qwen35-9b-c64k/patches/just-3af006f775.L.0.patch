@@ -1,0 +1,41 @@
+diff --git a/src/config_error.rs b/src/config_error.rs
+index c80f66a..a7bc7ce 100644
+--- a/src/config_error.rs
++++ b/src/config_error.rs
+@@ -31,23 +31,31 @@ pub(crate) enum ConfigError {
+     arguments: Vec<String>,
+   },
+   #[snafu(display(
+-      "`--{subcommand}` used with unexpected overrides: {}",
+-      List::and_ticked(overrides.iter()),
++    "`--{subcommand}` used with unexpected overrides: {}",
++    List::and_ticked(overrides.iter()),
+   ))]
+   SubcommandOverrides {
+     subcommand: &'static str,
+     overrides: Vec<String>,
+   },
+   #[snafu(display(
+-      "`--{subcommand}` used with unexpected overrides: {}; and arguments: {}",
+-      List::and_ticked(overrides.iter()),
+-      List::and_ticked(arguments)))
++    "`--{subcommand}` used with unexpected overrides: {}; and arguments: {}",
++    List::and_ticked(overrides.iter()),
++    List::and_ticked(arguments)))
+   ]
+   SubcommandOverridesAndArguments {
+     subcommand: &'static str,
+     overrides: Vec<String>,
+     arguments: Vec<String>,
+   },
++  #[snafu(display(
++    "the argument '--{arg}' cannot be used with '[ARGUMENTS]...'
++
++Usage: just --shell <SHELL> --completions <SHELL> [ARGUMENTS]...
++
++For more information, try '--help'.",
++  ))]
++  TrailingArguments { arg: &'static str },
+ }
+ 
+ impl ConfigError {

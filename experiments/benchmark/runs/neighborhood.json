@@ -1,0 +1,4268 @@
+[
+ {
+  "pr": 17826,
+  "gold": [
+   "crate::compiler::build_context::BuildContext::capture_rusage",
+   "crate::workspace::features::CliUnstable::add"
+  ],
+  "seeds": [
+   {
+    "seed": "crate::compiler::build_context::BuildContext::capture_rusage",
+    "others": 1,
+    "others_other_file": 1,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 585
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 10,
+     "chars": 1636
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 827
+    },
+    "grep_files": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 76,
+     "chars": 166294
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 6,
+     "chars": 6099
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 5,
+     "chars": 957
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 5,
+     "chars": 1063
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 9,
+     "chars": 1648
+    }
+   },
+   {
+    "seed": "crate::workspace::features::CliUnstable::add",
+    "others": 1,
+    "others_other_file": 1,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 27,
+     "chars": 5130
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 47,
+     "chars": 9226
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 82,
+     "chars": 20850
+    },
+    "grep_files": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1293,
+     "chars": 1982007
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 34,
+     "chars": 66236
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 87,
+     "chars": 21505
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 830
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 30,
+     "chars": 5770
+    }
+   }
+  ]
+ },
+ {
+  "pr": 17805,
+  "gold": [
+   "crate::ops::cargo_clean::count_bytes"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17806,
+  "gold": [
+   "crate::util::frontmatter::ScriptSource::parse",
+   "crate::workspace::editor::manifest::Embedded::start",
+   "crate::workspace::editor::manifest::LocalManifest::try_new",
+   "crate::workspace::editor::manifest::LocalManifest::write"
+  ],
+  "seeds": [
+   {
+    "seed": "crate::util::frontmatter::ScriptSource::parse",
+    "others": 3,
+    "others_other_file": 3,
+    "lod1": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.3333333333333333,
+     "fns": 8,
+     "chars": 1090
+    },
+    "lod2": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.3333333333333333,
+     "fns": 16,
+     "chars": 2308
+    },
+    "grep": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.3333333333333333,
+     "fns": 119,
+     "chars": 27243
+    },
+    "grep_files": {
+     "recall": 1.0,
+     "recall_other_file": 1.0,
+     "fns": 1562,
+     "chars": 2101580
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 21,
+     "chars": 20880
+    },
+    "grep+lod1": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.3333333333333333,
+     "fns": 125,
+     "chars": 28028
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 10,
+     "chars": 1330
+    },
+    "related": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.3333333333333333,
+     "fns": 18,
+     "chars": 2420
+    }
+   },
+   {
+    "seed": "crate::workspace::editor::manifest::Embedded::start",
+    "others": 3,
+    "others_other_file": 1,
+    "lod1": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 151
+    },
+    "lod2": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.0,
+     "fns": 7,
+     "chars": 1099
+    },
+    "grep": {
+     "recall": 1.0,
+     "recall_other_file": 1.0,
+     "fns": 65,
+     "chars": 16564
+    },
+    "grep_files": {
+     "recall": 1.0,
+     "recall_other_file": 1.0,
+     "fns": 815,
+     "chars": 1271284
+    },
+    "same_file": {
+     "recall": 0.6666666666666666,
+     "recall_other_file": 0.0,
+     "fns": 35,
+     "chars": 25413
+    },
+    "grep+lod1": {
+     "recall": 1.0,
+     "recall_other_file": 1.0,
+     "fns": 65,
+     "chars": 16564
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 2,
+     "chars": 279
+    },
+    "related": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.0,
+     "fns": 3,
+     "chars": 430
+    }
+   },
+   {
+    "seed": "crate::workspace::editor::manifest::LocalManifest::try_new",
+    "others": 3,
+    "others_other_file": 1,
+    "lod1": {
+     "recall": 0.6666666666666666,
+     "recall_other_file": 1.0,
+     "fns": 14,
+     "chars": 2014
+    },
+    "lod2": {
+     "recall": 0.6666666666666666,
+     "recall_other_file": 1.0,
+     "fns": 24,
+     "chars": 3684
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 8,
+     "chars": 2926
+    },
+    "grep_files": {
+     "recall": 0.6666666666666666,
+     "recall_other_file": 0.0,
+     "fns": 156,
+     "chars": 258348
+    },
+    "same_file": {
+     "recall": 0.6666666666666666,
+     "recall_other_file": 0.0,
+     "fns": 35,
+     "chars": 25413
+    },
+    "grep+lod1": {
+     "recall": 0.6666666666666666,
+     "recall_other_file": 1.0,
+     "fns": 16,
+     "chars": 3992
+    },
+    "siblings": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.0,
+     "fns": 12,
+     "chars": 2279
+    },
+    "related": {
+     "recall": 1.0,
+     "recall_other_file": 1.0,
+     "fns": 26,
+     "chars": 4293
+    }
+   },
+   {
+    "seed": "crate::workspace::editor::manifest::LocalManifest::write",
+    "others": 3,
+    "others_other_file": 1,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 0,
+     "chars": 0
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 0,
+     "chars": 0
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 119,
+     "chars": 23505
+    },
+    "grep_files": {
+     "recall": 0.6666666666666666,
+     "recall_other_file": 0.0,
+     "fns": 1888,
+     "chars": 2311170
+    },
+    "same_file": {
+     "recall": 0.6666666666666666,
+     "recall_other_file": 0.0,
+     "fns": 35,
+     "chars": 25413
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 119,
+     "chars": 23505
+    },
+    "siblings": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.0,
+     "fns": 12,
+     "chars": 2291
+    },
+    "related": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.0,
+     "fns": 12,
+     "chars": 2291
+    }
+   }
+  ]
+ },
+ {
+  "pr": 17752,
+  "gold": [
+   "crate::sources::git::utils::GitCheckout::reset"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17757,
+  "gold": [],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17518,
+  "gold": [
+   "crate::workspace::profiles::Profile::default_dev",
+   "crate::workspace::profiles::Profiles::predefined_profiles"
+  ],
+  "seeds": [
+   {
+    "seed": "crate::workspace::profiles::Profile::default_dev",
+    "others": 1,
+    "others_other_file": 0,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 2,
+     "chars": 318
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 3,
+     "chars": 489
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 1,
+     "chars": 277
+    },
+    "grep_files": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 63,
+     "chars": 58329
+    },
+    "same_file": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 63,
+     "chars": 58329
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 2,
+     "chars": 399
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 6,
+     "chars": 818
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 7,
+     "chars": 1014
+    }
+   },
+   {
+    "seed": "crate::workspace::profiles::Profiles::predefined_profiles",
+    "others": 1,
+    "others_other_file": 0,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 1,
+     "chars": 171
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 4,
+     "chars": 746
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 1,
+     "chars": 215
+    },
+    "grep_files": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 63,
+     "chars": 58329
+    },
+    "same_file": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 63,
+     "chars": 58329
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 1,
+     "chars": 215
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 12,
+     "chars": 2267
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 12,
+     "chars": 2267
+    }
+   }
+  ]
+ },
+ {
+  "pr": 17556,
+  "gold": [
+   "crate::compiler::fingerprint::calculate_normal",
+   "crate::compiler::trim_paths::trim_paths_remap"
+  ],
+  "seeds": [
+   {
+    "seed": "crate::compiler::fingerprint::calculate_normal",
+    "others": 1,
+    "others_other_file": 1,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 44,
+     "chars": 6151
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 119,
+     "chars": 17224
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 141
+    },
+    "grep_files": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 30,
+     "chars": 94868
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 30,
+     "chars": 94868
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 44,
+     "chars": 6125
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 14,
+     "chars": 2867
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 54,
+     "chars": 8407
+    }
+   },
+   {
+    "seed": "crate::compiler::trim_paths::trim_paths_remap",
+    "others": 1,
+    "others_other_file": 1,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 7,
+     "chars": 1172
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 61,
+     "chars": 8392
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 3,
+     "chars": 397
+    },
+    "grep_files": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 32,
+     "chars": 74073
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 11,
+     "chars": 12866
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 7,
+     "chars": 960
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 11,
+     "chars": 1812
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 12,
+     "chars": 1969
+    }
+   }
+  ]
+ },
+ {
+  "pr": 17702,
+  "gold": [
+   "crate::compiler::job_queue::DrainState::report_warning_count"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17698,
+  "gold": [
+   "crate::resolver::encode::Resolve::serialize"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17687,
+  "gold": [
+   "crate::compiler::crate_type::CrateType::from"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17608,
+  "gold": [
+   "crate::compiler::prepare_rustc"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17625,
+  "gold": [
+   "crate::diagnostics::rules::unused_dependencies::lint_package_build_results"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17594,
+  "gold": [
+   "crate::compiler::build_context::target_info::rustflags_from_target"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17574,
+  "gold": [
+   "crate::util::command_prelude::get_feature_candidates"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17562,
+  "gold": [
+   "crate::context::GlobalContext::get_tool"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17527,
+  "gold": [],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17552,
+  "gold": [
+   "crate::sources::directory::DirectorySource::download",
+   "crate::sources::directory::DirectorySource::new",
+   "crate::sources::directory::DirectorySource::query",
+   "crate::sources::directory::DirectorySource::update",
+   "crate::sources::directory::DirectorySource::verify"
+  ],
+  "seeds": [
+   {
+    "seed": "crate::sources::directory::DirectorySource::download",
+    "others": 4,
+    "others_other_file": 0,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 7,
+     "chars": 1308
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 9,
+     "chars": 1692
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 40,
+     "chars": 12378
+    },
+    "grep_files": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 440,
+     "chars": 493114
+    },
+    "same_file": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 13,
+     "chars": 9822
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 40,
+     "chars": 12378
+    },
+    "siblings": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 13,
+     "chars": 2145
+    },
+    "related": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 20,
+     "chars": 3453
+    }
+   },
+   {
+    "seed": "crate::sources::directory::DirectorySource::new",
+    "others": 4,
+    "others_other_file": 0,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 1,
+     "chars": 166
+    },
+    "lod2": {
+     "recall": 0.25,
+     "recall_other_file": null,
+     "fns": 28,
+     "chars": 5288
+    },
+    "grep": {
+     "recall": 0.5,
+     "recall_other_file": null,
+     "fns": 786,
+     "chars": 180523
+    },
+    "grep_files": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 3007,
+     "chars": 3777233
+    },
+    "same_file": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 13,
+     "chars": 9822
+    },
+    "grep+lod1": {
+     "recall": 0.5,
+     "recall_other_file": null,
+     "fns": 786,
+     "chars": 180523
+    },
+    "siblings": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 13,
+     "chars": 2142
+    },
+    "related": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 14,
+     "chars": 2308
+    }
+   },
+   {
+    "seed": "crate::sources::directory::DirectorySource::query",
+    "others": 4,
+    "others_other_file": 0,
+    "lod1": {
+     "recall": 0.25,
+     "recall_other_file": null,
+     "fns": 35,
+     "chars": 7180
+    },
+    "lod2": {
+     "recall": 0.25,
+     "recall_other_file": null,
+     "fns": 138,
+     "chars": 25017
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 50,
+     "chars": 12725
+    },
+    "grep_files": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 995,
+     "chars": 1209172
+    },
+    "same_file": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 13,
+     "chars": 9822
+    },
+    "grep+lod1": {
+     "recall": 0.25,
+     "recall_other_file": null,
+     "fns": 59,
+     "chars": 13999
+    },
+    "siblings": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 13,
+     "chars": 2108
+    },
+    "related": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 47,
+     "chars": 9156
+    }
+   },
+   {
+    "seed": "crate::sources::directory::DirectorySource::update",
+    "others": 4,
+    "others_other_file": 0,
+    "lod1": {
+     "recall": 0.25,
+     "recall_other_file": null,
+     "fns": 49,
+     "chars": 7346
+    },
+    "lod2": {
+     "recall": 0.5,
+     "recall_other_file": null,
+     "fns": 191,
+     "chars": 32327
+    },
+    "grep": {
+     "recall": 0.25,
+     "recall_other_file": null,
+     "fns": 67,
+     "chars": 16577
+    },
+    "grep_files": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 1175,
+     "chars": 1718613
+    },
+    "same_file": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 13,
+     "chars": 9822
+    },
+    "grep+lod1": {
+     "recall": 0.25,
+     "recall_other_file": null,
+     "fns": 102,
+     "chars": 21071
+    },
+    "siblings": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 13,
+     "chars": 2195
+    },
+    "related": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 61,
+     "chars": 9322
+    }
+   },
+   {
+    "seed": "crate::sources::directory::DirectorySource::verify",
+    "others": 4,
+    "others_other_file": 0,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 7,
+     "chars": 957
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 12,
+     "chars": 1744
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 19,
+     "chars": 4356
+    },
+    "grep_files": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 457,
+     "chars": 645109
+    },
+    "same_file": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 13,
+     "chars": 9822
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 23,
+     "chars": 4825
+    },
+    "siblings": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 13,
+     "chars": 2165
+    },
+    "related": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 20,
+     "chars": 3122
+    }
+   }
+  ]
+ },
+ {
+  "pr": 17536,
+  "gold": [
+   "crate::context::key::ConfigKey::push",
+   "crate::context::target::load_target_tuple"
+  ],
+  "seeds": [
+   {
+    "seed": "crate::context::key::ConfigKey::push",
+    "others": 1,
+    "others_other_file": 1,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 122
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 122
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 285,
+     "chars": 51046
+    },
+    "grep_files": {
+     "recall": 1.0,
+     "recall_other_file": 1.0,
+     "fns": 2232,
+     "chars": 2966990
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 16,
+     "chars": 6738
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 285,
+     "chars": 51046
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 11,
+     "chars": 1362
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 11,
+     "chars": 1362
+    }
+   },
+   {
+    "seed": "crate::context::target::load_target_tuple",
+    "others": 1,
+    "others_other_file": 1,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 2,
+     "chars": 324
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 8,
+     "chars": 1448
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 196
+    },
+    "grep_files": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 115,
+     "chars": 111175
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 6,
+     "chars": 10660
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 2,
+     "chars": 355
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 6,
+     "chars": 1010
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 7,
+     "chars": 1175
+    }
+   }
+  ]
+ },
+ {
+  "pr": 17517,
+  "gold": [
+   "crate::workspace::package::Package::serialized"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17503,
+  "gold": [
+   "crate::compiler::compilation::Compilation::fill_env"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17509,
+  "gold": [
+   "crate::workspace::parser::prepare_toml_for_publish"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17515,
+  "gold": [
+   "crate::compiler::unused_deps::UnusedDepState::new"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17469,
+  "gold": [
+   "crate::ops::resolve::resolve_ws_with_opts"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17478,
+  "gold": [],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17388,
+  "gold": [
+   "crate::ops::cargo_compile::create_bcx",
+   "crate::ops::cargo_install::InstallablePackage::check_yanked_install",
+   "crate::ops::cargo_install::make_ws_rustc_target",
+   "crate::ops::cargo_package::build_lock",
+   "crate::ops::cargo_package::check_yanked",
+   "crate::ops::resolve::resolve_ws_with_opts",
+   "crate::workspace::workspace::Workspace::new_default",
+   "crate::workspace::workspace::Workspace::set_ignore_lock"
+  ],
+  "seeds": [
+   {
+    "seed": "crate::ops::cargo_compile::create_bcx",
+    "others": 7,
+    "others_other_file": 7,
+    "lod1": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.14285714285714285,
+     "fns": 104,
+     "chars": 15921
+    },
+    "lod2": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.14285714285714285,
+     "fns": 265,
+     "chars": 43612
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 462
+    },
+    "grep_files": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 18,
+     "chars": 57606
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 11,
+     "chars": 47448
+    },
+    "grep+lod1": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.14285714285714285,
+     "fns": 104,
+     "chars": 16195
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 10,
+     "chars": 2413
+    },
+    "related": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.14285714285714285,
+     "fns": 109,
+     "chars": 17172
+    }
+   },
+   {
+    "seed": "crate::ops::cargo_install::InstallablePackage::check_yanked_install",
+    "others": 7,
+    "others_other_file": 6,
+    "lod1": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.16666666666666666,
+     "fns": 10,
+     "chars": 1368
+    },
+    "lod2": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.16666666666666666,
+     "fns": 79,
+     "chars": 12314
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 152
+    },
+    "grep_files": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.0,
+     "fns": 15,
+     "chars": 37440
+    },
+    "same_file": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.0,
+     "fns": 15,
+     "chars": 37440
+    },
+    "grep+lod1": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.16666666666666666,
+     "fns": 10,
+     "chars": 1352
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 3,
+     "chars": 825
+    },
+    "related": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.16666666666666666,
+     "fns": 12,
+     "chars": 2025
+    }
+   },
+   {
+    "seed": "crate::ops::cargo_install::make_ws_rustc_target",
+    "others": 7,
+    "others_other_file": 6,
+    "lod1": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.16666666666666666,
+     "fns": 20,
+     "chars": 3689
+    },
+    "lod2": {
+     "recall": 0.2857142857142857,
+     "recall_other_file": 0.3333333333333333,
+     "fns": 45,
+     "chars": 7603
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 2,
+     "chars": 282
+    },
+    "grep_files": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.0,
+     "fns": 15,
+     "chars": 37440
+    },
+    "same_file": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.0,
+     "fns": 15,
+     "chars": 37440
+    },
+    "grep+lod1": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.16666666666666666,
+     "fns": 20,
+     "chars": 3249
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 7,
+     "chars": 1528
+    },
+    "related": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.16666666666666666,
+     "fns": 26,
+     "chars": 4943
+    }
+   },
+   {
+    "seed": "crate::ops::cargo_package::build_lock",
+    "others": 7,
+    "others_other_file": 6,
+    "lod1": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.0,
+     "fns": 22,
+     "chars": 3737
+    },
+    "lod2": {
+     "recall": 0.2857142857142857,
+     "recall_other_file": 0.16666666666666666,
+     "fns": 150,
+     "chars": 24202
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 2,
+     "chars": 290
+    },
+    "grep_files": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.0,
+     "fns": 23,
+     "chars": 46224
+    },
+    "same_file": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.0,
+     "fns": 23,
+     "chars": 46224
+    },
+    "grep+lod1": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.0,
+     "fns": 23,
+     "chars": 3789
+    },
+    "siblings": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.0,
+     "fns": 16,
+     "chars": 3223
+    },
+    "related": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.0,
+     "fns": 35,
+     "chars": 6335
+    }
+   },
+   {
+    "seed": "crate::ops::cargo_package::check_yanked",
+    "others": 7,
+    "others_other_file": 6,
+    "lod1": {
+     "recall": 0.2857142857142857,
+     "recall_other_file": 0.16666666666666666,
+     "fns": 65,
+     "chars": 10210
+    },
+    "lod2": {
+     "recall": 0.2857142857142857,
+     "recall_other_file": 0.16666666666666666,
+     "fns": 151,
+     "chars": 23235
+    },
+    "grep": {
+     "recall": 0.2857142857142857,
+     "recall_other_file": 0.16666666666666666,
+     "fns": 2,
+     "chars": 223
+    },
+    "grep_files": {
+     "recall": 0.42857142857142855,
+     "recall_other_file": 0.3333333333333333,
+     "fns": 40,
+     "chars": 88007
+    },
+    "same_file": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.0,
+     "fns": 23,
+     "chars": 46224
+    },
+    "grep+lod1": {
+     "recall": 0.2857142857142857,
+     "recall_other_file": 0.16666666666666666,
+     "fns": 65,
+     "chars": 10060
+    },
+    "siblings": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.0,
+     "fns": 16,
+     "chars": 3244
+    },
+    "related": {
+     "recall": 0.2857142857142857,
+     "recall_other_file": 0.16666666666666666,
+     "fns": 80,
+     "chars": 13247
+    }
+   },
+   {
+    "seed": "crate::ops::resolve::resolve_ws_with_opts",
+    "others": 7,
+    "others_other_file": 7,
+    "lod1": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.14285714285714285,
+     "fns": 53,
+     "chars": 9287
+    },
+    "lod2": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.14285714285714285,
+     "fns": 212,
+     "chars": 33916
+    },
+    "grep": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.14285714285714285,
+     "fns": 6,
+     "chars": 938
+    },
+    "grep_files": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.14285714285714285,
+     "fns": 182,
+     "chars": 278437
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 10,
+     "chars": 43935
+    },
+    "grep+lod1": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.14285714285714285,
+     "fns": 53,
+     "chars": 8987
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 10,
+     "chars": 2119
+    },
+    "related": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.14285714285714285,
+     "fns": 59,
+     "chars": 10486
+    }
+   },
+   {
+    "seed": "crate::workspace::workspace::Workspace::new_default",
+    "others": 7,
+    "others_other_file": 6,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 2,
+     "chars": 423
+    },
+    "lod2": {
+     "recall": 0.2857142857142857,
+     "recall_other_file": 0.3333333333333333,
+     "fns": 20,
+     "chars": 3790
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 2,
+     "chars": 359
+    },
+    "grep_files": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.0,
+     "fns": 106,
+     "chars": 91728
+    },
+    "same_file": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.0,
+     "fns": 106,
+     "chars": 91728
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 2,
+     "chars": 359
+    },
+    "siblings": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.0,
+     "fns": 73,
+     "chars": 11914
+    },
+    "related": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.0,
+     "fns": 73,
+     "chars": 11914
+    }
+   },
+   {
+    "seed": "crate::workspace::workspace::Workspace::set_ignore_lock",
+    "others": 7,
+    "others_other_file": 6,
+    "lod1": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.16666666666666666,
+     "fns": 1,
+     "chars": 249
+    },
+    "lod2": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.16666666666666666,
+     "fns": 3,
+     "chars": 971
+    },
+    "grep": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.16666666666666666,
+     "fns": 1,
+     "chars": 196
+    },
+    "grep_files": {
+     "recall": 0.42857142857142855,
+     "recall_other_file": 0.3333333333333333,
+     "fns": 122,
+     "chars": 129168
+    },
+    "same_file": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.0,
+     "fns": 106,
+     "chars": 91728
+    },
+    "grep+lod1": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.16666666666666666,
+     "fns": 1,
+     "chars": 196
+    },
+    "siblings": {
+     "recall": 0.14285714285714285,
+     "recall_other_file": 0.0,
+     "fns": 73,
+     "chars": 11922
+    },
+    "related": {
+     "recall": 0.2857142857142857,
+     "recall_other_file": 0.16666666666666666,
+     "fns": 74,
+     "chars": 12171
+    }
+   }
+  ]
+ },
+ {
+  "pr": 17335,
+  "gold": [
+   "crate::resolver::version_prefs::PublishAgePolicy::for_report",
+   "crate::workspace::features::CliUnstable::add",
+   "crate::workspace::workspace::Workspace::set_resolve_behavior",
+   "crate::workspace::workspace::warn_unused_min_publish_age"
+  ],
+  "seeds": [
+   {
+    "seed": "crate::resolver::version_prefs::PublishAgePolicy::for_report",
+    "others": 3,
+    "others_other_file": 3,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 6,
+     "chars": 876
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 12,
+     "chars": 2290
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 2,
+     "chars": 226
+    },
+    "grep_files": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 46,
+     "chars": 64092
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 19,
+     "chars": 27970
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 6,
+     "chars": 745
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 716
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 9,
+     "chars": 1400
+    }
+   },
+   {
+    "seed": "crate::workspace::features::CliUnstable::add",
+    "others": 3,
+    "others_other_file": 3,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 27,
+     "chars": 5130
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 47,
+     "chars": 9239
+    },
+    "grep": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.3333333333333333,
+     "fns": 84,
+     "chars": 20627
+    },
+    "grep_files": {
+     "recall": 0.6666666666666666,
+     "recall_other_file": 0.6666666666666666,
+     "fns": 1350,
+     "chars": 2048485
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 36,
+     "chars": 66391
+    },
+    "grep+lod1": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.3333333333333333,
+     "fns": 89,
+     "chars": 21282
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 5,
+     "chars": 1000
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 31,
+     "chars": 5940
+    }
+   },
+   {
+    "seed": "crate::workspace::workspace::Workspace::set_resolve_behavior",
+    "others": 3,
+    "others_other_file": 2,
+    "lod1": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.0,
+     "fns": 17,
+     "chars": 2591
+    },
+    "lod2": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.0,
+     "fns": 41,
+     "chars": 6662
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 2,
+     "chars": 225
+    },
+    "grep_files": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.0,
+     "fns": 107,
+     "chars": 92873
+    },
+    "same_file": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.0,
+     "fns": 107,
+     "chars": 92873
+    },
+    "grep+lod1": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.0,
+     "fns": 17,
+     "chars": 2393
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 73,
+     "chars": 11941
+    },
+    "related": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.0,
+     "fns": 85,
+     "chars": 13704
+    }
+   },
+   {
+    "seed": "crate::workspace::workspace::warn_unused_min_publish_age",
+    "others": 3,
+    "others_other_file": 2,
+    "lod1": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.0,
+     "fns": 2,
+     "chars": 279
+    },
+    "lod2": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 702
+    },
+    "grep": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 192
+    },
+    "grep_files": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.0,
+     "fns": 107,
+     "chars": 92873
+    },
+    "same_file": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.0,
+     "fns": 107,
+     "chars": 92873
+    },
+    "grep+lod1": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.0,
+     "fns": 2,
+     "chars": 317
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 6,
+     "chars": 1191
+    },
+    "related": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": 0.0,
+     "fns": 8,
+     "chars": 1470
+    }
+   }
+  ]
+ },
+ {
+  "pr": 17373,
+  "gold": [],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17298,
+  "gold": [
+   "crate::compiler::add_error_format_and_color",
+   "crate::compiler::job_queue::DrainState::drain_the_queue",
+   "crate::compiler::prepare_rustc",
+   "crate::diagnostics::passes::emit_parse_pkg_diagnostics",
+   "crate::diagnostics::passes::emit_parse_ws_diagnostics",
+   "crate::workspace::features::CliUnstable::add",
+   "crate::workspace::parser::read_manifest",
+   "crate::workspace::parser::to_real_manifest",
+   "crate::workspace::parser::to_workspace_config",
+   "crate::workspace::parser::verify_lints",
+   "crate::workspace::parser::warn_for_cargo_lint_feature"
+  ],
+  "seeds": [
+   {
+    "seed": "crate::compiler::add_error_format_and_color",
+    "others": 10,
+    "others_other_file": 9,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 589
+    },
+    "lod2": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 6,
+     "chars": 883
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 2,
+     "chars": 279
+    },
+    "grep_files": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 48,
+     "chars": 99954
+    },
+    "same_file": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 48,
+     "chars": 99954
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 534
+    },
+    "siblings": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 40,
+     "chars": 6500
+    },
+    "related": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 42,
+     "chars": 6755
+    }
+   },
+   {
+    "seed": "crate::compiler::job_queue::DrainState::drain_the_queue",
+    "others": 10,
+    "others_other_file": 10,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 25,
+     "chars": 3850
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 158,
+     "chars": 25145
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 500
+    },
+    "grep_files": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 36,
+     "chars": 101280
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 24,
+     "chars": 53831
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 25,
+     "chars": 4182
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 14,
+     "chars": 2709
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 35,
+     "chars": 5741
+    }
+   },
+   {
+    "seed": "crate::compiler::prepare_rustc",
+    "others": 10,
+    "others_other_file": 9,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 25,
+     "chars": 3645
+    },
+    "lod2": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 131,
+     "chars": 18799
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 203
+    },
+    "grep_files": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 48,
+     "chars": 99954
+    },
+    "same_file": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 48,
+     "chars": 99954
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 25,
+     "chars": 3688
+    },
+    "siblings": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 40,
+     "chars": 6508
+    },
+    "related": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 61,
+     "chars": 9502
+    }
+   },
+   {
+    "seed": "crate::diagnostics::passes::emit_parse_pkg_diagnostics",
+    "others": 10,
+    "others_other_file": 9,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 30,
+     "chars": 4263
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 44,
+     "chars": 6295
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 178
+    },
+    "grep_files": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 8909
+    },
+    "same_file": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 8909
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 30,
+     "chars": 4249
+    },
+    "siblings": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 668
+    },
+    "related": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 33,
+     "chars": 4739
+    }
+   },
+   {
+    "seed": "crate::diagnostics::passes::emit_parse_ws_diagnostics",
+    "others": 10,
+    "others_other_file": 9,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 21,
+     "chars": 3280
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 37,
+     "chars": 5680
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 156
+    },
+    "grep_files": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 8909
+    },
+    "same_file": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 8909
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 21,
+     "chars": 3244
+    },
+    "siblings": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 698
+    },
+    "related": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 24,
+     "chars": 3786
+    }
+   },
+   {
+    "seed": "crate::workspace::features::CliUnstable::add",
+    "others": 10,
+    "others_other_file": 10,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 27,
+     "chars": 5130
+    },
+    "lod2": {
+     "recall": 0.1,
+     "recall_other_file": 0.1,
+     "fns": 47,
+     "chars": 9239
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 84,
+     "chars": 20627
+    },
+    "grep_files": {
+     "recall": 0.8,
+     "recall_other_file": 0.8,
+     "fns": 1349,
+     "chars": 2043486
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 36,
+     "chars": 66347
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 89,
+     "chars": 21282
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 5,
+     "chars": 1000
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 31,
+     "chars": 5940
+    }
+   },
+   {
+    "seed": "crate::workspace::parser::read_manifest",
+    "others": 10,
+    "others_other_file": 6,
+    "lod1": {
+     "recall": 0.2,
+     "recall_other_file": 0.0,
+     "fns": 26,
+     "chars": 5246
+    },
+    "lod2": {
+     "recall": 0.4,
+     "recall_other_file": 0.16666666666666666,
+     "fns": 167,
+     "chars": 30510
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 6,
+     "chars": 1470
+    },
+    "grep_files": {
+     "recall": 0.4,
+     "recall_other_file": 0.0,
+     "fns": 232,
+     "chars": 269127
+    },
+    "same_file": {
+     "recall": 0.4,
+     "recall_other_file": 0.0,
+     "fns": 60,
+     "chars": 117976
+    },
+    "grep+lod1": {
+     "recall": 0.2,
+     "recall_other_file": 0.0,
+     "fns": 26,
+     "chars": 5515
+    },
+    "siblings": {
+     "recall": 0.4,
+     "recall_other_file": 0.0,
+     "fns": 53,
+     "chars": 12609
+    },
+    "related": {
+     "recall": 0.4,
+     "recall_other_file": 0.0,
+     "fns": 68,
+     "chars": 15098
+    }
+   },
+   {
+    "seed": "crate::workspace::parser::to_real_manifest",
+    "others": 10,
+    "others_other_file": 6,
+    "lod1": {
+     "recall": 0.2,
+     "recall_other_file": 0.0,
+     "fns": 75,
+     "chars": 12285
+    },
+    "lod2": {
+     "recall": 0.3,
+     "recall_other_file": 0.0,
+     "fns": 153,
+     "chars": 24670
+    },
+    "grep": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 3,
+     "chars": 281
+    },
+    "grep_files": {
+     "recall": 0.4,
+     "recall_other_file": 0.0,
+     "fns": 69,
+     "chars": 142167
+    },
+    "same_file": {
+     "recall": 0.4,
+     "recall_other_file": 0.0,
+     "fns": 60,
+     "chars": 117976
+    },
+    "grep+lod1": {
+     "recall": 0.2,
+     "recall_other_file": 0.0,
+     "fns": 75,
+     "chars": 12012
+    },
+    "siblings": {
+     "recall": 0.4,
+     "recall_other_file": 0.0,
+     "fns": 53,
+     "chars": 12304
+    },
+    "related": {
+     "recall": 0.4,
+     "recall_other_file": 0.0,
+     "fns": 115,
+     "chars": 21965
+    }
+   },
+   {
+    "seed": "crate::workspace::parser::to_workspace_config",
+    "others": 10,
+    "others_other_file": 6,
+    "lod1": {
+     "recall": 0.2,
+     "recall_other_file": 0.0,
+     "fns": 7,
+     "chars": 1089
+    },
+    "lod2": {
+     "recall": 0.3,
+     "recall_other_file": 0.0,
+     "fns": 22,
+     "chars": 3921
+    },
+    "grep": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 177
+    },
+    "grep_files": {
+     "recall": 0.4,
+     "recall_other_file": 0.0,
+     "fns": 60,
+     "chars": 117976
+    },
+    "same_file": {
+     "recall": 0.4,
+     "recall_other_file": 0.0,
+     "fns": 60,
+     "chars": 117976
+    },
+    "grep+lod1": {
+     "recall": 0.2,
+     "recall_other_file": 0.0,
+     "fns": 7,
+     "chars": 1090
+    },
+    "siblings": {
+     "recall": 0.4,
+     "recall_other_file": 0.0,
+     "fns": 53,
+     "chars": 12525
+    },
+    "related": {
+     "recall": 0.4,
+     "recall_other_file": 0.0,
+     "fns": 55,
+     "chars": 12777
+    }
+   },
+   {
+    "seed": "crate::workspace::parser::verify_lints",
+    "others": 10,
+    "others_other_file": 6,
+    "lod1": {
+     "recall": 0.3,
+     "recall_other_file": 0.0,
+     "fns": 10,
+     "chars": 2037
+    },
+    "lod2": {
+     "recall": 0.4,
+     "recall_other_file": 0.0,
+     "fns": 17,
+     "chars": 3345
+    },
+    "grep": {
+     "recall": 0.2,
+     "recall_other_file": 0.0,
+     "fns": 2,
+     "chars": 204
+    },
+    "grep_files": {
+     "recall": 0.4,
+     "recall_other_file": 0.0,
+     "fns": 60,
+     "chars": 117976
+    },
+    "same_file": {
+     "recall": 0.4,
+     "recall_other_file": 0.0,
+     "fns": 60,
+     "chars": 117976
+    },
+    "grep+lod1": {
+     "recall": 0.3,
+     "recall_other_file": 0.0,
+     "fns": 10,
+     "chars": 1500
+    },
+    "siblings": {
+     "recall": 0.4,
+     "recall_other_file": 0.0,
+     "fns": 53,
+     "chars": 12596
+    },
+    "related": {
+     "recall": 0.4,
+     "recall_other_file": 0.0,
+     "fns": 60,
+     "chars": 13729
+    }
+   },
+   {
+    "seed": "crate::workspace::parser::warn_for_cargo_lint_feature",
+    "others": 10,
+    "others_other_file": 6,
+    "lod1": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 189
+    },
+    "lod2": {
+     "recall": 0.3,
+     "recall_other_file": 0.0,
+     "fns": 3,
+     "chars": 930
+    },
+    "grep": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 206
+    },
+    "grep_files": {
+     "recall": 0.4,
+     "recall_other_file": 0.0,
+     "fns": 60,
+     "chars": 117976
+    },
+    "same_file": {
+     "recall": 0.4,
+     "recall_other_file": 0.0,
+     "fns": 60,
+     "chars": 117976
+    },
+    "grep+lod1": {
+     "recall": 0.1,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 206
+    },
+    "siblings": {
+     "recall": 0.4,
+     "recall_other_file": 0.0,
+     "fns": 53,
+     "chars": 12622
+    },
+    "related": {
+     "recall": 0.4,
+     "recall_other_file": 0.0,
+     "fns": 53,
+     "chars": 12622
+    }
+   }
+  ]
+ },
+ {
+  "pr": 17354,
+  "gold": [
+   "crate::workspace::features::CliUnstable::add"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17274,
+  "gold": [
+   "crate::util::frontmatter::ScriptSource::parse"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17333,
+  "gold": [
+   "crate::ops::cargo_update::write_manifest_upgrades",
+   "crate::workspace::editor::upgrade::unsupported_version_req"
+  ],
+  "seeds": [
+   {
+    "seed": "crate::ops::cargo_update::write_manifest_upgrades",
+    "others": 1,
+    "others_other_file": 1,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 51,
+     "chars": 7706
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 97,
+     "chars": 14668
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 0,
+     "chars": 243
+    },
+    "grep_files": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 30,
+     "chars": 56330
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 29,
+     "chars": 48294
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 51,
+     "chars": 7949
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 17,
+     "chars": 3316
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 68,
+     "chars": 11022
+    }
+   },
+   {
+    "seed": "crate::workspace::editor::upgrade::unsupported_version_req",
+    "others": 1,
+    "others_other_file": 1,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 188
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 2,
+     "chars": 389
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 275
+    },
+    "grep_files": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 8427
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 8427
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 275
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 727
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 727
+    }
+   }
+  ]
+ },
+ {
+  "pr": 17322,
+  "gold": [
+   "crate::ops::cargo_clean::clean"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17126,
+  "gold": [
+   "crate::ops::cargo_add::check_invalid_ws_keys",
+   "crate::ops::cargo_add::resolve_dependency",
+   "crate::workspace::editor::dependency::Dependency::to_toml",
+   "crate::workspace::parser::deprecated_ws_default_features",
+   "crate::workspace::parser::inner_dependency_inherit_with"
+  ],
+  "seeds": [
+   {
+    "seed": "crate::ops::cargo_add::check_invalid_ws_keys",
+    "others": 4,
+    "others_other_file": 3,
+    "lod1": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 308
+    },
+    "lod2": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 2,
+     "chars": 446
+    },
+    "grep": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 193
+    },
+    "grep_files": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 24,
+     "chars": 50835
+    },
+    "same_file": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 24,
+     "chars": 50835
+    },
+    "grep+lod1": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 193
+    },
+    "siblings": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 18,
+     "chars": 3638
+    },
+    "related": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 18,
+     "chars": 3638
+    }
+   },
+   {
+    "seed": "crate::ops::cargo_add::resolve_dependency",
+    "others": 4,
+    "others_other_file": 3,
+    "lod1": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 98,
+     "chars": 14613
+    },
+    "lod2": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 186,
+     "chars": 28794
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 117
+    },
+    "grep_files": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 24,
+     "chars": 50835
+    },
+    "same_file": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 24,
+     "chars": 50835
+    },
+    "grep+lod1": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 98,
+     "chars": 14592
+    },
+    "siblings": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 18,
+     "chars": 3476
+    },
+    "related": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 104,
+     "chars": 15603
+    }
+   },
+   {
+    "seed": "crate::workspace::editor::dependency::Dependency::to_toml",
+    "others": 4,
+    "others_other_file": 4,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 3,
+     "chars": 815
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 7,
+     "chars": 1500
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 2,
+     "chars": 1711
+    },
+    "grep_files": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 90,
+     "chars": 71380
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 54,
+     "chars": 45967
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 3,
+     "chars": 1944
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 25,
+     "chars": 4195
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 27,
+     "chars": 4711
+    }
+   },
+   {
+    "seed": "crate::workspace::parser::deprecated_ws_default_features",
+    "others": 4,
+    "others_other_file": 3,
+    "lod1": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 343
+    },
+    "lod2": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 2,
+     "chars": 675
+    },
+    "grep": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 292
+    },
+    "grep_files": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 60,
+     "chars": 118053
+    },
+    "same_file": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 60,
+     "chars": 118053
+    },
+    "grep+lod1": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 292
+    },
+    "siblings": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 53,
+     "chars": 12598
+    },
+    "related": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 53,
+     "chars": 12598
+    }
+   },
+   {
+    "seed": "crate::workspace::parser::inner_dependency_inherit_with",
+    "others": 4,
+    "others_other_file": 3,
+    "lod1": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 916
+    },
+    "lod2": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 7,
+     "chars": 1760
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 215
+    },
+    "grep_files": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 60,
+     "chars": 118053
+    },
+    "same_file": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 60,
+     "chars": 118053
+    },
+    "grep+lod1": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 799
+    },
+    "siblings": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 53,
+     "chars": 12479
+    },
+    "related": {
+     "recall": 0.25,
+     "recall_other_file": 0.0,
+     "fns": 55,
+     "chars": 12839
+    }
+   }
+  ]
+ },
+ {
+  "pr": 16632,
+  "gold": [
+   "crate::ops::cargo_compile::compile_ws"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17268,
+  "gold": [
+   "crate::workspace::parser::targets::normalize_build",
+   "crate::workspace::parser::targets::to_targets",
+   "crate::workspace::parser::targets::validate_unique_build_scripts"
+  ],
+  "seeds": [
+   {
+    "seed": "crate::workspace::parser::targets::normalize_build",
+    "others": 2,
+    "others_other_file": 0,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 2,
+     "chars": 454
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 3,
+     "chars": 794
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 1,
+     "chars": 174
+    },
+    "grep_files": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 100,
+     "chars": 159590
+    },
+    "same_file": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 39,
+     "chars": 41537
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 2,
+     "chars": 294
+    },
+    "siblings": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 39,
+     "chars": 8865
+    },
+    "related": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 41,
+     "chars": 9319
+    }
+   },
+   {
+    "seed": "crate::workspace::parser::targets::to_targets",
+    "others": 2,
+    "others_other_file": 0,
+    "lod1": {
+     "recall": 0.5,
+     "recall_other_file": null,
+     "fns": 10,
+     "chars": 2260
+    },
+    "lod2": {
+     "recall": 0.5,
+     "recall_other_file": null,
+     "fns": 35,
+     "chars": 6389
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 1,
+     "chars": 186
+    },
+    "grep_files": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 100,
+     "chars": 159590
+    },
+    "same_file": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 39,
+     "chars": 41537
+    },
+    "grep+lod1": {
+     "recall": 0.5,
+     "recall_other_file": null,
+     "fns": 10,
+     "chars": 1965
+    },
+    "siblings": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 39,
+     "chars": 8760
+    },
+    "related": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 43,
+     "chars": 9674
+    }
+   },
+   {
+    "seed": "crate::workspace::parser::targets::validate_unique_build_scripts",
+    "others": 2,
+    "others_other_file": 0,
+    "lod1": {
+     "recall": 0.5,
+     "recall_other_file": null,
+     "fns": 1,
+     "chars": 303
+    },
+    "lod2": {
+     "recall": 0.5,
+     "recall_other_file": null,
+     "fns": 2,
+     "chars": 784
+    },
+    "grep": {
+     "recall": 0.5,
+     "recall_other_file": null,
+     "fns": 1,
+     "chars": 200
+    },
+    "grep_files": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 39,
+     "chars": 41537
+    },
+    "same_file": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 39,
+     "chars": 41537
+    },
+    "grep+lod1": {
+     "recall": 0.5,
+     "recall_other_file": null,
+     "fns": 1,
+     "chars": 200
+    },
+    "siblings": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 39,
+     "chars": 8898
+    },
+    "related": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 39,
+     "chars": 8898
+    }
+   }
+  ]
+ },
+ {
+  "pr": 17208,
+  "gold": [
+   "crate::diagnostics::rules::manual_readme::lint_package_inner",
+   "crate::workspace::parser::default_readme_from_package_root"
+  ],
+  "seeds": [
+   {
+    "seed": "crate::diagnostics::rules::manual_readme::lint_package_inner",
+    "others": 1,
+    "others_other_file": 1,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 24,
+     "chars": 3523
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 27,
+     "chars": 4087
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 13,
+     "chars": 1422
+    },
+    "grep_files": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 14,
+     "chars": 35590
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 3994
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 36,
+     "chars": 4676
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 269
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 24,
+     "chars": 3523
+    }
+   },
+   {
+    "seed": "crate::workspace::parser::default_readme_from_package_root",
+    "others": 1,
+    "others_other_file": 1,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 187
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 3,
+     "chars": 697
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 205
+    },
+    "grep_files": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 60,
+     "chars": 117824
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 60,
+     "chars": 117824
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 205
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 53,
+     "chars": 12656
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 53,
+     "chars": 12656
+    }
+   }
+  ]
+ },
+ {
+  "pr": 17284,
+  "gold": [],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17263,
+  "gold": [],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 16927,
+  "gold": [
+   "crate::resolver::errors::activation_error",
+   "crate::sources::path::PathSource::download",
+   "crate::sources::path::PathSource::preload_with",
+   "crate::sources::path::PathSource::query",
+   "crate::sources::path::PathSource::read_package",
+   "crate::sources::path::PathSource::root_package"
+  ],
+  "seeds": [
+   {
+    "seed": "crate::resolver::errors::activation_error",
+    "others": 5,
+    "others_other_file": 5,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 71,
+     "chars": 10028
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 107,
+     "chars": 15587
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 136
+    },
+    "grep_files": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 22,
+     "chars": 71272
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 12,
+     "chars": 22659
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 71,
+     "chars": 9821
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 5,
+     "chars": 840
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 72,
+     "chars": 10203
+    }
+   },
+   {
+    "seed": "crate::sources::path::PathSource::download",
+    "others": 5,
+    "others_other_file": 1,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 13,
+     "chars": 2050
+    },
+    "lod2": {
+     "recall": 0.2,
+     "recall_other_file": 0.0,
+     "fns": 19,
+     "chars": 2964
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 40,
+     "chars": 12378
+    },
+    "grep_files": {
+     "recall": 0.8,
+     "recall_other_file": 0.0,
+     "fns": 440,
+     "chars": 492107
+    },
+    "same_file": {
+     "recall": 0.8,
+     "recall_other_file": 0.0,
+     "fns": 57,
+     "chars": 41704
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 46,
+     "chars": 13120
+    },
+    "siblings": {
+     "recall": 0.8,
+     "recall_other_file": 0.0,
+     "fns": 18,
+     "chars": 2661
+    },
+    "related": {
+     "recall": 0.8,
+     "recall_other_file": 0.0,
+     "fns": 30,
+     "chars": 4594
+    }
+   },
+   {
+    "seed": "crate::sources::path::PathSource::preload_with",
+    "others": 5,
+    "others_other_file": 1,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 23,
+     "chars": 3166
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 34,
+     "chars": 4938
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 195
+    },
+    "grep_files": {
+     "recall": 0.8,
+     "recall_other_file": 0.0,
+     "fns": 165,
+     "chars": 134789
+    },
+    "same_file": {
+     "recall": 0.8,
+     "recall_other_file": 0.0,
+     "fns": 57,
+     "chars": 41704
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 23,
+     "chars": 3213
+    },
+    "siblings": {
+     "recall": 0.8,
+     "recall_other_file": 0.0,
+     "fns": 18,
+     "chars": 2671
+    },
+    "related": {
+     "recall": 0.8,
+     "recall_other_file": 0.0,
+     "fns": 40,
+     "chars": 5706
+    }
+   },
+   {
+    "seed": "crate::sources::path::PathSource::query",
+    "others": 5,
+    "others_other_file": 1,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 36,
+     "chars": 7276
+    },
+    "lod2": {
+     "recall": 0.2,
+     "recall_other_file": 0.0,
+     "fns": 119,
+     "chars": 22232
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 52,
+     "chars": 13123
+    },
+    "grep_files": {
+     "recall": 1.0,
+     "recall_other_file": 1.0,
+     "fns": 1000,
+     "chars": 1213620
+    },
+    "same_file": {
+     "recall": 0.8,
+     "recall_other_file": 0.0,
+     "fns": 57,
+     "chars": 41704
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 61,
+     "chars": 14328
+    },
+    "siblings": {
+     "recall": 0.8,
+     "recall_other_file": 0.0,
+     "fns": 18,
+     "chars": 2624
+    },
+    "related": {
+     "recall": 0.8,
+     "recall_other_file": 0.0,
+     "fns": 53,
+     "chars": 9783
+    }
+   },
+   {
+    "seed": "crate::sources::path::PathSource::read_package",
+    "others": 5,
+    "others_other_file": 1,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 2,
+     "chars": 291
+    },
+    "lod2": {
+     "recall": 0.6,
+     "recall_other_file": 0.0,
+     "fns": 34,
+     "chars": 6243
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 3,
+     "chars": 561
+    },
+    "grep_files": {
+     "recall": 0.8,
+     "recall_other_file": 0.0,
+     "fns": 167,
+     "chars": 140051
+    },
+    "same_file": {
+     "recall": 0.8,
+     "recall_other_file": 0.0,
+     "fns": 57,
+     "chars": 41704
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 3,
+     "chars": 561
+    },
+    "siblings": {
+     "recall": 0.8,
+     "recall_other_file": 0.0,
+     "fns": 18,
+     "chars": 2694
+    },
+    "related": {
+     "recall": 0.8,
+     "recall_other_file": 0.0,
+     "fns": 19,
+     "chars": 2868
+    }
+   },
+   {
+    "seed": "crate::sources::path::PathSource::root_package",
+    "others": 5,
+    "others_other_file": 1,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 7,
+     "chars": 1511
+    },
+    "lod2": {
+     "recall": 0.2,
+     "recall_other_file": 0.0,
+     "fns": 24,
+     "chars": 4844
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 7,
+     "chars": 885
+    },
+    "grep_files": {
+     "recall": 0.8,
+     "recall_other_file": 0.0,
+     "fns": 238,
+     "chars": 287824
+    },
+    "same_file": {
+     "recall": 0.8,
+     "recall_other_file": 0.0,
+     "fns": 57,
+     "chars": 41704
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 9,
+     "chars": 1120
+    },
+    "siblings": {
+     "recall": 0.8,
+     "recall_other_file": 0.0,
+     "fns": 18,
+     "chars": 2686
+    },
+    "related": {
+     "recall": 0.8,
+     "recall_other_file": 0.0,
+     "fns": 24,
+     "chars": 4080
+    }
+   }
+  ]
+ },
+ {
+  "pr": 17251,
+  "gold": [
+   "crate::diagnostics::rules::unused_dependencies::is_transitive_dep"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17238,
+  "gold": [
+   "crate::compiler::timings::Timings::finished",
+   "crate::ops::cargo_report::timings::prepare_context",
+   "crate::ops::cargo_report::timings::report_timings"
+  ],
+  "seeds": [
+   {
+    "seed": "crate::compiler::timings::Timings::finished",
+    "others": 2,
+    "others_other_file": 2,
+    "lod1": {
+     "recall": 0.5,
+     "recall_other_file": 0.5,
+     "fns": 9,
+     "chars": 1419
+    },
+    "lod2": {
+     "recall": 0.5,
+     "recall_other_file": 0.5,
+     "fns": 37,
+     "chars": 5257
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 14,
+     "chars": 3977
+    },
+    "grep_files": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 309,
+     "chars": 550634
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 6,
+     "chars": 10429
+    },
+    "grep+lod1": {
+     "recall": 0.5,
+     "recall_other_file": 0.5,
+     "fns": 21,
+     "chars": 4982
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 6,
+     "chars": 1016
+    },
+    "related": {
+     "recall": 0.5,
+     "recall_other_file": 0.5,
+     "fns": 15,
+     "chars": 2435
+    }
+   },
+   {
+    "seed": "crate::ops::cargo_report::timings::prepare_context",
+    "others": 2,
+    "others_other_file": 1,
+    "lod1": {
+     "recall": 1.0,
+     "recall_other_file": 1.0,
+     "fns": 23,
+     "chars": 3118
+    },
+    "lod2": {
+     "recall": 1.0,
+     "recall_other_file": 1.0,
+     "fns": 29,
+     "chars": 4043
+    },
+    "grep": {
+     "recall": 1.0,
+     "recall_other_file": 1.0,
+     "fns": 4,
+     "chars": 561
+    },
+    "grep_files": {
+     "recall": 1.0,
+     "recall_other_file": 1.0,
+     "fns": 15,
+     "chars": 42994
+    },
+    "same_file": {
+     "recall": 0.5,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 13787
+    },
+    "grep+lod1": {
+     "recall": 1.0,
+     "recall_other_file": 1.0,
+     "fns": 25,
+     "chars": 3284
+    },
+    "siblings": {
+     "recall": 0.5,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 201
+    },
+    "related": {
+     "recall": 1.0,
+     "recall_other_file": 1.0,
+     "fns": 23,
+     "chars": 3118
+    }
+   },
+   {
+    "seed": "crate::ops::cargo_report::timings::report_timings",
+    "others": 2,
+    "others_other_file": 1,
+    "lod1": {
+     "recall": 0.5,
+     "recall_other_file": 0.0,
+     "fns": 17,
+     "chars": 2405
+    },
+    "lod2": {
+     "recall": 0.5,
+     "recall_other_file": 0.0,
+     "fns": 64,
+     "chars": 8796
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 0,
+     "chars": 224
+    },
+    "grep_files": {
+     "recall": 0.5,
+     "recall_other_file": 0.0,
+     "fns": 2,
+     "chars": 23618
+    },
+    "same_file": {
+     "recall": 0.5,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 13787
+    },
+    "grep+lod1": {
+     "recall": 0.5,
+     "recall_other_file": 0.0,
+     "fns": 17,
+     "chars": 2629
+    },
+    "siblings": {
+     "recall": 0.5,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 201
+    },
+    "related": {
+     "recall": 0.5,
+     "recall_other_file": 0.0,
+     "fns": 17,
+     "chars": 2405
+    }
+   }
+  ]
+ },
+ {
+  "pr": 17220,
+  "gold": [
+   "crate::core::profiles::Profiles::new"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17204,
+  "gold": [
+   "crate::sources::path::read_packages"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 16807,
+  "gold": [
+   "crate::core::features::CliUnstable::add",
+   "crate::core::features::CliUnstable::parse"
+  ],
+  "seeds": [
+   {
+    "seed": "crate::core::features::CliUnstable::add",
+    "others": 1,
+    "others_other_file": 0,
+    "lod1": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 27,
+     "chars": 5112
+    },
+    "lod2": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 47,
+     "chars": 9200
+    },
+    "grep": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 83,
+     "chars": 21574
+    },
+    "grep_files": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 1350,
+     "chars": 2037546
+    },
+    "same_file": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 35,
+     "chars": 65187
+    },
+    "grep+lod1": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 88,
+     "chars": 22209
+    },
+    "siblings": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 5,
+     "chars": 975
+    },
+    "related": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 31,
+     "chars": 5902
+    }
+   },
+   {
+    "seed": "crate::core::features::CliUnstable::parse",
+    "others": 1,
+    "others_other_file": 0,
+    "lod1": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 5,
+     "chars": 653
+    },
+    "lod2": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 10,
+     "chars": 1288
+    },
+    "grep": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 126,
+     "chars": 30059
+    },
+    "grep_files": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 1552,
+     "chars": 2075841
+    },
+    "same_file": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 35,
+     "chars": 65187
+    },
+    "grep+lod1": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 130,
+     "chars": 30554
+    },
+    "siblings": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 5,
+     "chars": 948
+    },
+    "related": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 8,
+     "chars": 1278
+    }
+   }
+  ]
+ },
+ {
+  "pr": 17135,
+  "gold": [
+   "crate::ops::resolve::resolve_ws_with_opts"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ },
+ {
+  "pr": 17139,
+  "gold": [
+   "crate::diagnostics::rules::redundant_homepage::lint_package_inner",
+   "crate::diagnostics::rules::redundant_readme::lint_package_inner",
+   "crate::diagnostics::rules::unused_dependencies::lint_package",
+   "crate::diagnostics::rules::unused_dependencies::lint_package_build_results",
+   "crate::diagnostics::rules::unused_workspace_dependencies::lint_workspace",
+   "crate::diagnostics::rules::unused_workspace_package_fields::lint_workspace"
+  ],
+  "seeds": [
+   {
+    "seed": "crate::diagnostics::rules::redundant_homepage::lint_package_inner",
+    "others": 5,
+    "others_other_file": 5,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 27,
+     "chars": 3935
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 93,
+     "chars": 14092
+    },
+    "grep": {
+     "recall": 0.2,
+     "recall_other_file": 0.2,
+     "fns": 13,
+     "chars": 1512
+    },
+    "grep_files": {
+     "recall": 0.2,
+     "recall_other_file": 0.2,
+     "fns": 14,
+     "chars": 36797
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 4766
+    },
+    "grep+lod1": {
+     "recall": 0.2,
+     "recall_other_file": 0.2,
+     "fns": 39,
+     "chars": 5173
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 274
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 27,
+     "chars": 3935
+    }
+   },
+   {
+    "seed": "crate::diagnostics::rules::redundant_readme::lint_package_inner",
+    "others": 5,
+    "others_other_file": 5,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 27,
+     "chars": 3945
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 93,
+     "chars": 14102
+    },
+    "grep": {
+     "recall": 0.2,
+     "recall_other_file": 0.2,
+     "fns": 13,
+     "chars": 1512
+    },
+    "grep_files": {
+     "recall": 0.2,
+     "recall_other_file": 0.2,
+     "fns": 14,
+     "chars": 36797
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 4634
+    },
+    "grep+lod1": {
+     "recall": 0.2,
+     "recall_other_file": 0.2,
+     "fns": 39,
+     "chars": 5185
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 272
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 27,
+     "chars": 3945
+    }
+   },
+   {
+    "seed": "crate::diagnostics::rules::unused_dependencies::lint_package",
+    "others": 5,
+    "others_other_file": 4,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 27,
+     "chars": 3805
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 99,
+     "chars": 14680
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 10,
+     "chars": 1899
+    },
+    "grep_files": {
+     "recall": 0.6,
+     "recall_other_file": 0.5,
+     "fns": 28,
+     "chars": 82637
+    },
+    "same_file": {
+     "recall": 0.2,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 14663
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 37,
+     "chars": 5704
+    },
+    "siblings": {
+     "recall": 0.2,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 923
+    },
+    "related": {
+     "recall": 0.2,
+     "recall_other_file": 0.0,
+     "fns": 31,
+     "chars": 4728
+    }
+   },
+   {
+    "seed": "crate::diagnostics::rules::unused_dependencies::lint_package_build_results",
+    "others": 5,
+    "others_other_file": 4,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 49,
+     "chars": 6571
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 110,
+     "chars": 16415
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 228
+    },
+    "grep_files": {
+     "recall": 0.2,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 14663
+    },
+    "same_file": {
+     "recall": 0.2,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 14663
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 49,
+     "chars": 6581
+    },
+    "siblings": {
+     "recall": 0.2,
+     "recall_other_file": 0.0,
+     "fns": 4,
+     "chars": 880
+    },
+    "related": {
+     "recall": 0.2,
+     "recall_other_file": 0.0,
+     "fns": 51,
+     "chars": 7034
+    }
+   },
+   {
+    "seed": "crate::diagnostics::rules::unused_workspace_dependencies::lint_workspace",
+    "others": 5,
+    "others_other_file": 5,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 30,
+     "chars": 4272
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 103,
+     "chars": 15294
+    },
+    "grep": {
+     "recall": 0.2,
+     "recall_other_file": 0.2,
+     "fns": 3,
+     "chars": 769
+    },
+    "grep_files": {
+     "recall": 0.2,
+     "recall_other_file": 0.2,
+     "fns": 10,
+     "chars": 41706
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 5691
+    },
+    "grep+lod1": {
+     "recall": 0.2,
+     "recall_other_file": 0.2,
+     "fns": 33,
+     "chars": 5041
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 1,
+     "chars": 152
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 30,
+     "chars": 4272
+    }
+   },
+   {
+    "seed": "crate::diagnostics::rules::unused_workspace_package_fields::lint_workspace",
+    "others": 5,
+    "others_other_file": 5,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 25,
+     "chars": 3518
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 97,
+     "chars": 14393
+    },
+    "grep": {
+     "recall": 0.2,
+     "recall_other_file": 0.2,
+     "fns": 3,
+     "chars": 769
+    },
+    "grep_files": {
+     "recall": 0.2,
+     "recall_other_file": 0.2,
+     "fns": 10,
+     "chars": 41706
+    },
+    "same_file": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 0,
+     "chars": 4509
+    },
+    "grep+lod1": {
+     "recall": 0.2,
+     "recall_other_file": 0.2,
+     "fns": 28,
+     "chars": 4287
+    },
+    "siblings": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 0,
+     "chars": 0
+    },
+    "related": {
+     "recall": 0.0,
+     "recall_other_file": 0.0,
+     "fns": 25,
+     "chars": 3518
+    }
+   }
+  ]
+ },
+ {
+  "pr": 17128,
+  "gold": [
+   "crate::core::compiler::locking::LockManager::downgrade_to_shared",
+   "crate::core::compiler::locking::LockManager::lock",
+   "crate::core::compiler::locking::LockManager::lock_shared",
+   "crate::core::compiler::locking::LockManager::unlock"
+  ],
+  "seeds": [
+   {
+    "seed": "crate::core::compiler::locking::LockManager::downgrade_to_shared",
+    "others": 3,
+    "others_other_file": 0,
+    "lod1": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": null,
+     "fns": 5,
+     "chars": 818
+    },
+    "lod2": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": null,
+     "fns": 22,
+     "chars": 3245
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 2,
+     "chars": 419
+    },
+    "grep_files": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 73,
+     "chars": 113701
+    },
+    "same_file": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 6,
+     "chars": 3050
+    },
+    "grep+lod1": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": null,
+     "fns": 5,
+     "chars": 928
+    },
+    "siblings": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 4,
+     "chars": 600
+    },
+    "related": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 8,
+     "chars": 1221
+    }
+   },
+   {
+    "seed": "crate::core::compiler::locking::LockManager::lock",
+    "others": 3,
+    "others_other_file": 0,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 1,
+     "chars": 101
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 1,
+     "chars": 101
+    },
+    "grep": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 121,
+     "chars": 50162
+    },
+    "grep_files": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 1487,
+     "chars": 1924378
+    },
+    "same_file": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 6,
+     "chars": 3050
+    },
+    "grep+lod1": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 122,
+     "chars": 50263
+    },
+    "siblings": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 4,
+     "chars": 630
+    },
+    "related": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 5,
+     "chars": 731
+    }
+   },
+   {
+    "seed": "crate::core::compiler::locking::LockManager::lock_shared",
+    "others": 3,
+    "others_other_file": 0,
+    "lod1": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": null,
+     "fns": 20,
+     "chars": 2854
+    },
+    "lod2": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": null,
+     "fns": 36,
+     "chars": 5510
+    },
+    "grep": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": null,
+     "fns": 7,
+     "chars": 847
+    },
+    "grep_files": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 112,
+     "chars": 145941
+    },
+    "same_file": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 6,
+     "chars": 3050
+    },
+    "grep+lod1": {
+     "recall": 0.3333333333333333,
+     "recall_other_file": null,
+     "fns": 21,
+     "chars": 2563
+    },
+    "siblings": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 4,
+     "chars": 577
+    },
+    "related": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 23,
+     "chars": 3257
+    }
+   },
+   {
+    "seed": "crate::core::compiler::locking::LockManager::unlock",
+    "others": 3,
+    "others_other_file": 0,
+    "lod1": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 3,
+     "chars": 433
+    },
+    "lod2": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 5,
+     "chars": 723
+    },
+    "grep": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 4,
+     "chars": 1090
+    },
+    "grep_files": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 164,
+     "chars": 234240
+    },
+    "same_file": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 6,
+     "chars": 3050
+    },
+    "grep+lod1": {
+     "recall": 0.0,
+     "recall_other_file": null,
+     "fns": 5,
+     "chars": 1191
+    },
+    "siblings": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 4,
+     "chars": 626
+    },
+    "related": {
+     "recall": 1.0,
+     "recall_other_file": null,
+     "fns": 7,
+     "chars": 1059
+    }
+   }
+  ]
+ },
+ {
+  "pr": 17071,
+  "gold": [
+   "crate::ops::registry::publish::publish"
+  ],
+  "skipped": "fewer than 2 changed functions"
+ }
+]

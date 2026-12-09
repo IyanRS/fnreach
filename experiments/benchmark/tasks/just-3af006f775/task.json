@@ -20,5 +20,6 @@
   "n_f2p": 1,
   "n_p2p": 1867,
   "reason": "",
-  "validate_seconds": 156
+  "validate_seconds": 156,
+  "scip": "scip-just-3af006f775/index.scip"
 }

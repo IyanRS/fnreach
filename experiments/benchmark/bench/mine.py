@@ -12,7 +12,7 @@ import re
 import time
 from pathlib import Path
 
-from .common import (CARGO, REPO, TASKS, WORK, apply_patch, cargo_env, git, load_json, kill_agent_processes,
+from .common import (AGENT_CARGO, CARGO, REPO, WIN_AGENT, TASKS, WORK, apply_patch, cargo_env, git, load_json, kill_agent_processes,
                      make_workspace, rmtree, run_code, run_suite, save_json, sh)
 
 SKIP_TITLE = re.compile(r"^(Release|Bump|Update (dependencies|changelog)|Merge )", re.I)
@@ -150,7 +150,9 @@ def prefetch(log=print) -> int:
             continue
         seen.add(h)
         make_workspace(parent, ws, repo)
-        sh([CARGO, "fetch", "--quiet"], cwd=ws, env=env, timeout=1800)
+        # Under the Windows agent account the environment has no rustup home: use the account's
+        # plain toolchain copy, which also fills the agent's cargo cache.
+        sh([str(AGENT_CARGO) if WIN_AGENT else CARGO, "fetch", "--quiet"], cwd=ws, env=env, timeout=1800)
         log(f"fetched {p.parent.name} ({len(seen)} distinct Cargo.lock)")
     if ws.exists():
         rmtree(ws)

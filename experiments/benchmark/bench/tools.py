@@ -7,9 +7,11 @@ agent's own edits.
 from __future__ import annotations
 
 import fnmatch
+import json
 import os
 import re
 import subprocess
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from .common import CARGO, LOD, RUN_AS, cargo_env, run_code
@@ -19,6 +21,35 @@ MAX_READ_LINES = 800
 MAX_GREP = 200
 CARGO_TIMEOUT = 600
 CARGO_SUBCOMMANDS = {"build", "check", "test", "fmt", "clippy"}
+
+
+@dataclass(frozen=True)
+class Limits:
+    """How much one tool call (and one turn) may return. Every arm of a run gets the same limits."""
+    out: int = MAX_OUT                 # characters of any tool result
+    read_lines: int = MAX_READ_LINES   # lines per read_file call
+    grep: int = MAX_GREP               # matching lines per grep call
+    cargo_out: int = 20_000            # characters of cargo output
+    turn_out: int | None = None        # characters of all tool results of one turn (None: no limit)
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+DEFAULT_LIMITS = Limits()
+SMALL_CONTEXT = 200_000   # below this many tokens of context, the limits scale with it
+
+
+def limits_for(context_tokens: int | None) -> Limits:
+    """The defaults were set for models with a 1M-token context. With a small context (a local
+    model), one whole-file read at those limits takes about a quarter of 32k tokens, and a few
+    reads at once fill it. Below SMALL_CONTEXT tokens: one tool result may take about 5% of the
+    context (~4 characters a token), and the results of one turn together about 15%."""
+    if not context_tokens or context_tokens >= SMALL_CONTEXT:
+        return DEFAULT_LIMITS
+    out = int(context_tokens * 4 * 0.05)
+    return Limits(out=out, read_lines=max(40, out // 40), grep=max(20, out // 100), cargo_out=out,
+                  turn_out=3 * out)
 
 
 def _s(desc, **props):
@@ -66,9 +97,17 @@ LOD_TOOLS = [
                         depth=_p("integer", "How many levels below `from` to show. Default: all.", True),
                         all=_p("boolean", "Also show private functions. Default false.", True))},
     {"name": "lod_show", "description": (
-        "Show one module or function in detail: signature, file and line, effects with the call "
-        "chain that causes each, error types, callers and callees."),
-     "input_schema": _s("", node=_p("string", "Path like `crate::parser` or `crate::parser::Parser::parse_recipe`."))},
+        "Show one module or function in detail: signature, file and line, effects (for each, the "
+        "first call on the way and where it happens), error types, callees, the callers with the "
+        "line where each calls it (how the function is used), and the other functions of its type "
+        "or module (what a change to it most often has to touch too). "
+        "The effects cover every call path, so it answers \"can this function, through anything it "
+        "calls, use the network / write files / run a process ...?\" without reading the code. "
+        "With `effect`: yes and one call chain with the line of each call (read only those to "
+        "check), or no and what was searched. `full` gives every chain and every caller and callee."),
+     "input_schema": _s("", node=_p("string", "Path like `crate::parser` or `crate::parser::Parser::parse_recipe`, or `src/parser.rs:120` for the function holding that line."),
+                        effect=_p("string", "Only this effect's whole call chain, e.g. `net` or `fs.write`.", True),
+                        full=_p("boolean", "Every chain whole and every caller and callee. Default false.", True))},
     {"name": "lod_callers", "description": (
         "Who calls a function, as a tree upward with the file and line of each call, then every "
         "function that reaches it through any chain of calls, counted by module, and the public "
@@ -83,24 +122,93 @@ LOD_TOOLS = [
                         to=_p("string", "Function or module the chain ends at."))},
 ]
 
+# Word for word as fixed in DESIGN.md.
+LOD_HINT = (
+    "The `lod_*` tools answer questions about the code's structure from a call graph that "
+    "rust-analyzer resolved: `lod_callers` lists the functions that can reach the one you are "
+    "changing, `lod_path` shows how one function ends up calling another, `lod_show` gives a "
+    "function's callers, callees and effects, and `lod_tree` gives a module's public items. "
+    "They can save reading when you need to know where something is used or how a code path "
+    "is reached, for example to check what else a change affects. They are optional.")
+
+# Arm T (exploratory, 2026-12-09): calibrated trust. Models re-checked correct lod answers by
+# reading, for dozens of turns; this says what lod is exact about, when to ask it first, and the
+# only cases worth checking by hand.
+LOD_TRUST = (
+    "How to use lod here. lod knows, from rust-analyzer's resolution of every call in this crate, "
+    "what each function can do through any chain of calls (its effects), who calls it, and how one "
+    "function reaches another. Calls through traits and generics are followed to every possible "
+    "target. Take these answers as true and do not re-check them by reading code: when lod says a "
+    "function has no path to an effect or to another function, there is none. One lod call "
+    "answers what would take dozens of reads, so ask lod first whenever the question is about "
+    "reach: can X end up doing Y, what calls X, what does a change to X affect, how does X get to "
+    "Y. Read code for what lod does not tell: what a function does with its data, and the exact "
+    "lines to change. A `?` effect is one that only some possible targets have; read the call lod "
+    "names to decide. lod cannot see calls through function pointers or closures stored and called "
+    "later, or code that macros generate: check by reading only when the path in question goes "
+    "through one of those.")
+
 EXACT_NOTE = (" Calls are resolved by rust-analyzer with type information (not by name), so callers, "
               "callees and the call chains behind effects are exact for this platform.")
 
 
-def arm_tools(arm: str, exact: bool) -> list[dict]:
-    """The arm's tools; with an index, the lod tools say their call graph is exact."""
-    if not exact:
-        return ARMS[arm]["tools"]
-    return [{**t, "description": t["description"] + EXACT_NOTE} if t["name"].startswith("lod_") else t
-            for t in ARMS[arm]["tools"]]
+def arm_tools(arm: str, exact: bool, limits: Limits = DEFAULT_LIMITS) -> list[dict]:
+    """The arm's tools; with an index, the lod tools say their call graph is exact. With scaled
+    limits, read_file and grep state them. At the default limits the tools are as committed."""
+    import copy
+
+    def adjust(t: dict) -> dict:
+        t = copy.deepcopy(t)
+        if exact and t["name"].startswith("lod_"):
+            t["description"] += EXACT_NOTE
+        if t["name"] == "read_file" and limits.read_lines != MAX_READ_LINES:
+            t["description"] = t["description"].replace(f"at most {MAX_READ_LINES} lines",
+                                                        f"at most {limits.read_lines} lines")
+            e = t["input_schema"]["properties"]["end_line"]
+            e["description"] = e["description"].replace(f"start_line + {MAX_READ_LINES - 1}",
+                                                        f"start_line + {limits.read_lines - 1}")
+        if ARMS[arm].get("outline") and t["name"] == "read_file":
+            t["description"] += (
+                " A .rs file longer than that, read without start_line/end_line, gives its outline "
+                "instead: every function with its line range, what it can do through any chain of "
+                "calls (net, fs.write, process, ...) and its number of callers. Then read the lines "
+                "you need. A read of a .rs file ends with the same facts for the functions in it.")
+        if ARMS[arm].get("grep_context") and t["name"] == "grep":
+            t["description"] += " A match in a .rs file is followed by the function it is in."
+        if t["name"] == "grep" and limits.grep != MAX_GREP:
+            t["description"] = t["description"].replace(f"up to {MAX_GREP} matching",
+                                                        f"up to {limits.grep} matching")
+        return t
+    return [adjust(t) for t in ARMS[arm]["tools"]]
 
 
 ARMS = {
     "A": {"tools": BASE_TOOLS, "preload": None},
     "B": {"tools": BASE_TOOLS + LOD_TOOLS, "preload": None},
+    # B+: B's tools, and the system prompt says what the lod tools are for (DESIGN.md, "Real work
+    # on cargo", amended 2026-12-08). Exploratory: it separates "lod doesn't help when used" from
+    # "the agent doesn't use it".
+    "B+": {"tools": BASE_TOOLS + LOD_TOOLS, "preload": None, "hint": LOD_HINT},
+    # H: A's tools, no lod tools; each read of a .rs file ends with `lod in` for the lines read
+    # (the functions defined there, their effects, caller and callee counts). Exploratory: lod's
+    # facts delivered with what the agent already reads, without it having to ask.
+    "H": {"tools": BASE_TOOLS, "preload": None, "annotate": True},
+    # L: lod built into the tools every agent already uses, plus the lod tools that answer
+    # questions about paths (no lod_tree: the outline replaces it). A .rs file too long for one
+    # read opens as an outline of its functions (line ranges, effects, callers); reads end with
+    # lod's facts about the functions in the lines read; grep hits in .rs files name the function
+    # they are in. No hint in the system prompt: the tools describe themselves.
+    "L": {"tools": BASE_TOOLS + [t for t in LOD_TOOLS if t["name"] != "lod_tree"], "preload": None,
+          "outline": True, "spans": True, "grep_context": True},
+    # T: L, plus LOD_TRUST in the system prompt.
+    "T": {"tools": BASE_TOOLS + [t for t in LOD_TOOLS if t["name"] != "lod_tree"], "preload": None,
+          "outline": True, "spans": True, "grep_context": True, "hint": LOD_TRUST},
     "C": {"tools": BASE_TOOLS + LOD_TOOLS, "preload": "lod_tree"},
     "R": {"tools": BASE_TOOLS, "preload": "source"},
 }
+
+
+ANNOTATION_MAX = 1500   # arm H: characters of lod facts added to one read
 
 
 def cap(s: str, n: int = MAX_OUT) -> str:
@@ -114,14 +222,19 @@ class ToolError(Exception):
 
 
 class Toolbox:
-    def __init__(self, ws: Path, arm: str, target_dir: Path, scip: Path | None = None):
+    def __init__(self, ws: Path, arm: str, target_dir: Path, scip: Path | None = None,
+                 limits: Limits = DEFAULT_LIMITS):
         self.ws = ws.resolve()
+        self.limits = limits
         self.arm = arm
         self.target_dir = target_dir
         self.scip = scip
         self.names = {t["name"] for t in ARMS[arm]["tools"]}
         self.schemas = {t["name"]: t["input_schema"] for t in ARMS[arm]["tools"]}
         self.bytes_read = 0        # source text returned by read_file / grep (navigation cost)
+        self.annotated: set[str] = set()   # arms H, L: functions already annotated in this run
+        self._spans: dict[str, list[dict]] | None = None   # arm L: lod's functions by file
+        self.annotation_chars = 0
 
     # -- helpers --
     def _path(self, rel: str) -> Path:
@@ -153,7 +266,7 @@ class Toolbox:
         """Returns (result text, is_error)."""
         try:
             self.validate(name, inp)
-            return cap(getattr(self, "t_" + name)(**inp)), False
+            return cap(getattr(self, "t_" + name)(**inp), self.limits.out), False
         except ToolError as e:
             return f"error: {e}", True
         except subprocess.TimeoutExpired:
@@ -176,12 +289,122 @@ class Toolbox:
         if not p.is_file():
             raise ToolError(f"`{path}` is not a file")
         lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        if (ARMS[self.arm].get("outline") and p.suffix == ".rs" and start_line <= 1 and end_line is None
+                and len(lines) > self.limits.read_lines):
+            o = self._outline(p, len(lines))
+            if o:
+                return o
         start = max(1, start_line)
-        end = min(len(lines), end_line if end_line is not None else start + MAX_READ_LINES - 1, start + MAX_READ_LINES - 1)
+        end = min(len(lines), end_line if end_line is not None else start + self.limits.read_lines - 1, start + self.limits.read_lines - 1)
         body = "\n".join(f"{i:>5}  {lines[i - 1]}" for i in range(start, end + 1))
         self.bytes_read += len(body)
         more = f"\n[lines {start}-{end} of {len(lines)}]" if end < len(lines) or start > 1 else ""
-        return (body or "(empty file)") + more
+        note = ""
+        if p.suffix == ".rs" and ARMS[self.arm].get("annotate"):
+            note = self._annotate(p, start, end)
+        elif p.suffix == ".rs" and ARMS[self.arm].get("spans"):
+            note = self._span_note(p, start, end)
+        # The note fits inside the same result cap as every arm's reads: the code gives way to it.
+        return cap((body or "(empty file)") + more, self.limits.out - len(note) - 60) + note   # 60: cap's marker
+
+    # -- arm L: lod's facts inside read_file and grep --
+    def spans(self, p: Path) -> list[dict]:
+        """lod's functions in file `p` (from one `lod in --json` per run, redone after an edit)."""
+        if self._spans is None:
+            self._spans = {}
+            try:
+                for row in json.loads(self._lod("in", "--json")):
+                    self._spans.setdefault(row["file"], []).append(row)
+            except Exception:
+                pass
+            for rows in self._spans.values():
+                rows.sort(key=lambda r: (r["line"], r["id"]))
+        return self._spans.get(p.relative_to(self.ws).as_posix(), [])
+
+    @staticmethod
+    def _short(row: dict) -> str:
+        """`Downloads::fetch` for `crate::workspace::package::Downloads::fetch`."""
+        parts = row["id"].split("::")
+        return "::".join(parts[-2:]) if len(parts) > 2 and parts[-2][:1].isupper() else parts[-1]
+
+    @staticmethod
+    def _fx(row: dict) -> str:
+        return "{" + ", ".join(row["effects"]) + "}"
+
+    def _outline(self, p: Path, n: int) -> str:
+        rows = self.spans(p)
+        if not rows:
+            return ""
+        head = (f"{p.relative_to(self.ws).as_posix()} has {n} lines, more than one read shows. Its "
+                f"functions, from lod's call graph (effects: what each can do through any chain of "
+                f"calls). Read the lines you need with start_line/end_line.\n")
+        body = []
+        for r in rows:
+            self.annotated.add(r["id"])
+            body.append(f"  {r['line']}-{r['end_line']}  {self._short(r)}  effects={self._fx(r)}  "
+                        f"callers={r['callers']}")
+        if any("?" in e for r in rows for e in r["effects"]):
+            body.append("  (? = possible, not certain)")
+        out = head + "\n".join(body)
+        self.annotation_chars += len(out)
+        return out
+
+    def _span_note(self, p: Path, start: int, end: int) -> str:
+        rows = [r for r in self.spans(p) if r["line"] <= end and r["end_line"] >= start
+                and r["id"] not in self.annotated]
+        if not rows:
+            return ""
+        lines = []
+        for r in rows:
+            self.annotated.add(r["id"])
+            lines.append(f"  {r['line']}  {r['id']}  effects={self._fx(r)}  callers={r['callers']} "
+                         f"callees={r['callees']}")
+            rel = p.relative_to(self.ws).as_posix()
+            outside = [c for c in r.get("sites", [])
+                       if not (c["file"] == rel and start <= c["line"] <= end)][:3]
+            for c in outside:
+                lines.append(f"        called at {c['file']}:{c['line']}  `{c['code']}`")
+        if any("?" in e for r in rows for e in r["effects"]):
+            lines.append("  (? = possible, not certain)")
+        note = ("\n\n[lod: the functions in these lines. effects = what each can do through any chain "
+                "of calls; `called at` = where callers elsewhere use it; `lod_show NODE` with `effect` "
+                "gives one call chain with its call sites]\n"
+                + "\n".join(lines))
+        note = cap(note, ANNOTATION_MAX)
+        self.annotation_chars += len(note)
+        return note
+
+    def _enclosing(self, rel: str, line: int) -> str | None:
+        if self._spans is None:
+            self.spans(self.ws / "src" / "lib.rs")
+        best = None
+        for r in (self._spans or {}).get(rel, []):
+            if r["line"] <= line <= r["end_line"] and (best is None or r["line"] >= best["line"]):
+                best = r
+        return self._short(best) if best else None
+
+    def _annotate(self, p: Path, start: int, end: int) -> str:
+        """Arm H: what `lod in` says about the functions defined in the lines just read, minus
+        those already shown in this run. Empty when there are none (or lod fails)."""
+        try:
+            out = self._lod("in", p.relative_to(self.ws).as_posix(), str(start), str(end))
+        except Exception:
+            return ""
+        rows = []
+        for l in out.splitlines():
+            parts = l.split()
+            if len(parts) >= 2 and parts[0].startswith("l.") and parts[1] not in self.annotated:
+                self.annotated.add(parts[1])
+                rows.append(l)
+        if not rows:
+            return ""
+        if any("?" in r.split("effects=", 1)[-1].split("}")[0] for r in rows):
+            rows.append("  (? = possible, not certain)")
+        note = ("\n\n[lod, from the call graph: the functions defined in these lines. effects = what each "
+                "can do through any chain of calls; callers/callees within this crate]\n" + "\n".join(rows))
+        note = cap(note, ANNOTATION_MAX)
+        self.annotation_chars += len(note)
+        return note
 
     def t_grep(self, pattern: str, path: str = ".", glob: str | None = None) -> str:
         try:
@@ -204,12 +427,13 @@ class Toolbox:
             for i, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
                 if rx.search(line):
                     n += 1
-                    if n <= MAX_GREP:
-                        out.append(f"{rel}:{i}:{line[:300]}")
+                    if n <= self.limits.grep:
+                        where = self._enclosing(rel, i) if ARMS[self.arm].get("grep_context") and rel.endswith(".rs") else None
+                        out.append(f"{rel}:{i}:{line[:300]}" + (f"   [in {where}]" if where else ""))
         text = "\n".join(out)
         self.bytes_read += len(text)
-        if n > MAX_GREP:
-            text += f"\n[{n - MAX_GREP} more matches not shown]"
+        if n > self.limits.grep:
+            text += f"\n[{n - self.limits.grep} more matches not shown]"
         return text or "(no matches)"
 
     def t_edit(self, path: str, old_text: str, new_text: str) -> str:
@@ -221,12 +445,14 @@ class Toolbox:
         if n != 1:
             raise ToolError(f"old_text occurs {n} times in `{path}`; it must occur exactly once")
         p.write_text(s.replace(old_text, new_text), encoding="utf-8", newline="")
+        self._spans = None
         return f"edited {path}"
 
     def t_write_file(self, path: str, content: str) -> str:
         p = self._path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8", newline="")
+        self._spans = None
         return f"wrote {path} ({len(content.splitlines())} lines)"
 
     def t_cargo(self, args: list) -> str:
@@ -238,7 +464,7 @@ class Toolbox:
             raise ToolError("that option is not allowed")
         r = run_code([CARGO, *args], cwd=self.ws, env=cargo_env(self.target_dir), timeout=CARGO_TIMEOUT)
         out = (r.stdout + r.stderr).decode(errors="replace")
-        return f"exit code {r.returncode}\n{cap(out, 20_000)}"
+        return f"exit code {r.returncode}\n{cap(out, self.limits.cargo_out)}"
 
     # -- lod tools --
     def _lod(self, *args: str) -> str:
@@ -257,8 +483,8 @@ class Toolbox:
             args.append("--all")
         return self._lod(*args)
 
-    def t_lod_show(self, node: str) -> str:
-        return self._lod("show", node)
+    def t_lod_show(self, node: str, effect: str | None = None, full: bool = False) -> str:
+        return self._lod("show", node, *(["--effect", effect] if effect else []), *(["--full"] if full else []))
 
     def t_lod_callers(self, node: str, depth: int | None = None) -> str:
         return self._lod("callers", node, *(["--depth", str(depth)] if depth is not None else []))

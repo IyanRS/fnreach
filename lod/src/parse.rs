@@ -257,6 +257,7 @@ fn make_fn(
         todo: v.todo,
         file: file.to_path_buf(),
         line: sig.ident.span().start().line,
+        end_line: block.span().end().line,
         col: sig.ident.span().start().column,
         refs: v.refs,
         method_calls: v.methods,

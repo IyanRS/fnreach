@@ -6,6 +6,7 @@ there is no context editing or compaction, so context strategy is a property of 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import time
 from dataclasses import asdict
@@ -15,7 +16,7 @@ from .common import (CARGO, WORK, cargo_env, kill_agent_processes, load_json, ma
                      run_code, save_json)
 from .grade import agent_patch, grade
 from .models import ContextLimit, Usage, cost
-from .tools import ARMS, Toolbox, arm_tools, preload_text
+from .tools import ARMS, DEFAULT_LIMITS, Toolbox, arm_tools, limits_for, preload_text
 
 SYSTEM = """\
 You are a software engineer working in a checkout of the `just` command runner, a Rust project. \
@@ -32,6 +33,13 @@ answer questions. When you are done, reply with your answer in the requested for
 calling tools."""
 
 BUDGET = {"max_turns": 80, "max_input_tokens": 3_000_000, "max_seconds": 45 * 60}
+
+# Added to the system prompt of every arm when the limits are scaled to a small context.
+CONTEXT_NOTE = """\
+Your context window holds {ctx:,} tokens, and nothing is removed from this conversation: every \
+tool result stays in it until you finish, and if the context fills up, the task ends without an \
+answer. A tool result is cut to {out:,} characters, a file read to {lines} lines, and the tool \
+results of one turn together to {turn:,} characters."""
 
 
 def grade_answer(task: dict, text: str) -> dict:
@@ -106,13 +114,24 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
         raise EnvironmentError(f"{task_id}: the task's parent does not build, so the environment is "
                                f"broken (try `python -m bench prefetch`):\n"
                                + pre_build.stderr.decode(errors="replace")[-2000:])
-    box = Toolbox(ws, arm, target, scip)
     model = make_model(ws, task_dir, arm)
+    # Tool output limits follow the model's context; API models keep the defaults.
+    # BENCH_LIMITS_CONTEXT=N sets the limits as for an N-token context (to give a larger context
+    # more room rather than longer results).
+    limits = limits_for(int(os.environ.get("BENCH_LIMITS_CONTEXT") or 0) or getattr(model, "context_tokens", None))
+    box = Toolbox(ws, arm, target, scip, limits)
 
     pre = preload_text(ws, arm, scip)
     system = (SYSTEM_QUESTION.format(project=task.get("project", "the `just` command runner"))
-              if question else SYSTEM) +("\n\n" + pre if pre else "")
-    tools = arm_tools(arm, scip is not None)
+              if question else SYSTEM)
+    if ARMS[arm].get("hint"):
+        system += "\n\n" + ARMS[arm]["hint"]
+    if limits != DEFAULT_LIMITS:
+        # Same text in every arm: a model cannot know its own context size otherwise.
+        system += "\n\n" + CONTEXT_NOTE.format(ctx=model.context_tokens, out=limits.out,
+                                              lines=limits.read_lines, turn=limits.turn_out)
+    system += "\n\n" + pre if pre else ""
+    tools = arm_tools(arm, scip is not None, limits)
     statement = (task_dir / "statement.md").read_text(encoding="utf-8")
     messages: list = [{"role": "user", "content": statement}]
 
@@ -121,7 +140,8 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
     log = log_path.open("w", encoding="utf-8", newline="\n")
     log.write(json.dumps({"kind": "start", "run": run_id, "model": model.model, "arm": arm,
                           "system_chars": len(system), "preload_chars": len(pre or ""),
-                          "tools": [t["name"] for t in tools], "budget": budget}) + "\n")
+                          "tools": [t["name"] for t in tools], "budget": budget,
+                          "limits": limits.as_dict(), "system": system}) + "\n")
 
     total = Usage()
     calls: dict[str, int] = {}
@@ -165,13 +185,18 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
             log.write(json.dumps(entry, default=str) + "\n")
             continue
         results = []
+        turn_chars = 0
         for b in uses:
             name, inp = b["name"], b.get("input")
             calls[name] = calls.get(name, 0) + 1
             if turn.stop_reason == "max_tokens":
                 text, err = "error: your output hit the token limit, so this call was not run", True
+            elif limits.turn_out is not None and turn_chars >= limits.turn_out:
+                text, err = (f"error: not run: the tool results of this turn already reached "
+                             f"{limits.turn_out:,} characters. Ask for less at once."), True
             else:
                 text, err = box.call(name, inp)
+            turn_chars += len(text)
             if name == "read_file" and not err:
                 p = inp["path"].replace("\\", "/").removeprefix("./")
                 read_files.append(p)
@@ -209,12 +234,12 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
         "turns": turns, "tool_calls": calls,
         "usage": asdict(total), "cost_usd": round(cost(model.model, total), 4),
         "agent_seconds": round(agent_seconds), "grade_seconds": g.get("grade_seconds"),
-        "preload_chars": len(pre or ""), "source_chars_read": box.bytes_read,
+        "preload_chars": len(pre or ""), "source_chars_read": box.bytes_read, "annotation_chars": box.annotation_chars,
         "files_read": sorted(set(read_files)), "files_edited": sorted(edited_src),
         "gold_recall": round(len(hit) / len(gold), 3) if gold else None,
         "gold_precision": round(len(hit) / len(edited_src), 3) if edited_src else None,
         "first_gold_read_turn": first_gold_read,
-        "grade_error": g.get("grade_error"),
+        "grade_error": g.get("grade_error"), "limits": limits.as_dict(),
     }
     if task.get("kind") == "question":
         result.update(score=g["score"], answers=g["answers"], wrong=g["wrong"])

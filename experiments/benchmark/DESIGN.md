@@ -268,6 +268,74 @@ the plan below closes them:
    whose fix spans several modules is now fixed in advance (see *Strata*). It is reported
    separately and is not the headline.
 
+**Amended again 2026-12-08, before any task is built: `lod show` is compact by default.** On
+`q-cargo-net` with a 9B local model at 32k tokens, a `lod_show` result was about as long as a
+163-line read (median 2,100 characters, up to 9,000): every effect printed its whole call chain,
+fully qualified, and every caller and callee was listed. Now each effect gets one line (the first
+call on the way and where the effect happens, with the count of hops between), and at most 8
+callers and 8 callees are listed. `--effect NAME` prints one chain hop by hop, and `--full` gives
+the old output. On the 12 `q-cargo-net` functions this takes results from 1.1–9.1k characters to
+1.1–3.1k, and the effects `lod` reports, and so its answers, are unchanged. The `lod_show` tool
+takes `effect` and `full`: an exception, made here, to the rule below that tool descriptions
+stay as committed with this plan. This changes what B and B+ see, not how any arm is graded.
+
+**Arm H added 2026-12-08, before any task is built (exploratory).** B and B+ show that the
+agent either doesn't call `lod` or calls it and then reads the code anyway. **H** gives `lod`'s
+facts without a call: A's tools exactly, no `lod_*` tools, and every `read_file` of a `.rs` file
+ends with what `lod in FILE START END` says about the functions defined in the lines read (one
+line each: effects, callers and callees within the crate), from the task's SCIP index. A
+function is annotated once per run. The note is at most 1,500 characters and fits inside the
+same result cap as every arm's reads (the code gives way to it). H − A measures `lod`'s facts
+delivered passively, which doesn't depend on the agent choosing a tool. H is tried on
+`q-cargo-net` with a local model first; whether it joins the cargo runs, and at how many
+samples, is decided before those runs start, and it is never the headline.
+
+**`lod` answers and arm L, 2026-12-09, before any task is built (exploratory).** Transcripts of
+the 9B model on `q-cargo-net` at 32k and 64k showed four costs that do not depend on the model:
+every arm opens by reading 5 to 9 whole files; wrong node names cost turns (`lod_tree` on a
+function was an error); "no such effect" came back as an error, and the model then checked it by
+reading; and a witness chain gave no call sites, so checking one meant reading whole regions.
+Changes to `lod`, which B and B+ see from here on:
+- `show --effect E` answers yes with one call chain and the file and line of each call, or no
+  with what was searched (how many functions are reachable, how many calls have several
+  targets, all followed, and what `lod` cannot see). Neither is an error.
+- An unknown node gets suggestions (`did you mean`); `tree` on a function shows the function;
+  a node can be given as `FILE.rs:LINE` (the 64k B+ run asked `lod_path` for that 8 times).
+- The "no" answer says that a function's effects don't include what its callers do (the same run
+  answered "yes" for two functions because their callers reach the network).
+- `lod in [FILE] --json` gives every function's span, signature, effects and counts.
+
+**Arm L** builds `lod` into the tools every agent already uses: `read_file` of a `.rs` file
+longer than one read returns an outline of its functions (line ranges, effects, callers) instead
+of its first lines; a read ends with `lod`'s facts about the functions in the lines read (as in
+H); a grep hit in a `.rs` file names the function it is in. It also has `lod_show`, `lod_callers`
+and `lod_path`, but not `lod_tree` (the outline replaces it), and no hint in the system prompt.
+L is what "use `lod` without being asked to" looks like; H isolates the passive notes alone.
+
+**Arm T, 2026-12-09, before any task is built (exploratory).** L, plus a paragraph in the system
+prompt (`LOD_TRUST` in `bench/tools.py`) that says what `lod` is exact about (effects, callers and
+paths over every resolved call, all targets of trait and generic calls), to take those answers as
+true and not re-check them, to ask `lod` first for questions about reach, to read code for what
+`lod` doesn't tell, and the only cases worth checking by hand (`?` effects, function pointers,
+stored closures, macro-generated code). In every local run so far, models that had `lod`'s
+correct answers kept reading to confirm them until they ran out of turns or context. T measures
+how much of that a calibrated instruction removes. On real work it also carries a risk A doesn't:
+where `lod` is wrong, the agent is told not to look.
+
+**`lod show` call sites and siblings, 2026-12-09, before any task is built.** A model-free check
+on the 48 cargo PRs of the pool (`bench/neighborhood.py`, results in `runs/neighborhood.json`):
+for the 18 PRs that change two or more existing functions of the crate, starting from one of
+them, how many of the others does each neighborhood hold, at what size. The other functions of
+the same type or module, as a list of signatures, held 32% of them in a median 2.1k characters;
+the whole file 40% in 40k; `lod`'s callers and callees 18% in 2.9k; grep for the name 16% in
+1.9k. Changes in other files than the seed's were found by nothing compact (7-11%): they share a
+concept (a flag, a config key), not a call. So `lod show` on a function now lists, in place of
+the callers' names, each caller with the line where it calls the function (how it is used), and
+the other functions of its type or module (the 12 nearest, with their signatures); `lod in`, and
+so the read notes of arm L and the Claude Code hook, add up to three call sites from outside the
+lines read. Arm T runs with this `lod`, and L is rerun with it, so that T against L measures the
+trust paragraph alone; earlier runs of B, B+, H and L used the `lod` before it.
+
 ### Fixed in advance
 
 - **Task pool.** `python -m bench.cargo_prs list --since 2026-06-01 --until 2026-12-07` on cargo

@@ -1,0 +1,38 @@
+diff --git a/lod.toml b/lod.toml
+new file mode 100644
+index 0000000..03937e8
+--- /dev/null
++++ b/lod.toml
+@@ -0,0 +1,25 @@
++# Effect rules for cargo at 3839da7 (lod reads the [effects] table; longest path prefix wins).
++# lod does not look inside other crates, so calls into cargo's helper crates and its network
++# libraries are named here. Paths are where rust-analyzer's index says the items are defined.
++[effects]
++# cargo-util: these ProcessBuilder methods start the process (the builder methods don't).
++"cargo_util::process_builder::ProcessBuilder::exec" = "process"
++"cargo_util::process_builder::ProcessBuilder::exec_replace" = "process"
++"cargo_util::process_builder::ProcessBuilder::exec_with_output" = "process"
++"cargo_util::process_builder::ProcessBuilder::exec_with_streaming" = "process"
++"cargo_util::process_builder::ProcessBuilder::output" = "process"
++"cargo_util::process_builder::ProcessBuilder::status" = "process"
++# Network: the calls that transfer data.
++"curl::easy::handle::Easy::perform" = "net"
++"curl::easy::handler::Easy2::perform" = "net"
++"curl::multi::Multi::perform" = "net"
++"git2::remote::Remote::fetch" = "net"
++"gix::remote::connect::Remote::connect" = "net"
++"gix::remote::connection::fetch::receive_pack::Prepare::receive" = "net"
++"crates_io::Registry::publish" = "net"
++"crates_io::Registry::search" = "net"
++"crates_io::Registry::add_owners" = "net"
++"crates_io::Registry::remove_owners" = "net"
++"crates_io::Registry::list_owners" = "net"
++"crates_io::Registry::yank" = "net"
++"crates_io::Registry::unyank" = "net"
+diff --git a/src/NET_ANALYSIS.json b/src/NET_ANALYSIS.json
+new file mode 100644
+index 0000000..d6f6d0e
+--- /dev/null
++++ b/src/NET_ANALYSIS.json
+@@ -0,0 +1 @@
++{"ops::cargo_clean::clean": true, "ops::cargo_metadata::output_metadata": true, "ops::registry::cargo_login::registry_login": true, "ops::cargo_fix::fix_exec_rustc": true, "ops::cargo_tree::build_and_print": true, "ops::cargo_update::print_lockfile_changes": true, "ops::registry::cargo_logout::registry_logout": true, "ops::cargo_new::new": false, "ops::cargo_pkgid::pkgid": false, "ops::cargo_tree::graph::build": false, "ops::resolve::get_resolved_packages": true, "ops::cargo_install::install_list": false}

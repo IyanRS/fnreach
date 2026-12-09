@@ -5,7 +5,7 @@
   validate  [--ids ID..] [--limit N] [--all] [--per-stratum N]
                                                find F2P/P2P tests; newest unvalidated first
   tasks                                        list tasks and their status
-  run       --out NAME --model M [--arms A,B,C,R] [--samples N] [--ids ID.. | --limit N]
+  run       --out NAME --model M [--arms A,B,B+,C,H,L,R,T] [--samples N] [--ids ID.. | --limit N]
             [--effort high] [--seed 0] [--keep]
             M: claude-opus-5-5 | claude-sonnet-5-5 | claude-haiku-5-5 | scripted-oracle | scripted-noop
                | local:<id>  (a model on an OpenAI-compatible server at BENCH_LOCAL_URL,

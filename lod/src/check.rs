@@ -162,39 +162,52 @@ fn nearest_constraint<'a>(spec: &'a Spec, path: &str) -> Option<(&'a str, &'a Ve
 
 /// Follow the recorded reasons from `node` down to where `effect` happens.
 pub fn witness(k: &Crate, node: &str, effect: &str) -> String {
-    let mut hops = vec![];
+    witness_hops(k, node, effect).join(" -> ")
+}
+
+/// The hops of `witness`, one per element; the last is where the effect happens.
+pub fn witness_hops(k: &Crate, node: &str, effect: &str) -> Vec<String> {
+    witness_steps(k, node, effect).into_iter().map(|(h, _)| h).collect()
+}
+
+/// The hops of `witness`, each with the call site that leads to it (`file:line` in the
+/// previous hop's function), where there is one.
+pub fn witness_steps(k: &Crate, node: &str, effect: &str) -> Vec<(String, Option<String>)> {
+    let mut hops: Vec<(String, Option<String>)> = vec![];
+    let site = |cur: &str, line: usize| k.fns.get(cur).map(|f| format!("{}:{line}", k.rel(&f.file)));
     let mut cur = node.to_string();
     for _ in 0..64 {
         match k.effects_of(&cur).and_then(|m| m.get(effect)).cloned() {
             Some(Reason::Child { node }) => {
-                hops.push(node.clone());
+                hops.push((node.clone(), None));
                 cur = node;
             }
-            Some(Reason::Via { callee, hop, .. }) => {
-                hops.push(match hop {
+            Some(Reason::Via { callee, hop, line }) => {
+                let h = match hop {
                     Hop::Call => callee.clone(),
                     Hop::OneOf(n) => format!("{callee} (one of {n} possible targets)"),
                     Hop::Drop => format!("{callee} (if the value is dropped here)"),
-                });
+                };
+                hops.push((h, site(&cur, line)));
                 cur = callee;
             }
             Some(Reason::Extern { path, line, chain }) => {
                 let file = k.fns.get(&cur).map(|f| k.rel(&f.file)).unwrap_or_default();
-                hops.push(format!("{path} at {file}:{line}"));
+                hops.push((format!("{path} at {file}:{line}"), None));
                 if !chain.is_empty() {
-                    hops.push(chain);
+                    hops.push((chain, None));
                 }
                 break;
             }
             Some(Reason::Direct { source, line }) => {
                 let file = k.fns.get(&cur).map(|f| k.rel(&f.file)).unwrap_or_default();
-                hops.push(format!("{source} at {file}:{line}"));
+                hops.push((format!("{source} at {file}:{line}"), None));
                 break;
             }
             None => break,
         }
     }
-    hops.join(" -> ")
+    hops
 }
 
 pub fn fmt_set<S: AsRef<str>>(items: &[S]) -> String {

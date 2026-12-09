@@ -33,7 +33,13 @@ usage: lod [--root DIR] [--scip FILE] <command> [args]
 commands:
   tree [--from MOD] [--depth N] [--all] [--json]
                      zoomable summary tree (pub items only unless --all)
-  show NODE          one node in detail: effects with witness chains, callers, issues
+  show NODE [--full] [--effect NAME]
+                     one node in detail: effects (first hop and where each happens),
+                     callers and callees (at most 8), issues. --full: whole witness
+                     chains and every caller and callee; --effect: one effect's chain
+  in FILE [A B]      the functions defined in FILE (lines A to B), one line each:
+                     effects, number of callers and callees
+  in [FILE] --json   the same for every function (or FILE's), with spans, as JSON
   callers NODE [--depth N]
                      who calls NODE, as a tree upward (default 3 levels), then every
                      transitive caller by module: what a change to NODE can affect
@@ -49,8 +55,8 @@ commands:
                      re-derive the tree at every first-parent commit of a git
                      repo and measure how summaries change (no LLM involved)
 
-NODE is a path like crate::storage or crate::model::Note::new, or a unique tail
-of one (Note::new). For callers and path, a module stands for all its functions.
+NODE is a path like crate::storage or crate::model::Note::new, a unique tail
+of one (Note::new), or FILE.rs:LINE for the function holding that line. For callers and path, a module stands for all its functions.
 DIR is the crate root (with Cargo.toml, src/ and lod.toml); default: current dir.
 FILE is a SCIP index of the crate (`rust-analyzer scip DIR`). With it, calls are
 resolved by rust-analyzer instead of by name, so effects and callers are exact
@@ -92,7 +98,7 @@ fn run() -> Result<ExitCode, String> {
         for a in rest {
             if skip {
                 skip = false;
-            } else if ["--from", "--depth", "--repo", "--crate", "--limit", "--out"].contains(&a.as_str()) {
+            } else if ["--from", "--depth", "--effect", "--repo", "--crate", "--limit", "--out"].contains(&a.as_str()) {
                 skip = true;
             } else if !a.starts_with('-') {
                 v.push(a);
@@ -155,13 +161,35 @@ fn run() -> Result<ExitCode, String> {
                     Some(d) => d.parse().map_err(|_| "--depth needs a number")?,
                     None => usize::MAX,
                 };
-                let o = render::TreeOpts { from: opt("--from").unwrap_or_else(|| "crate".into()), depth, all: flag("--all") };
-                print!("{}", render::tree(&k, &spec, &issues, &o)?);
+                let from = query::find_node(&k, &opt("--from").unwrap_or_else(|| "crate".into()))?;
+                if k.fns.contains_key(&from) {
+                    // A function has no subtree: show it instead of failing.
+                    print!("{}", render::show(&k, &spec, &issues, &from, &render::ShowOpts::default())?);
+                } else {
+                    let o = render::TreeOpts { from, depth, all: flag("--all") };
+                    print!("{}", render::tree(&k, &spec, &issues, &o)?);
+                }
             }
         }
         "show" => {
             let id = query::find_node(&k, positional.first().ok_or("show needs a NODE")?)?;
-            print!("{}", render::show(&k, &spec, &issues, &id)?);
+            let o = render::ShowOpts { full: flag("--full"), effect: opt("--effect") };
+            print!("{}", render::show(&k, &spec, &issues, &id, &o)?);
+        }
+        "in" if flag("--json") => {
+            print!("{}", render::in_json(&k, positional.first().map(|s| s.as_str())));
+        }
+        "in" => {
+            let file = positional.first().ok_or("in needs a FILE")?;
+            let num = |i: usize| -> Result<Option<usize>, String> {
+                positional.get(i).map(|s| s.parse().map_err(|_| format!("`{s}` is not a line number"))).transpose()
+            };
+            let range = match (num(1)?, num(2)?) {
+                (Some(a), Some(b)) => Some((a, b)),
+                (Some(a), None) => Some((a, usize::MAX)),
+                _ => None,
+            };
+            print!("{}", render::in_file(&k, file, range)?);
         }
         "callers" => {
             let id = positional.first().ok_or("callers needs a NODE")?;

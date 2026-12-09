@@ -127,6 +127,7 @@ class LocalModel:
         self.max_tokens = max_tokens
         self.effort = None
         self.context_tokens = self._context_length()
+        self.last_prompt = 0      # prompt tokens of the previous request of this conversation
 
     def _context_length(self) -> int | None:
         """The loaded context length, if the server says (LM Studio's REST API does)."""
@@ -197,6 +198,18 @@ class LocalModel:
             if re.search(r"context|too long|exceed|n_ctx|overflow", err, re.I):
                 raise ContextLimit(err[:500])
             raise RuntimeError(f"local model server: {err[:500]}")
+        # The history only grows, so the prompt can only grow. If it shrank, the server dropped
+        # part of the conversation to make it fit (LM Studio does that instead of failing, on
+        # some requests), and the reply was made without it: end the run here, like an overflow.
+        prompt = (d.get("usage") or {}).get("prompt_tokens") or 0
+        if len(messages) == 1:
+            self.last_prompt = 0          # a new run
+        # Allow a small dip: chat templates render the latest turn slightly differently (seen:
+        # 7 tokens). The truncations seen cut thousands (31,800 -> 16,334).
+        if prompt and prompt < self.last_prompt - max(256, self.last_prompt // 50):
+            raise ContextLimit(f"the server truncated the conversation: the prompt was {prompt} "
+                               f"tokens after {self.last_prompt}")
+        self.last_prompt = max(self.last_prompt, prompt)
         choice = d["choices"][0]
         msg = choice["message"]
         text = msg.get("content") or ""
@@ -219,7 +232,12 @@ class LocalModel:
                            "name": c["function"]["name"], "input": inp})
         has_calls = any(b["type"] == "tool_use" for b in blocks)
         finish = choice.get("finish_reason")
-        stop = "tool_use" if has_calls else "max_tokens" if finish == "length" else "end_turn"
+        # A reply cut because the context is full (not by max_tokens): the server stops
+        # generating at the ceiling, and each retry gets a shorter reply. End the run here.
+        done = prompt + ((d.get("usage") or {}).get("completion_tokens") or 0)
+        if finish == "length" and not has_calls and self.context_tokens and done >= self.context_tokens - 64:
+            raise ContextLimit(f"the reply was cut at the context limit: {done} of {self.context_tokens} tokens")
+        stop ="tool_use" if has_calls else "max_tokens" if finish == "length" else "end_turn"
         u = d.get("usage") or {}
         cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
         usage = Usage(max(0, (u.get("prompt_tokens") or 0) - cached), 0, cached, u.get("completion_tokens") or 0)
@@ -272,7 +290,7 @@ def oracle_steps(task_dir: Path, ws: Path, arm: str) -> list:
         after = {f: (t / f).read_text(encoding="utf-8") for f in changed if (t / f).exists()}
     steps: list = [[("list_dir", {"path": "src"})],
                    [("grep", {"pattern": task["title"].split()[0], "path": "src", "glob": "*.rs"})]]
-    if arm in ("B", "C"):
+    if arm in ("B", "B+", "C"):
         steps.append([("lod_tree", {"depth": 1}), ("lod_show", {"node": "crate"})])
     steps.append([("read_file", {"path": f, "end_line": 40}) for f in changed if (ws / f).exists()])
     steps.append([("write_file", {"path": f, "content": c}) for f, c in after.items()])
