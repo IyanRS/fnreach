@@ -7,7 +7,7 @@
 //! Only the parts of the SCIP protobuf schema that `fxmap` needs are decoded:
 //! documents, their occurrences, and symbol relationships.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 /// Symbol role bit for a definition occurrence.
@@ -34,7 +34,13 @@ pub struct Index {
     decls: HashMap<Sym, String>,
     /// The same for locals, which share one symbol: by (file, line, column) of each occurrence.
     local_decls: HashMap<(usize, usize, usize), String>,
+    /// For files that changed since the index was made: the hunks of `git diff -U0` from the
+    /// indexed version to the analyzed one, so a line is looked up where it was when indexed.
+    line_map: HashMap<usize, Vec<Hunk>>,
 }
+
+/// One hunk of `git diff -U0`: (old start, old length, new start, new length).
+pub type Hunk = (usize, usize, usize, usize);
 
 impl Index {
     pub fn load(path: &Path) -> Result<Index, String> {
@@ -172,6 +178,41 @@ impl Index {
     /// The index of the document for a file `fxmap` knows by its path relative
     /// to the crate root. The index may have been made from a workspace root,
     /// so a document whose path ends in `/<rel>` matches too.
+    /// Look lines up through `git diff -U0` hunks, from the version the index was made of to
+    /// the version being analyzed, keyed by crate-relative path. Lines inside a hunk are not in
+    /// the index (they resolve by name, as code without an index does). Replaces earlier maps.
+    pub fn set_line_map(&mut self, hunks: &BTreeMap<String, Vec<Hunk>>) {
+        self.line_map.clear();
+        for (rel, h) in hunks {
+            if let Some(f) = self.file_index(rel) {
+                self.line_map.insert(f, h.clone());
+            }
+        }
+    }
+
+    /// The indexed line for `line` of the analyzed file, or None if that line changed.
+    fn remap(&self, file: usize, line: usize) -> Option<usize> {
+        let Some(hunks) = self.line_map.get(&file) else { return Some(line) };
+        let mut off: isize = 0;
+        for &(_, ol, ns, nl) in hunks {
+            // With no new lines, a hunk is a deletion after new line `ns`.
+            let (b, e) = if nl > 0 { (ns, ns + nl) } else { (ns + 1, ns + 1) };
+            if line < b {
+                break;
+            }
+            if line < e {
+                return None;
+            }
+            off += ol as isize - nl as isize;
+        }
+        Some((line as isize + off) as usize)
+    }
+
+    /// Whether `s` is defined at `line` of `file` (a line of the analyzed version).
+    pub fn defined_at(&self, s: Sym, file: usize, line: usize) -> bool {
+        self.remap(file, line).is_some_and(|l| self.defs(s).contains(&(file, l)))
+    }
+
     pub fn file_index(&self, rel: &str) -> Option<usize> {
         let rel = rel.replace('\\', "/");
         let suffix = format!("/{rel}");
@@ -182,6 +223,11 @@ impl Index {
     /// non-ASCII text (SCIP may count UTF-16 units), so if nothing starts at
     /// `col`, a single symbol on the line whose name is `name` is accepted.
     pub fn at(&self, file: usize, line: usize, col: usize, name: &str) -> Option<Sym> {
+        let line = self.remap(file, line)?;
+        self.at_indexed(file, line, col, name)
+    }
+
+    fn at_indexed(&self, file: usize, line: usize, col: usize, name: &str) -> Option<Sym> {
         let on_line = self.occ.get(&(file, line))?;
         if let Some(&(_, s)) = on_line.iter().find(|(c, _)| *c == col) {
             return Some(s);
@@ -194,10 +240,11 @@ impl Index {
     /// The declared type of the field, parameter, static or local named `name` at a position,
     /// as `name: Type`, when rust-analyzer recorded one.
     pub fn decl(&self, file: usize, line: usize, col: usize, name: &str) -> Option<&str> {
+        let line = self.remap(file, line)?;
         if let Some(d) = self.local_decls.get(&(file, line, col)) {
             return Some(d);
         }
-        if let Some(s) = self.at(file, line, col, name) {
+        if let Some(s) = self.at_indexed(file, line, col, name) {
             if let Some(d) = self.decls.get(&s) {
                 return Some(d);
             }
@@ -550,5 +597,26 @@ mod tests {
         assert_eq!(ix.at(0, 10, 2, "baz"), None);
         assert_eq!(ix.path(s).as_deref(), Some("demo::a::Foo::bar"));
         assert_eq!(ix.owner(s).as_deref(), Some("Foo"));
+
+        // Two lines inserted at the top of the file since it was indexed: line 12 is old line 10.
+        let mut ix = ix;
+        ix.set_line_map(&BTreeMap::from([("src/a.rs".to_string(), vec![(0, 0, 1, 2)])]));
+        assert_eq!(ix.at(0, 12, 8, "bar"), Some(s));
+        assert_eq!(ix.at(0, 1, 8, "bar"), None, "an inserted line is not in the index");
+        assert!(ix.defined_at(s, 0, 7));
+    }
+
+    #[test]
+    fn line_maps_follow_insertions_deletions_and_changes() {
+        let mut ix = Index::default();
+        ix.files.push("src/a.rs".into());
+        // old 3 -> new 3..4 (changed), old 7..8 deleted after new 7 (old 6), new 10..11 inserted
+        // after old 10 (new 9)
+        ix.set_line_map(&BTreeMap::from([("src/a.rs".to_string(), vec![(3, 1, 3, 2), (7, 2, 7, 0), (10, 0, 10, 2)])]));
+        let r = |l| ix.remap(0, l);
+        assert_eq!((r(2), r(3), r(4), r(5)), (Some(2), None, None, Some(4)));
+        assert_eq!((r(7), r(8)), (Some(6), Some(9)), "new 7 is old 6; new 8 is old 9 after the deletion");
+        assert_eq!((r(9), r(10), r(11), r(12)), (Some(10), None, None, Some(11)));
+        assert_eq!(ix.remap(1, 5), Some(5), "files without hunks are unchanged");
     }
 }

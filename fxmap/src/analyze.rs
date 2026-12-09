@@ -159,6 +159,12 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
     let unresolved: RefCell<Vec<String>> = RefCell::new(vec![]);
     let links: Vec<(Vec<Site>, EffectMap, BTreeSet<String>, Vec<(Guard, Src)>)> = {
         let r = Resolver::new(k);
+        let guess = Guess::new(k, &r, &by_type, &by_name, ext);
+        if let Some(x) = &exact {
+            if std::env::var_os("FXMAP_EVAL_RESOLUTION").is_some() {
+                eval_resolution(k, x, &guess);
+            }
+        }
         ids.iter()
             .map(|id| {
                 let f = &k.fns[id];
@@ -178,15 +184,18 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                 };
                 // A call to something outside the crate: its summary if it is in another crate
                 // of the workspace, else the effect rules.
-                let mut external = |p: &str, rules: &[(String, String)], line: usize, effects: &mut EffectMap| -> Option<Vec<String>> {
+                // `maybe`: the call may not be to `p` at all (a method of a value whose type is
+                // not known), so its effects are only possible.
+                let mut external = |p: &str, rules: &[(String, String)], line: usize, effects: &mut EffectMap, maybe: bool| -> Option<Vec<String>> {
                     if let Some(fx) = ext.get(p) {
                         for (e, chain, unsure) in fx {
+                            let unsure = *unsure || maybe;
                             if !effects.contains_key(e) {
                                 effects.insert(e.clone(), Reason::Extern { path: p.to_string(), line, chain: chain.clone() });
-                                if *unsure {
+                                if unsure {
                                     unsure_direct.insert(e.clone());
                                 }
-                            } else if !*unsure {
+                            } else if !unsure {
                                 unsure_direct.remove(e);
                             }
                         }
@@ -221,11 +230,11 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                         }
                         // External: the defining path, and the path as written
                         // (re-exports such as `std::io::stdout` are only in the latter).
-                        let mut fx = x.ix.path(sym).and_then(|p| external(&p, rules, *line, &mut effects));
+                        let mut fx = x.ix.path(sym).and_then(|p| external(&p, rules, *line, &mut effects, false));
                         if fx.is_none() {
                             let p = r.resolve(&f.module, f.self_ty.as_deref(), segs);
                             if !p.starts_with("crate::") {
-                                fx = external(&p, rules, *line, &mut effects);
+                                fx = external(&p, rules, *line, &mut effects, false);
                             }
                         }
                         if let Some(fx) = fx {
@@ -234,10 +243,10 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                         continue;
                     }
                     let p = r.resolve(&f.module, f.self_ty.as_deref(), segs);
-                    let targets = fn_targets(k, &p, &by_type);
+                    let targets = fn_targets(k, &r.callable(p.clone()), &by_type);
                     if !targets.is_empty() {
                         site(targets, *line, *col, &mut srcs);
-                    } else if let Some(fx) = external(&p, rules, *line, &mut effects) {
+                    } else if let Some(fx) = external(&p, rules, *line, &mut effects, false) {
                         srcs.push((guard(*line, *col), Src::Fx(fx)));
                     }
                 }
@@ -256,24 +265,30 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                         };
                         let targets = x.targets(k, sym);
                         if targets.is_empty() {
-                            if let Some(fx) = x.ix.path(sym).and_then(|p| external(&p, rules, *line, &mut effects)) {
+                            if let Some(fx) = x.ix.path(sym).and_then(|p| external(&p, rules, *line, &mut effects, false)) {
                                 srcs.push((guard(*line, *col), Src::Fx(fx)));
                             }
                         }
                         site(targets, *line, *col, &mut srcs);
                         continue;
                     }
-                    let own = match (on_self, &f.self_ty) {
-                        (true, Some(ty)) => by_type.get(&(ty.clone(), m.clone())).cloned().unwrap_or_default(),
-                        _ => vec![],
-                    };
-                    let targets = if !own.is_empty() {
-                        own
-                    } else if COMMON_STD_METHODS.contains(&m.as_str()) {
-                        vec![]
-                    } else {
-                        by_name.get(m).cloned().unwrap_or_default()
-                    };
+                    let (targets, (path, root)) = guess.method_targets(f, m, *line, *col, *on_self, true);
+                    let mut found = false;
+                    if let Some(p) = path {
+                        if let Some(fx) = external(&p, &exact_rules, *line, &mut effects, false) {
+                            srcs.push((guard(*line, *col), Src::Fx(fx)));
+                            found = true;
+                        }
+                    }
+                    // The type is not known, or its path is not the one the summary has (a
+                    // re-export): the dependency's methods of that name.
+                    if let (false, Some(root)) = (found, root) {
+                        for p in guess.methods_in(&root, m) {
+                            if let Some(fx) = external(p, &exact_rules, *line, &mut effects, true) {
+                                srcs.push((guard(*line, *col), Src::Fx(fx)));
+                            }
+                        }
+                    }
                     site(targets, *line, *col, &mut srcs);
                 }
                 (sites, effects, unsure_direct, srcs)
@@ -506,6 +521,464 @@ fn rollup(k: &mut Crate, path: &str) {
     m.todo = todo;
 }
 
+/// A receiver's type, worked out from what syntax says about it (`RTy`) and the crate's names.
+#[derive(Debug, Clone)]
+enum Ty {
+    /// A path type: `crate::core::Workspace`, `std::path::PathBuf`, `Option` (prelude), with
+    /// its type arguments (None: unknown).
+    P { path: String, args: Vec<Option<Ty>> },
+    /// A trait object or a bounded type parameter: the trait's path.
+    Trait(String),
+    /// An iterator over this type (`impl Iterator<Item = T>`, `v.iter()`).
+    Iter(Box<Ty>),
+    /// Some type from outside the crate, not known which (what a method of one returns), and
+    /// the crate it came from (`gix`), when known.
+    ExtAny(Option<String>),
+}
+
+impl Ty {
+    fn arg(&self, i: usize) -> Option<Ty> {
+        match self {
+            Ty::P { args, .. } => args.get(i).cloned().flatten(),
+            _ => None,
+        }
+    }
+
+    fn wrap(name: &str, t: Option<Ty>) -> Option<Ty> {
+        Some(Ty::P { path: name.to_string(), args: vec![Some(t?)] })
+    }
+}
+
+/// What a method call can run, by its receiver's type.
+#[derive(Debug)]
+enum Recv {
+    /// These crate functions: a crate type's method, or a trait's implementations.
+    Fns(Vec<String>),
+    /// A method of a type from outside the crate: no crate method is linked by name. Its
+    /// effects: by the type's path when it is known (a dependency summary, or a rule), else
+    /// possibly those of the methods of that name in the crate the value came from.
+    Outside(Option<String>, Option<String>),
+    Unknown,
+}
+
+/// Types named without a path (the prelude): outside the crate.
+const PRELUDE_TYPES: &[&str] = &["Option", "Result", "Vec", "String", "Box"];
+/// Types that dereference to their first type argument.
+const DEREF_TYPES: &[&str] = &[
+    "Ref", "RefMut", "MutexGuard", "RwLockReadGuard", "RwLockWriteGuard", "Box", "Rc", "Arc", "ManuallyDrop", "Pin",
+];
+/// Collections that iterate over their first type argument.
+const SEQ_TYPES: &[&str] = &["Vec", "VecDeque", "HashSet", "BTreeSet", "IndexSet", "BinaryHeap"];
+/// Maps: keys are the first type argument, values the second.
+const MAP_TYPES: &[&str] = &["HashMap", "BTreeMap", "IndexMap"];
+const ITER_TRAITS: &[&str] = &["Iterator", "IntoIterator", "DoubleEndedIterator", "ExactSizeIterator"];
+/// Iterator methods that give an iterator over the same elements.
+const ITER_KEEP: &[&str] = &[
+    "iter", "into_iter", "iter_mut", "filter", "rev", "skip", "take", "chain", "peekable", "cloned", "copied", "inspect",
+    "by_ref", "step_by", "fuse", "skip_while", "take_while", "sorted", "dedup", "unique",
+];
+/// Iterator methods that give one element (as an `Option`).
+const ITER_ONE: &[&str] = &["next", "last", "nth", "min", "max", "find", "peek", "next_back", "min_by_key", "max_by_key", "min_by", "max_by"];
+/// Methods whose result is whatever a closure or a type parameter says, on any type.
+const GENERIC_RESULT_METHODS: &[&str] = &[
+    "into", "try_into", "parse", "collect", "fold", "map", "and_then", "then", "unwrap_or_else", "unwrap_or",
+    "unwrap_or_default", "get_or_init", "get_or_try_init", "get_or_insert_with", "in_scope", "with", "scope", "join",
+    "downcast", "downcast_ref", "downcast_mut", "deserialize", "get", "get_mut", "remove", "insert", "pop", "next",
+    "last", "first", "iter", "into_inner", "extract", "call", "run", "invoke", "build",
+];
+
+/// Methods of std's traits that do nothing but compute (`ToString`, `Clone`, `Into`, `Eq`,
+/// `Ord`, `Hash`, `AsRef`, `Borrow`, `Default`): on a type from outside the crate they are not
+/// looked up by the type's path, which a rule such as `std::net` would match.
+const PURE_TRAIT_METHODS: &[&str] = &[
+    "to_string", "clone", "to_owned", "into", "try_into", "from", "try_from", "fmt", "eq", "ne", "cmp",
+    "partial_cmp", "lt", "le", "gt", "ge", "hash", "as_ref", "as_mut", "borrow", "borrow_mut", "default",
+];
+
+/// Telling method receivers apart without an index.
+struct Guess<'a> {
+    k: &'a Crate,
+    r: &'a Resolver<'a>,
+    by_type: &'a BTreeMap<(String, String), Vec<String>>,
+    by_name: &'a BTreeMap<String, Vec<String>>,
+    /// (struct, field) -> the module declaring it and its type; None when two structs of that
+    /// name disagree.
+    fields: HashMap<(String, String), Option<(String, DTy)>>,
+    /// Crate type -> the module of its `Deref` impl and its `Target`.
+    derefs: HashMap<String, Option<(String, DTy)>>,
+    /// First segments of paths outside the crate: `std` and the dependencies with summaries.
+    roots: BTreeSet<String>,
+    /// Names of the crate's own types.
+    types: BTreeSet<String>,
+    /// (dependency, method name) -> the summarized paths of its methods of that name.
+    ext_methods: HashMap<(String, String), Vec<String>>,
+    on: bool,
+}
+
+impl<'a> Guess<'a> {
+    fn new(
+        k: &'a Crate,
+        r: &'a Resolver<'a>,
+        by_type: &'a BTreeMap<(String, String), Vec<String>>,
+        by_name: &'a BTreeMap<String, Vec<String>>,
+        ext: &Extern,
+    ) -> Self {
+        let mut fields: HashMap<(String, String), Option<(String, DTy)>> = HashMap::new();
+        for m in k.modules.values() {
+            for (key, d) in &m.fields {
+                let v = Some((m.path.clone(), d.clone()));
+                fields
+                    .entry(key.clone())
+                    .and_modify(|old| {
+                        if old.as_ref().map(|o| &o.1) != Some(d) {
+                            *old = None
+                        }
+                    })
+                    .or_insert(v);
+            }
+        }
+        let mut derefs: HashMap<String, Option<(String, DTy)>> = HashMap::new();
+        for m in k.modules.values() {
+            for (t, d) in &m.derefs {
+                let v = Some((m.path.clone(), d.clone()));
+                derefs.entry(t.clone()).and_modify(|old| *old = None).or_insert(v);
+            }
+        }
+        let mut roots: BTreeSet<String> = ext.keys().filter_map(|p| p.split("::").next()).map(String::from).collect();
+        roots.insert("std".into());
+        let types = k.modules.values().flat_map(|m| m.types.iter().map(|t| t.name.clone())).collect();
+        let mut ext_methods: HashMap<(String, String), Vec<String>> = HashMap::new();
+        for p in ext.keys() {
+            let segs: Vec<&str> = p.split("::").collect();
+            // `crate::Type::method`: a type's name starts with a capital.
+            if segs.len() >= 3 && segs[segs.len() - 2].starts_with(|c: char| c.is_ascii_uppercase()) {
+                ext_methods.entry((segs[0].to_string(), segs[segs.len() - 1].to_string())).or_default().push(p.clone());
+            }
+        }
+        for v in ext_methods.values_mut() {
+            v.sort();
+        }
+        Guess { k, r, by_type, by_name, fields, derefs, roots, types, ext_methods, on: std::env::var_os("FXMAP_NO_RECV_TYPES").is_none() }
+    }
+
+    fn outside(&self, path: &str) -> bool {
+        let first = path.split("::").next().unwrap_or("");
+        PRELUDE_TYPES.contains(&first) || (path.contains("::") && self.roots.contains(first))
+    }
+
+    fn decl(&self, d: &DTy, module: &str, self_ty: Option<&str>) -> Option<Ty> {
+        match d {
+            DTy::Path { segs, args } => {
+                let path = self.r.resolve(module, self_ty, segs);
+                let args: Vec<Option<Ty>> =
+                    args.iter().map(|a| a.as_ref().and_then(|a| self.decl(a, module, self_ty))).collect();
+                // Guards and pointers: methods are called on what they point to.
+                if self.outside(&path) && DEREF_TYPES.contains(&last_seg(&path)) {
+                    return args.into_iter().next().flatten();
+                }
+                Some(Ty::P { path, args })
+            }
+            DTy::Dyn { segs, item } => {
+                let path = self.r.resolve(module, self_ty, segs);
+                if ITER_TRAITS.contains(&last_seg(&path)) {
+                    let item = item.as_ref().and_then(|i| self.decl(i, module, self_ty))?;
+                    return Some(Ty::Iter(Box::new(item)));
+                }
+                Some(Ty::Trait(path))
+            }
+        }
+    }
+
+    /// What a crate type dereferences to.
+    fn deref_of(&self, short: &str) -> Option<Ty> {
+        let (m, d) = self.derefs.get(short)?.as_ref()?;
+        self.decl(d, m, Some(short))
+    }
+
+    /// What a crate function returns, if there is exactly one.
+    fn ret_of(&self, ts: &[String]) -> Option<Ty> {
+        let [t] = ts else { return None };
+        let g = self.k.fns.get(t)?;
+        self.decl(g.ret.as_ref()?, &g.module, g.self_ty.as_deref())
+    }
+
+    fn ty(&self, f: &Func, t: &RTy, depth: usize) -> Option<Ty> {
+        if depth > 16 {
+            return None;
+        }
+        match t {
+            RTy::Decl(d) => self.decl(d, &f.module, f.self_ty.as_deref()),
+            RTy::SelfTy => {
+                let st = f.self_ty.as_deref()?;
+                let path = self.r.resolve(&f.module, Some(st), &["Self".to_string()]);
+                if f.trait_default {
+                    return Some(Ty::Trait(path));
+                }
+                // An impl for a type parameter or a wrapper of one (`impl<T: Source> Source for
+                // Box<T>`): `self` may stand for anything. Another crate's named type is fine.
+                let named_outside = self.outside(&path) && !PRELUDE_TYPES.contains(&path.as_str());
+                (self.types.contains(st) || named_outside).then_some(Ty::P { path, args: vec![] })
+            }
+            RTy::Field(b, n) => {
+                let Ty::P { mut path, .. } = self.ty(f, b, depth + 1)? else { return None };
+                // Through `Deref` (`unit.pkg`, where `Unit` derefs to `UnitInner`).
+                for _ in 0..4 {
+                    if !path.starts_with("crate::") {
+                        return None;
+                    }
+                    let short = last_seg(&path).to_string();
+                    if let Some(found) = self.fields.get(&(short.clone(), n.clone())) {
+                        let (m, d) = found.as_ref()?;
+                        return self.decl(d, m, Some(&short));
+                    }
+                    let Ty::P { path: next, .. } = self.deref_of(&short)? else { return None };
+                    path = next;
+                }
+                None
+            }
+            RTy::Ret(segs) => {
+                let p = self.r.resolve(&f.module, f.self_ty.as_deref(), segs);
+                let ts = fn_targets(self.k, &self.r.callable(p.clone()), self.by_type);
+                if !ts.is_empty() {
+                    return self.ret_of(&ts);
+                }
+                if !self.outside(&p) {
+                    return None;
+                }
+                // `Type::new(..)`, `Type::parse(..)?`: a function of a type from outside the
+                // crate is taken to return that type (generic ones: unknown arguments).
+                let (ty, _) = p.rsplit_once("::")?;
+                let short = last_seg(ty);
+                if !short.starts_with(|c: char| c.is_ascii_uppercase()) {
+                    return None;
+                }
+                let n = if SEQ_TYPES.contains(&short) || DEREF_TYPES.contains(&short) || short == "Option" {
+                    1
+                } else if MAP_TYPES.contains(&short) || short == "Result" {
+                    2
+                } else {
+                    0
+                };
+                Some(Ty::P { path: ty.to_string(), args: vec![None; n] })
+            }
+            RTy::MRet(b, m) => self.method_ret(self.ty(f, b, depth + 1)?, m, 0),
+            RTy::Unwrap(b) => match self.ty(f, b, depth + 1)? {
+                Ty::P { path, args } if last_seg(&path) == "Option" || last_seg(&path).ends_with("Result") => {
+                    args.into_iter().next().flatten()
+                }
+                Ty::P { args, .. } if !args.is_empty() => None,
+                Ty::Iter(_) => None,
+                other => Some(other),
+            },
+            RTy::Elem(b) => match self.ty(f, b, depth + 1)? {
+                Ty::Iter(t) => Some(*t),
+                bt @ Ty::P { .. } => {
+                    let Ty::P { path, .. } = &bt else { unreachable!() };
+                    let short = last_seg(path);
+                    (SEQ_TYPES.contains(&short) || short == "Option" || short.ends_with("Result")).then(|| bt.arg(0)).flatten()
+                }
+                _ => None,
+            },
+        }
+    }
+
+    /// What calling method `m` on a `bt` returns.
+    fn method_ret(&self, bt: Ty, m: &str, depth: usize) -> Option<Ty> {
+        if matches!(m, "clone" | "to_owned") {
+            return Some(bt);
+        }
+        if let Ty::Iter(t) = &bt {
+            if ITER_KEEP.contains(&m) {
+                return Some(bt.clone());
+            }
+            return if ITER_ONE.contains(&m) { Ty::wrap("Option", Some((**t).clone())) } else { None };
+        }
+        if let Ty::P { path, .. } = &bt {
+            let short = last_seg(path);
+            if matches!(short, "RefCell" | "Mutex" | "RwLock")
+                && matches!(m, "borrow" | "borrow_mut" | "lock" | "read" | "write" | "get_mut")
+            {
+                return bt.arg(0);
+            }
+            let wrapper = short == "Option" || short.ends_with("Result");
+            if wrapper
+                && matches!(
+                    m,
+                    "as_ref" | "as_mut" | "as_deref" | "as_deref_mut" | "cloned" | "copied" | "take" | "ok" | "ok_or"
+                        | "ok_or_else" | "context" | "with_context" | "map_err"
+                )
+            {
+                return Some(bt.clone());
+            }
+            if SEQ_TYPES.contains(&short) || short == "Option" {
+                if matches!(m, "iter" | "iter_mut" | "into_iter" | "drain") {
+                    return Some(Ty::Iter(Box::new(bt.arg(0)?)));
+                }
+                if matches!(m, "first" | "last" | "get" | "get_mut" | "pop" | "pop_front" | "pop_back" | "front" | "back") {
+                    return Ty::wrap("Option", bt.arg(0));
+                }
+            }
+            if MAP_TYPES.contains(&short) {
+                return match m {
+                    "keys" | "into_keys" => Some(Ty::Iter(Box::new(bt.arg(0)?))),
+                    "values" | "values_mut" | "into_values" => Some(Ty::Iter(Box::new(bt.arg(1)?))),
+                    "get" | "get_mut" | "remove" => Ty::wrap("Option", bt.arg(1)),
+                    _ => None,
+                };
+            }
+        }
+        if GENERIC_RESULT_METHODS.contains(&m) {
+            return None;
+        }
+        match &bt {
+            Ty::P { path, .. } if path.starts_with("crate::") => {
+                match self.by_type.get(&(last_seg(path).to_string(), m.to_string())) {
+                    Some(ts) if !ts.is_empty() => self.ret_of(ts),
+                    // A method of what it derefs to (a type may deref to another of the same
+                    // name, so only a few steps).
+                    _ if depth < 4 => self.method_ret(self.deref_of(last_seg(path))?, m, depth + 1),
+                    _ => None,
+                }
+            }
+            Ty::P { path, args } if args.is_empty() && self.outside(path) => {
+                self.ext_impls(m, None).is_empty().then(|| Ty::ExtAny(self.root_of(path)))
+            }
+            Ty::ExtAny(root) => self.ext_impls(m, None).is_empty().then(|| Ty::ExtAny(root.clone())),
+            _ => None,
+        }
+    }
+
+    /// Crate methods named `m` that a value of a type from outside the crate may have: trait
+    /// impls for types that are not the crate's own (`impl Ext for git2::Repository`,
+    /// `impl<T: Read> Ext for T`), provided trait methods, and impls for the type `short`.
+    fn ext_impls(&self, m: &str, short: Option<&str>) -> Vec<String> {
+        self.by_name
+            .get(m)
+            .into_iter()
+            .flatten()
+            .filter(|id| {
+                let g = &self.k.fns[*id];
+                let st = g.self_ty.as_deref().unwrap_or("");
+                (g.trait_impl.is_some() && !self.types.contains(st)) || g.trait_default || Some(st) == short
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// The dependency a path outside the crate is in, if there is a summary of it.
+    fn root_of(&self, path: &str) -> Option<String> {
+        let first = path.split("::").next()?;
+        (path.contains("::") && first != "std" && self.roots.contains(first)).then(|| first.to_string())
+    }
+
+    fn outside_method(&self, path: &str, m: &str) -> Recv {
+        if PURE_TRAIT_METHODS.contains(&m) {
+            return Recv::Outside(None, None);
+        }
+        Recv::Outside(Some(format!("{path}::{m}")), self.root_of(path))
+    }
+
+    /// Summaries of the methods named `m` in dependency `root`, for a call on a value of that
+    /// crate whose type is not known. Too many and they say nothing.
+    pub(crate) fn methods_in(&self, root: &str, m: &str) -> &[String] {
+        match self.ext_methods.get(&(root.to_string(), m.to_string())) {
+            Some(v) if v.len() <= 8 => v,
+            _ => &[],
+        }
+    }
+
+    fn recv(&self, f: &Func, t: &RTy, m: &str) -> Recv {
+        self.recv_ty(self.ty(f, t, 0), m, 0)
+    }
+
+    fn recv_ty(&self, t: Option<Ty>, m: &str, depth: usize) -> Recv {
+        match t {
+            Some(Ty::P { path, .. }) if path.starts_with("crate::") => {
+                match self.by_type.get(&(last_seg(&path).to_string(), m.to_string())) {
+                    Some(ts) if !ts.is_empty() => Recv::Fns(ts.clone()),
+                    // A method of what it derefs to.
+                    _ => match self.deref_of(last_seg(&path)) {
+                        Some(t) if depth < 4 => self.recv_ty(Some(t), m, depth + 1),
+                        _ => Recv::Unknown,
+                    },
+                }
+            }
+            Some(Ty::Trait(path)) => {
+                let short = last_seg(&path);
+                let ts: Vec<String> = self
+                    .by_name
+                    .get(m)
+                    .into_iter()
+                    .flatten()
+                    .filter(|id| {
+                        let g = &self.k.fns[*id];
+                        g.trait_impl.as_deref().is_some_and(|t| last_seg(t.split('<').next().unwrap_or(t)) == short)
+                            || (g.trait_default && g.self_ty.as_deref() == Some(short))
+                    })
+                    .cloned()
+                    .collect();
+                if !ts.is_empty() {
+                    Recv::Fns(ts)
+                } else if self.outside(&path) {
+                    self.outside_method(&path, m)
+                } else {
+                    Recv::Unknown
+                }
+            }
+            Some(Ty::P { path, args }) if args.is_empty() && self.outside(&path) => {
+                let ts = self.ext_impls(m, Some(last_seg(&path)));
+                if !ts.is_empty() {
+                    Recv::Fns(ts)
+                } else {
+                    self.outside_method(&path, m)
+                }
+            }
+            Some(Ty::ExtAny(root)) => {
+                let ts = self.ext_impls(m, None);
+                if !ts.is_empty() {
+                    Recv::Fns(ts)
+                } else if PURE_TRAIT_METHODS.contains(&m) {
+                    Recv::Outside(None, None)
+                } else {
+                    Recv::Outside(None, root)
+                }
+            }
+            _ => Recv::Unknown,
+        }
+    }
+
+    /// The crate functions a method call can run without an index, and for a method of a
+    /// type from outside the crate, where to look its effects up (see `Recv::Outside`).
+    fn method_targets(
+        &self,
+        f: &Func,
+        m: &str,
+        line: usize,
+        col: usize,
+        on_self: bool,
+        typed: bool,
+    ) -> (Vec<String>, (Option<String>, Option<String>)) {
+        if let (true, Some(ty)) = (on_self, &f.self_ty) {
+            if let Some(own) = self.by_type.get(&(ty.clone(), m.to_string())).filter(|v| !v.is_empty()) {
+                return (own.clone(), (None, None));
+            }
+        }
+        if typed && self.on {
+            if let Some(t) = f.recv_rtys.get(&(line, col)) {
+                match self.recv(f, t, m) {
+                    Recv::Fns(ts) => return (ts, (None, None)),
+                    Recv::Outside(p, root) => return (vec![], (p, root)),
+                    Recv::Unknown => {}
+                }
+            }
+        }
+        if COMMON_STD_METHODS.contains(&m) {
+            return (vec![], (None, None));
+        }
+        (self.by_name.get(m).cloned().unwrap_or_default(), (None, None))
+    }
+}
+
 /// Call resolution from a SCIP index.
 struct Exact<'a> {
     ix: &'a scip::Index,
@@ -523,7 +996,7 @@ impl<'a> Exact<'a> {
         for f in k.fns.values() {
             let Some(file) = *docs.entry(f.file.as_path()).or_insert_with(|| ix.file_index(&k.rel(&f.file))) else { continue };
             let Some(sym) = ix.at(file, f.line, f.col, last_seg(&f.name)) else { continue };
-            if !ix.defs(sym).contains(&(file, f.line)) {
+            if !ix.defined_at(sym, file, f.line) {
                 continue;
             }
             covered.insert(f.id.clone(), file);
@@ -563,6 +1036,92 @@ impl<'a> Exact<'a> {
         out.sort();
         out.dedup();
         out
+    }
+}
+
+/// `FXMAP_EVAL_RESOLUTION=1` with an index: how well method calls are linked without one,
+/// against the index, by name only and with receiver types. Printed to stderr.
+fn eval_resolution(k: &Crate, x: &Exact, g: &Guess) {
+    #[derive(Default)]
+    struct C {
+        calls: usize,
+        missed: usize,
+        exact: usize,
+        extra: usize,
+        linked: usize,
+    }
+    let (mut crate_old, mut crate_new, mut ext_old, mut ext_new) = (C::default(), C::default(), C::default(), C::default());
+    let mut misses: Vec<String> = vec![];
+    for (id, &file) in &x.covered {
+        let f = &k.fns[id];
+        for (m, line, col, on_self) in &f.method_calls {
+            let Some(sym) = x.ix.at(file, *line, *col, m) else { continue };
+            let truth: BTreeSet<String> = x.targets(k, sym).into_iter().filter(|t| t != id).collect();
+            for (typed, c_crate, c_ext) in [(false, &mut crate_old, &mut ext_old), (true, &mut crate_new, &mut ext_new)] {
+                let got: BTreeSet<String> =
+                    g.method_targets(f, m, *line, *col, *on_self, typed).0.into_iter().filter(|t| t != id).collect();
+                let c = if truth.is_empty() { c_ext } else { c_crate };
+                c.calls += 1;
+                c.linked += usize::from(!got.is_empty());
+                c.extra += got.difference(&truth).count();
+                if !truth.is_subset(&got) {
+                    c.missed += 1;
+                    if typed && std::env::var_os("FXMAP_EVAL_MISSES").is_some() {
+                        let had = g.method_targets(f, m, *line, *col, *on_self, false).0;
+                        if truth.iter().all(|t| had.contains(t)) {
+                            misses.push(format!("{}:{line} .{m}() {:?} -> {:?}", k.rel(&f.file), f.recv_rtys.get(&(*line, *col)), truth));
+                        }
+                    }
+                }
+                c.exact += usize::from(got == truth);
+            }
+        }
+    }
+    let row = |name: &str, c: &C| {
+        eprintln!(
+            "  {name:<26} {:>6} calls  {:>6} linked  {:>6} exact  {:>5} missed  {:>7} wrong targets",
+            c.calls, c.linked, c.exact, c.missed, c.extra
+        )
+    };
+    eprintln!("method calls the index resolves, linked without it:");
+    row("crate method, by name", &crate_old);
+    row("crate method, typed", &crate_new);
+    row("outside method, by name", &ext_old);
+    row("outside method, typed", &ext_new);
+    for m in &misses {
+        eprintln!("  newly missed: {m}");
+    }
+    if std::env::var_os("FXMAP_EVAL_WRONG").is_some() {
+        let mut by: BTreeMap<(String, String), usize> = BTreeMap::new();
+        for (id, &file) in &x.covered {
+            let f = &k.fns[id];
+            for (m, line, col, on_self) in &f.method_calls {
+                let Some(sym) = x.ix.at(file, *line, *col, m) else { continue };
+                let truth: BTreeSet<String> = x.targets(k, sym).into_iter().collect();
+                let got = g.method_targets(f, m, *line, *col, *on_self, true).0;
+                let n = got.iter().filter(|t| !truth.contains(*t) && *t != id).count();
+                if n > 0 {
+                    let kind = match f.recv_rtys.get(&(*line, *col)) {
+                        None => "no receiver type".to_string(),
+                        Some(t) => format!("{:?}", g.ty(f, t, 0).map(|t| match t {
+                            Ty::P { path, .. } => if path.starts_with("crate::") { "crate type" } else if g.outside(&path) { "outside type" } else { "unresolved type" },
+                            Ty::Trait(_) => "trait",
+                            Ty::Iter(_) => "iterator",
+                            Ty::ExtAny(_) => "outside, any",
+                        })),
+                    };
+                    if std::env::var("FXMAP_EVAL_SHOW").is_ok_and(|v| &v == m) && (kind == "None" || kind == "no receiver type") {
+                        eprintln!("  show: {}:{line} {:?}", k.rel(&f.file), f.recv_rtys.get(&(*line, *col)));
+                    }
+                    *by.entry((m.clone(), kind)).or_default() += n;
+                }
+            }
+        }
+        let mut v: Vec<_> = by.into_iter().collect();
+        v.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        for ((m, kind), n) in v.iter().take(40) {
+            eprintln!("  wrong: {n:>5} .{m}()  [{kind}]");
+        }
     }
 }
 
@@ -627,6 +1186,19 @@ impl<'a> Resolver<'a> {
         match abs {
             Some(a) => norm_std(self.canon(a, 0).join("::")),
             None => norm_std(segs.join("::")),
+        }
+    }
+
+    /// A called path that names a module: the function of that name its parent imports, if
+    /// any (`pub mod fetch { .. }` next to `pub use utils::fetch;`, called as `git::fetch(..)`).
+    fn callable(&self, p: String) -> String {
+        if !self.k.modules.contains_key(&p) {
+            return p;
+        }
+        let Some((parent, last)) = p.rsplit_once("::") else { return p };
+        match self.k.modules.get(parent).and_then(|m| m.uses.get(last)) {
+            Some(u) => self.canon(self.absolutize(parent, u), 0).join("::"),
+            None => p,
         }
     }
 
@@ -762,5 +1334,58 @@ mod tests {
         assert_eq!(match_rule(&exact, "std::process::Command::status").as_deref(), Some("process"));
         assert_eq!(match_rule(&exact, "std::fs::OpenOptions::new"), None);
         assert_eq!(match_rule(&exact, "std::fs::OpenOptions::create").as_deref(), Some("fs.write"));
+    }
+
+    /// Without an index, a method call goes to the receiver's type's method when syntax says
+    /// what the type is, and to every crate method of that name only when it does not.
+    #[test]
+    fn receiver_types_pick_the_method() {
+        let dir = std::env::temp_dir().join(format!("fxmap-test-recv-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n").unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            r#"
+use std::collections::HashMap;
+use std::ops::Deref;
+pub struct Disk;
+pub struct Net;
+impl Disk { pub fn name(&self) -> String { std::fs::read_to_string("n").unwrap_or_default() } }
+impl Net { pub fn name(&self) -> String { std::net::TcpStream::connect("h:1").ok(); String::new() } }
+pub struct Inner { pub disk: Disk }
+pub struct Outer(Inner);
+impl Deref for Outer { type Target = Inner; fn deref(&self) -> &Inner { &self.0 } }
+pub struct Reg { by: HashMap<String, Disk> }
+pub fn param(d: &Disk) { d.name(); }
+pub fn looped(v: Vec<Disk>) { for d in &v { d.name(); } }
+pub fn closure(v: &[Disk]) { v.iter().for_each(|d| { d.name(); }); }
+pub fn field_through_deref(o: &Outer) { o.disk.name(); }
+pub fn map_values(r: &Reg) { for d in r.by.values() { d.name(); } }
+pub fn sorted(mut v: Vec<Disk>) { v.sort_by(|a, b| a.name().cmp(&b.name())); }
+pub fn outside(p: &std::path::Path, a: std::net::SocketAddr) { p.display(); let s = String::new(); s.len(); a.to_string(); }
+pub fn untyped(x: impl Sized) { let y = make(x); y.name(); }
+fn make<T>(_: T) -> T { todo!() }
+pub struct Selfish;
+impl Deref for Selfish { type Target = Selfish; fn deref(&self) -> &Selfish { self } }
+pub fn deref_loop(s: &Selfish) { s.missing().other(); s.gone.name(); }
+pub mod git {
+    pub use self::utils::fetch;
+    mod utils { pub fn fetch() { std::fs::read("x").ok(); } }
+    pub mod fetch { pub struct Kind; }
+}
+pub fn module_and_fn() { git::fetch(); }
+"#,
+        )
+        .unwrap();
+        let mut k = crate::parse::load_crate(&dir).unwrap();
+        analyze(&mut k, &BTreeMap::new(), None, &Default::default());
+        let _ = std::fs::remove_dir_all(&dir);
+        let effects = |f: &str| k.fns[&format!("crate::{f}")].effects.keys().cloned().collect::<Vec<_>>();
+        for f in ["param", "looped", "closure", "field_through_deref", "map_values", "sorted", "module_and_fn"] {
+            assert_eq!(effects(f), ["fs.read"], "{f}");
+        }
+        assert!(effects("outside").is_empty());
+        // `y`'s type is not written anywhere: both `name` methods.
+        assert_eq!(effects("untyped"), ["fs.read", "net"]);
     }
 }

@@ -50,10 +50,42 @@ pub struct TypeItem {
     pub is_pub: bool,
 }
 
+/// A type as written (in a signature, a `let`, a field), for telling method receivers apart
+/// without an index. `args` are the generic type arguments (None: one that says nothing,
+/// such as an unbounded type parameter).
+#[derive(Debug, Clone, PartialEq)]
+pub enum DTy {
+    Path { segs: Segs, args: Vec<Option<DTy>> },
+    /// `dyn Trait`, `impl Trait`, or a type parameter bounded by `Trait`: the trait's path, and
+    /// its `Item = T` (iterators).
+    Dyn { segs: Segs, item: Option<Box<DTy>> },
+}
+
+/// What syntax says about the type of a method call's receiver, to be worked out with the
+/// crate's names (see `analyze`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum RTy {
+    Decl(DTy),
+    SelfTy,
+    Field(Box<RTy>, String),
+    /// What calling the function at this path returns.
+    Ret(Segs),
+    /// What calling this method on a receiver returns.
+    MRet(Box<RTy>, String),
+    /// `x?`, `x.unwrap()`, `x.expect(..)`: the `T` of an `Option<T>` or `Result<T, E>`.
+    Unwrap(Box<RTy>),
+    /// An element of: `for x in v`, the `x` of `v.iter().map(|x| ..)` or `opt.map(|x| ..)`.
+    Elem(Box<RTy>),
+}
+
 #[derive(Debug)]
 #[allow(dead_code)]
 pub struct Module {
     pub path: String,
+    /// Declared field types of the structs defined here: (struct, field or tuple index) -> type.
+    pub fields: BTreeMap<(String, String), DTy>,
+    /// `impl Deref for T { type Target = U; }` here: T -> U.
+    pub derefs: BTreeMap<String, DTy>,
     pub parent: Option<String>,
     pub file: PathBuf,
     pub inline: bool,
@@ -104,6 +136,11 @@ pub struct Func {
     /// Method call (line, column of the name) -> the field or variable its receiver comes from
     /// (`self.path_source.borrow_mut().download()` -> `path_source`), with its position.
     pub recv_heads: BTreeMap<(usize, usize), (String, usize, usize)>,
+    /// Method call (line, column of the name) -> what syntax says about its receiver's type,
+    /// for linking it without an index.
+    pub recv_rtys: BTreeMap<(usize, usize), RTy>,
+    /// The declared return type.
+    pub ret: Option<DTy>,
     pub direct: Vec<(String, String, usize)>,
     pub errors: BTreeSet<String>,
     /// Type names in the return type (`Self` resolved), for finding `Drop` edges.

@@ -19,10 +19,12 @@ use crate::scip;
 
 /// The summaries of every path dependency of the crate at `root`, transitively, keyed by
 /// the path a caller names (`cargo_util::paths::write`). `index_root` is the directory the
-/// index's paths are relative to. Problems (a dependency fxmap cannot read) become warnings.
+/// index's paths are relative to. Registry dependencies are those of `lock_root`'s
+/// `Cargo.lock` (usually `root`). Problems (a dependency fxmap cannot read) become warnings.
 pub fn load(
     root: &Path,
     index_root: &Path,
+    lock_root: &Path,
     rules: &BTreeMap<String, String>,
     index: Option<&scip::Index>,
     warnings: &mut Vec<String>,
@@ -31,7 +33,7 @@ pub fn load(
     let mut ext = Extern::new();
     // Registry crates first: path dependencies (such as `cargo-util`) call into them too.
     if std::env::var_os("FXMAP_NO_REGISTRY").is_none() {
-        load_registry(&abs(root), rules, &mut ext, warnings);
+        load_registry(&abs(lock_root), rules, &mut ext, warnings);
     }
     let index_root = abs(index_root);
     for dir in path_deps(&abs(root), warnings) {
@@ -77,6 +79,18 @@ fn load_dep(
             .collect();
         ext.insert(format!("{prefix}{rest}"), fx);
     }
+}
+
+/// The directories of every path dependency of the crate at `root`, transitively.
+pub fn path_dep_dirs(root: &Path) -> Vec<PathBuf> {
+    let mut seen = BTreeSet::new();
+    let mut todo = path_deps(&abs(root), &mut vec![]);
+    while let Some(d) = todo.pop() {
+        if seen.insert(d.clone()) {
+            todo.extend(path_deps(&d, &mut vec![]));
+        }
+    }
+    seen.into_iter().collect()
 }
 
 /// The directories of the path dependencies in `dir/Cargo.toml` (normal and target-specific
@@ -159,7 +173,7 @@ fn read_toml(p: &Path) -> Option<toml::Value> {
 }
 
 /// Bumped when what a summary holds or how it is made changes, so old cache files are not used.
-const SUMMARY_VERSION: &str = "2";
+const SUMMARY_VERSION: &str = "4";
 
 struct LockPkg {
     name: String,

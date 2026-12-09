@@ -292,7 +292,7 @@ fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<Stri
 
 /// The first hop (the next node to look at) and the hops from the last located one on
 /// (where the effect happens), with a count of what is left out between them.
-fn short_witness(hops: &[String]) -> String {
+pub(crate) fn short_witness(hops: &[String]) -> String {
     let Some(last) = hops.iter().rposition(|h| h.contains(" at ")) else { return hops.join(" -> ") };
     if last <= 1 {
         return hops.join(" -> ");

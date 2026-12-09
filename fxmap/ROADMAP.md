@@ -25,6 +25,11 @@ have ideas worth taking.
    - sites inside a dependency print as `src/build.rs:288`; name the crate (`git2 src/build.rs:288`);
    - the cache keeps every old summary; prune entries no project's lockfile names;
    - method calls between crates resolve by name (no index for dependencies); check precision.
+     *Partly done 2026-12-09*: method calls without an index are resolved by the receiver's
+     written type (README, "Method calls without an index"), in the crate and in the dependency
+     summaries. On cargo's main crate, calls linked exactly as the index does go from 4019 to
+     6098 of 7229 and extra targets from 10284 to 4206; on the 71 question items without an
+     index, wrong or uncertain answers fall from 43 to 25 (10 with the index).
 2. **An LSP-only baseline arm in the benchmark** (Serena, rust-analyzer MCP servers, Rarefaction
    give callers, references and definitions, but no effects). It would show whether `fxmap`'s gains
    come from the effect summaries or from having a call graph at all: the first question a
@@ -32,7 +37,15 @@ have ideas worth taking.
    index, outline, callers and paths, no effects anywhere). Not run yet.
 3. **Effects changed by a diff** (from Codebase-Memory's `detect_changes`): "this patch makes
    `foo` able to write files", so an agent can check its own edit cheaply, and a reviewer can see
-   what a change adds.
+   what a change adds. *Done 2026-12-09* as `fxmap changes REV` (`changes.rs`): the old side is
+   exported from git (with its path dependencies) and analysed with the same registry summaries;
+   gained and lost effects are reported where they enter, with the functions that inherit them,
+   and `--json` and `--fail-on` serve CI. Run over the 40 real cargo fixes (`fix-cargo-*`, about
+   25 s each): most fixes change no effect; without an index, what is reported is mostly noise
+   from name-matched method calls (`.patch()`, `.targets()`); with an index for the fix's
+   parent, that noise goes (17515: none left; 17552: 14 gained and 13 lost become 14 and 5).
+   Files outside the analysed crate (a binary target's own `src/bin/*.rs`) are listed as not
+   compared. Left to do: skip lost effects of removed functions nothing inherits.
 4. **SARIF output and CI baselines** (from cargo-capsec: `--fail-on`, `diff`, baselines), if
    `fxmap check` is meant for people as well as agents.
 5. **A syscall-derived map of std functions to capabilities** (from the Rust Foundation's

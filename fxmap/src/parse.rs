@@ -60,6 +60,8 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
         types: vec![],
         uses: BTreeMap::new(),
         globs: vec![],
+        fields: BTreeMap::new(),
+        derefs: BTreeMap::new(),
         effects: BTreeMap::new(),
         unsure: BTreeSet::new(),
         errors: BTreeSet::new(),
@@ -100,7 +102,7 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
                     count_test_lines(k, &cx.file, item);
                     continue;
                 }
-                let func = make_fn(&path, None, None, &f.attrs, &f.vis, &f.sig, &f.block, &cx.file);
+                let func = make_fn(&path, None, None, None, &f.attrs, &f.vis, &f.sig, &f.block, &cx.file);
                 add_fn(k, &mut m, func);
             }
             syn::Item::Impl(imp) => {
@@ -110,17 +112,40 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
                 }
                 let ty = type_name(&imp.self_ty);
                 let tr = imp.trait_.as_ref().map(|(_, p, _)| compact(&p.to_token_stream().to_string()));
+                if imp.trait_.as_ref().is_some_and(|(_, p, _)| p.segments.last().is_some_and(|s| s.ident == "Deref")) {
+                    let mut g = Generics::new();
+                    generics_of(&imp.generics, &mut g);
+                    for ii in &imp.items {
+                        if let syn::ImplItem::Type(t) = ii {
+                            if t.ident == "Target" {
+                                if let Some(d) = dty(&t.ty, &g) {
+                                    m.derefs.insert(ty.clone(), d);
+                                }
+                            }
+                        }
+                    }
+                }
                 for ii in &imp.items {
                     if let syn::ImplItem::Fn(f) = ii {
                         if is_test(&f.attrs) {
                             continue;
                         }
-                        let func = make_fn(&path, Some(&ty), tr.as_deref(), &f.attrs, &f.vis, &f.sig, &f.block, &cx.file);
+                        let func = make_fn(&path, Some(&ty), tr.as_deref(), Some(&imp.generics), &f.attrs, &f.vis, &f.sig, &f.block, &cx.file);
                         add_fn(k, &mut m, func);
                     }
                 }
             }
-            syn::Item::Struct(s) => m.types.push(ty_item("struct", &s.ident, &s.vis)),
+            syn::Item::Struct(s) => {
+                m.types.push(ty_item("struct", &s.ident, &s.vis));
+                let mut g = Generics::new();
+                generics_of(&s.generics, &mut g);
+                for (i, fl) in s.fields.iter().enumerate() {
+                    let name = fl.ident.as_ref().map_or(i.to_string(), |n| n.to_string());
+                    if let Some(t) = dty(&fl.ty, &g) {
+                        m.fields.insert((s.ident.to_string(), name), t);
+                    }
+                }
+            }
             syn::Item::Enum(s) => m.types.push(ty_item("enum", &s.ident, &s.vis)),
             syn::Item::Trait(s) => {
                 m.types.push(ty_item("trait", &s.ident, &s.vis));
@@ -137,7 +162,7 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
                             if is_test(&f.attrs) {
                                 continue;
                             }
-                            let mut func = make_fn(&path, Some(&tr), None, &f.attrs, &s.vis, &f.sig, block, &cx.file);
+                            let mut func = make_fn(&path, Some(&tr), None, Some(&s.generics), &f.attrs, &s.vis, &f.sig, block, &cx.file);
                             func.display = format!("{}  (default in trait)", func.display);
                             func.trait_default = true;
                             add_fn(k, &mut m, func);
@@ -206,6 +231,7 @@ fn make_fn(
     module: &str,
     self_ty: Option<&str>,
     trait_impl: Option<&str>,
+    outer_generics: Option<&syn::Generics>,
     attrs: &[syn::Attribute],
     vis: &syn::Visibility,
     sig: &syn::Signature,
@@ -229,7 +255,24 @@ fn make_fn(
             _ => None,
         })
         .collect();
+    let mut generics = Generics::new();
+    if let Some(g) = outer_generics {
+        generics_of(g, &mut generics);
+    }
+    generics_of(&sig.generics, &mut generics);
     let mut v = BodyVisitor { bool_params: bool_params.iter().map(|(_, n)| n.clone()).collect(), ..Default::default() };
+    for a in &sig.inputs {
+        if let syn::FnArg::Typed(pt) = a {
+            if let syn::Pat::Ident(pi) = &*pt.pat {
+                v.env.insert(pi.ident.to_string(), dty(&pt.ty, &generics).map(RTy::Decl));
+            }
+        }
+    }
+    let ret = match &sig.output {
+        syn::ReturnType::Type(_, t) => dty(t, &generics),
+        syn::ReturnType::Default => None,
+    };
+    v.generics = generics;
     v.visit_block(block);
     let is_pub = trait_impl.is_some() || is_pub_vis(vis);
     let mut display = pretty_sig(sig);
@@ -253,7 +296,9 @@ fn make_fn(
         sig_norm: sig.to_token_stream().to_string(),
         display,
         doc: doc_of(attrs),
-        body_hash: hash_str(&block.to_token_stream().to_string()),
+        // Line endings inside string literals don't count: a CRLF checkout (git's autocrlf) and
+        // the LF blob it came from have the same body.
+        body_hash: hash_str(&block.to_token_stream().to_string().replace("\r\n", "\n")),
         todo: v.todo,
         file: file.to_path_buf(),
         line: sig.ident.span().start().line,
@@ -262,6 +307,8 @@ fn make_fn(
         refs: v.refs,
         method_calls: v.methods,
         recv_heads: v.recv_heads,
+        recv_rtys: v.recv_rtys,
+        ret,
         direct: v.direct,
         errors: error_types(sig),
         ret_types: ret_types(sig, self_ty),
@@ -304,8 +351,114 @@ fn recv_head(e: &syn::Expr) -> Option<(String, usize, usize)> {
     }
 }
 
+/// Type parameters in scope: name -> its first trait bound (a `DTy::Dyn`), if any.
+type Generics = BTreeMap<String, Option<DTy>>;
+
+fn path_segs(p: &syn::Path) -> Segs {
+    p.segments.iter().map(|s| s.ident.to_string()).collect()
+}
+
+/// The first trait in `bounds` as a `DTy::Dyn`, with its `Item = T` binding (iterators).
+fn first_trait<'a>(bounds: impl IntoIterator<Item = &'a syn::TypeParamBound>, g: &Generics) -> Option<DTy> {
+    bounds.into_iter().find_map(|b| match b {
+        syn::TypeParamBound::Trait(t) => {
+            let item = t.path.segments.last().and_then(|s| match &s.arguments {
+                syn::PathArguments::AngleBracketed(a) => a.args.iter().find_map(|x| match x {
+                    syn::GenericArgument::AssocType(at) if at.ident == "Item" => dty(&at.ty, g),
+                    _ => None,
+                }),
+                _ => None,
+            });
+            Some(DTy::Dyn { segs: path_segs(&t.path), item: item.map(Box::new) })
+        }
+        _ => None,
+    })
+}
+
+fn generics_of(g: &syn::Generics, out: &mut Generics) {
+    for p in g.type_params() {
+        let b = first_trait(&p.bounds, out);
+        out.insert(p.ident.to_string(), b);
+    }
+    for pred in g.where_clause.iter().flat_map(|w| &w.predicates) {
+        if let syn::WherePredicate::Type(pt) = pred {
+            if let syn::Type::Path(tp) = &pt.bounded_ty {
+                if let Some(name) = tp.path.get_ident().map(|i| i.to_string()) {
+                    if matches!(out.get(&name), Some(None)) {
+                        let b = first_trait(&pt.bounds, out);
+                        out.insert(name, b);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A written type as a `DTy`. References and smart pointers (`Box`, `Rc`, `Arc`) are looked
+/// through, since methods are called through them; slices and arrays are `Vec`s.
+fn dty(t: &syn::Type, g: &Generics) -> Option<DTy> {
+    use syn::Type;
+    match t {
+        Type::Reference(r) => dty(&r.elem, g),
+        Type::Paren(p) => dty(&p.elem, g),
+        Type::Group(p) => dty(&p.elem, g),
+        Type::Slice(s) => Some(DTy::Path { segs: vec!["Vec".into()], args: vec![dty(&s.elem, g)] }),
+        Type::Array(a) => Some(DTy::Path { segs: vec!["Vec".into()], args: vec![dty(&a.elem, g)] }),
+        Type::TraitObject(o) => first_trait(&o.bounds, g),
+        Type::ImplTrait(o) => first_trait(&o.bounds, g),
+        Type::Path(tp) if tp.qself.is_none() => {
+            let segs = path_segs(&tp.path);
+            if segs.len() == 1 {
+                if let Some(b) = g.get(&segs[0]) {
+                    return b.clone();
+                }
+            }
+            let last = tp.path.segments.last()?;
+            let args: Vec<&syn::Type> = match &last.arguments {
+                syn::PathArguments::AngleBracketed(a) => a
+                    .args
+                    .iter()
+                    .filter_map(|x| match x {
+                        syn::GenericArgument::Type(t) => Some(t),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => vec![],
+            };
+            let std_like = segs.len() == 1 || matches!(segs[0].as_str(), "std" | "alloc" | "core");
+            if std_like && matches!(last.ident.to_string().as_str(), "Box" | "Rc" | "Arc") {
+                return dty(args.first()?, g);
+            }
+            Some(DTy::Path { segs, args: args.iter().map(|t| dty(t, g)).collect() })
+        }
+        _ => None,
+    }
+}
+
+/// Methods that call a closure with an element of their receiver: `v.iter().map(|x| ..)`,
+/// `opt.map(|x| ..)`.
+const ELEM_CLOSURE_METHODS: &[&str] = &[
+    "map", "filter", "for_each", "filter_map", "flat_map", "any", "all", "find", "find_map", "position", "inspect",
+    "take_while", "skip_while", "map_while", "max_by_key", "min_by_key", "partition", "retain", "sort_by_key",
+    "sort_unstable_by_key", "try_for_each", "is_some_and", "is_ok_and", "map_or", "map_or_else", "and_then",
+    "sort_by", "sort_unstable_by", "dedup_by", "max_by", "min_by", "binary_search_by", "is_sorted_by",
+];
+
+fn ident_of(p: &syn::Pat) -> Option<String> {
+    match p {
+        syn::Pat::Ident(pi) => Some(pi.ident.to_string()),
+        syn::Pat::Type(pt) => ident_of(&pt.pat),
+        syn::Pat::Reference(r) => ident_of(&r.pat),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 struct BodyVisitor {
+    /// Local variables and parameters in scope -> what is known of their type (None: nothing).
+    env: BTreeMap<String, Option<RTy>>,
+    generics: Generics,
+    recv_rtys: BTreeMap<(usize, usize), RTy>,
     refs: Vec<(Segs, usize, usize)>,
     methods: Vec<(String, usize, usize, bool)>,
     recv_heads: BTreeMap<(usize, usize), (String, usize, usize)>,
@@ -319,6 +472,46 @@ struct BodyVisitor {
 }
 
 impl BodyVisitor {
+    /// What syntax says about the type of `e`.
+    fn rty(&self, e: &syn::Expr) -> Option<RTy> {
+        use syn::Expr;
+        match e {
+            Expr::Path(p) if p.qself.is_none() => {
+                let id = p.path.get_ident()?.to_string();
+                if id == "self" {
+                    return Some(RTy::SelfTy);
+                }
+                self.env.get(&id).cloned().flatten()
+            }
+            Expr::Field(f) => {
+                let name = match &f.member {
+                    syn::Member::Named(n) => n.to_string(),
+                    syn::Member::Unnamed(i) => i.index.to_string(),
+                };
+                Some(RTy::Field(Box::new(self.rty(&f.base)?), name))
+            }
+            Expr::Paren(p) => self.rty(&p.expr),
+            Expr::Group(g) => self.rty(&g.expr),
+            Expr::Reference(r) => self.rty(&r.expr),
+            Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => self.rty(&u.expr),
+            Expr::Try(t) => Some(RTy::Unwrap(Box::new(self.rty(&t.expr)?))),
+            Expr::Call(c) => match &*c.func {
+                Expr::Path(p) if p.qself.is_none() => Some(RTy::Ret(path_segs(&p.path))),
+                _ => None,
+            },
+            Expr::MethodCall(m) => {
+                let b = Box::new(self.rty(&m.receiver)?);
+                Some(match m.method.to_string().as_str() {
+                    "unwrap" | "expect" => RTy::Unwrap(b),
+                    name => RTy::MRet(b, name.to_string()),
+                })
+            }
+            Expr::Struct(s) if s.qself.is_none() => Some(RTy::Decl(DTy::Path { segs: path_segs(&s.path), args: vec![] })),
+            Expr::Cast(c) => dty(&c.ty, &self.generics).map(RTy::Decl),
+            _ => None,
+        }
+    }
+
     fn at(&mut self, line: usize, col: usize) {
         if !self.guard.is_empty() {
             self.guards.insert((line, col), self.guard.clone());
@@ -363,6 +556,69 @@ fn const_bools<'a>(args: impl Iterator<Item = &'a syn::Expr>) -> Vec<(usize, boo
 }
 
 impl<'ast> Visit<'ast> for BodyVisitor {
+    // Variables: a block's bindings end with it; a binding the code below cannot type (a
+    // pattern in a `match`, `for`, closure) hides an outer one of the same name.
+    fn visit_block(&mut self, b: &'ast syn::Block) {
+        let saved = self.env.clone();
+        visit::visit_block(self, b);
+        self.env = saved;
+    }
+
+    fn visit_expr_closure(&mut self, c: &'ast syn::ExprClosure) {
+        let saved = self.env.clone();
+        visit::visit_expr_closure(self, c);
+        self.env = saved;
+    }
+
+    fn visit_expr_for_loop(&mut self, e: &'ast syn::ExprForLoop) {
+        let elem = self.rty(&e.expr).map(|t| RTy::Elem(Box::new(t)));
+        self.visit_expr(&e.expr);
+        let saved = self.env.clone();
+        self.visit_pat(&e.pat);
+        if let (Some(n), Some(t)) = (ident_of(&e.pat), elem) {
+            self.env.insert(n, Some(t));
+        }
+        self.visit_block(&e.body);
+        self.env = saved;
+    }
+
+    fn visit_arm(&mut self, a: &'ast syn::Arm) {
+        let saved = self.env.clone();
+        visit::visit_arm(self, a);
+        self.env = saved;
+    }
+
+    fn visit_pat_ident(&mut self, p: &'ast syn::PatIdent) {
+        self.env.insert(p.ident.to_string(), None);
+        visit::visit_pat_ident(self, p);
+    }
+
+    fn visit_local(&mut self, l: &'ast syn::Local) {
+        let (name, declared) = match &l.pat {
+            syn::Pat::Ident(pi) => (Some(pi.ident.to_string()), None),
+            syn::Pat::Type(pt) => match &*pt.pat {
+                syn::Pat::Ident(pi) => (Some(pi.ident.to_string()), dty(&pt.ty, &self.generics).map(RTy::Decl)),
+                _ => (None, None),
+            },
+            _ => (None, None),
+        };
+        // `let x = x.foo();`: the right side sees the old `x`.
+        let inferred = l.init.as_ref().and_then(|i| self.rty(&i.expr));
+        for a in &l.attrs {
+            self.visit_attribute(a);
+        }
+        if let Some(init) = &l.init {
+            self.visit_expr(&init.expr);
+            if let Some((_, d)) = &init.diverge {
+                self.visit_expr(d);
+            }
+        }
+        self.visit_pat(&l.pat);
+        if let Some(n) = name {
+            self.env.insert(n, declared.or(inferred));
+        }
+    }
+
     fn visit_expr_path(&mut self, e: &'ast syn::ExprPath) {
         // Covers both calls `f(x)` and function references `map(f)`.
         // A bare `self` is the receiver, not a path to the enclosing module.
@@ -391,6 +647,9 @@ impl<'ast> Visit<'ast> for BodyVisitor {
     fn visit_expr_method_call(&mut self, e: &'ast syn::ExprMethodCall) {
         let on_self = matches!(&*e.receiver, syn::Expr::Path(p) if p.path.is_ident("self"));
         let at = e.method.span().start();
+        if let Some(t) = self.rty(&e.receiver) {
+            self.recv_rtys.insert((at.line, at.column), t);
+        }
         self.methods.push((e.method.to_string(), at.line, at.column, on_self));
         if let Some(h) = recv_head(&e.receiver) {
             self.recv_heads.insert((at.line, at.column), h);
@@ -400,7 +659,32 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         if !c.is_empty() {
             self.const_args.insert((at.line, at.column), (c, false));
         }
-        visit::visit_expr_method_call(self, e);
+        self.visit_expr(&e.receiver);
+        let elem = if ELEM_CLOSURE_METHODS.contains(&e.method.to_string().as_str()) {
+            self.rty(&e.receiver).map(|t| RTy::Elem(Box::new(t)))
+        } else {
+            None
+        };
+        for a in &e.args {
+            match (a, &elem) {
+                (syn::Expr::Closure(c), Some(t)) => {
+                    let saved = self.env.clone();
+                    for p in &c.inputs {
+                        self.visit_pat(p);
+                    }
+                    // Comparators (`sort_by(|a, b| ..)`) take two elements.
+                    let two = e.method.to_string().ends_with("_by") && !e.method.to_string().ends_with("_by_key");
+                    for p in c.inputs.iter().take(if two { 2 } else { 1 }) {
+                        if let Some(n) = ident_of(p) {
+                            self.env.insert(n, Some(t.clone()));
+                        }
+                    }
+                    self.visit_expr(&c.body);
+                    self.env = saved;
+                }
+                _ => self.visit_expr(a),
+            }
+        }
     }
 
     fn visit_expr_if(&mut self, e: &'ast syn::ExprIf) {

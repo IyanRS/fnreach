@@ -91,8 +91,31 @@ $fx = ".\target\release\fxmap.exe"
 
 Run `fxmap` with no arguments for every command.
 
-**Exact calls with rust-analyzer.** Without an index, method calls are matched by name. With
-one, every call is resolved the way the compiler sees it:
+**What a change does.** `fxmap changes [REV]` compares the working tree with git revision REV
+(default `HEAD`) and reports each effect a function gained, lost, or that became certain or
+uncertain. Each change is reported once, at the function where it enters (the one that makes
+the new call), with the callers that inherit it:
+
+```text
+fxmap changes since HEAD: 1 file changed; 2 functions edited, 1 added, 0 removed.
+
++ fs.write  gained at crate::store::helper  (edited)
+    now: std::fs::write at src/store.rs:2
+    inherited by 2 functions (2 pub): crate::run, crate::store::save
+
+- fs.read  lost at crate::store::size  (edited)
+    was: std::fs::metadata at src/store.rs:3 [at HEAD]
+    inherited by 1 function (1 pub): crate::other
+```
+
+An agent can check its own edit with it, and a reviewer can see what a PR adds. `--json` gives
+the same as data, and `--fail-on net,process` exits with 1 when a change gains one of those
+effects (for CI).
+
+**Exact calls with rust-analyzer.** Without an index, a method call goes to the method of its
+receiver's type when the code says what that type is (see "Method calls without an index"
+below), and to every crate method of that name when it does not. With an index, every call is
+resolved the way the compiler sees it:
 
 ```powershell
 rustup component add rust-src
@@ -101,7 +124,11 @@ rust-analyzer scip path\to\crate --output crate.scip
 ```
 
 Make the index from a checkout you trust: rust-analyzer runs the crate's build scripts and proc
-macros. fxmap warns when source files are newer than the index.
+macros. fxmap warns when source files are newer than the index. If you edit files after making
+it, pass `--scip-rev REV`, the git revision it was made at: fxmap then looks each line up where
+it was at REV (through `git diff`), and resolves changed lines by name. Without it, the index's
+positions in an edited file are off after the first edit, and calls there link to the wrong
+functions. `changes REV` assumes the index is of REV.
 
 **Dependencies.** fxmap reads the crate's `Cargo.lock` and summarizes each registry dependency
 from cargo's source cache (`~/.cargo/registry/src`), bottom-up. The summaries are cached per
@@ -132,12 +159,52 @@ Each function is shown once per session. Install instructions are at the top of 
 |---|---|---|
 | Module tree, items, uses | `parse.rs` | `syn`; follows `mod x;` to files; skips `#[cfg(test)]` |
 | Direct effects | `parse.rs`, `analyze.rs` | `println!`, `panic!`/`.unwrap()`, `unsafe`, and path rules for std and common crates (`std::fs::*`, `std::net`, `std::process`, ...) |
-| Call graph and effect fixpoint | `analyze.rs` | Paths resolve through `use`, `self`/`super`/`Self` and globs; method calls by name, or exactly with a SCIP index |
+| Call graph and effect fixpoint | `analyze.rs` | Paths resolve through `use`, `self`/`super`/`Self` and globs; method calls by the receiver's written type, by name, or exactly with a SCIP index |
 | Exact resolution | `scip.rs` | rust-analyzer's index: calls, trait implementations, declared types of receivers |
 | Dependencies | `deps.rs` | Workspace path crates are analysed with the same index; registry crates are summarized from source and cached |
 | Possible effects | `analyze.rs`, `render.rs` | An effect is `?` when every chain to it goes through a call with several possible targets, or a `Drop` |
 | Graph queries | `query.rs` | `callers` and `path` over the same call edges |
 | Output for agents | `render.rs` | Effects with a short chain (first call, where it happens), `--effect` for the whole chain with every call site |
+
+### Method calls without an index
+
+The parser records what each method call's receiver is, as far as syntax tells: a parameter or
+`let` with a written type, `self`, a field of a struct (through `Deref` impls), what a function
+or method returns (`Type::new(..)`, `x.config()?`), an element of a collection or iterator
+(`for d in &deps`, `v.iter().map(|d| ..)`, `map.values()`, `sort_by(|a, b| ..)`), and the
+`T` of `Option<T>`/`Result<T, E>` after `?`, `unwrap` or `expect`. The analysis resolves those
+names and picks the targets:
+
+- a crate type: its method (or the method of what it derefs to);
+- a trait object or a bounded type parameter: the trait's implementations in the crate;
+- a type from outside the crate (`std`, a dependency): no crate method, except trait impls the
+  crate writes for outside types; the dependency's summary or a rule gives the effects;
+- anything else (a closure parameter of an unknown iterator, a generic return): every crate
+  method of that name, as before.
+
+On cargo's main crate, against rust-analyzer's index as truth (`FXMAP_EVAL_RESOLUTION=1` with
+`--scip`; `FXMAP_NO_RECV_TYPES=1` turns typing off):
+
+| Calls to crate methods (7229) | Same targets as the index | Not linked though the index links them | Extra targets |
+|---|---|---|---|
+| By name | 4019 | 392 | 10284 |
+| By receiver type | 6098 | 106 | 4206 |
+
+Calls to methods outside the crate (16241) wrongly linked to a crate method fall from 974 to
+592. Of the calls the index links, three that name matching found are now missed, all through
+an `impl Source for &mut T`. Most extra targets that remain are calls on a variable whose type
+nothing writes down (`let pkg = ws.current()?` where `current` is a trait method, a match arm's
+binding).
+
+A method of a value that comes from a dependency but whose type is not known (what a method of
+`gix::Repository` returns) gets the effects of that dependency's methods of the same name, as
+possible effects. Methods of std's pure traits (`to_string`, `clone`, `eq`, ...) are not looked
+up by the receiver's path.
+
+On the 71 cargo question items (`experiments/benchmark/tasks/q*-cargo-*`: "can this function
+use the network / run a process / write files?"), without an index, fxmap's answer is wrong or
+uncertain for 43 items by name (35 of them uncertain) and for 25 with receiver types (21
+uncertain); with the index, for 10 (8 uncertain).
 
 ### Limits
 
@@ -145,7 +212,8 @@ Each function is shown once per session. Install instructions are at the top of 
   callback a library calls later) are not followed. `Display` impls invoked implicitly are not
   tracked either. `Drop` impls only give possible effects.
 - A SCIP index is a snapshot for one target and has to be remade after edits. Without one,
-  method calls are matched by name and the graph has false edges.
+  method calls whose receiver's type is not written down are matched by name, and the graph
+  has false edges.
 - Dependencies have no index, so calls between crates resolve by name and path.
 - Effects are a fixed vocabulary of rules (`analyze.rs` and `fxmap.toml`). A function the rules
   do not know about has no effect.

@@ -8,6 +8,7 @@
 //! children are marked stale until reviewed.
 
 mod analyze;
+mod changes;
 mod check;
 mod deps;
 mod hash;
@@ -46,6 +47,11 @@ commands:
                      transitive caller by module: what a change to NODE can affect
   path FROM TO       a shortest call chain from FROM to TO, with each call site
   check              spec vs code, stale reviews, stale docs (exit 1 on errors)
+  changes [REV] [--json] [--fail-on E,..]
+                     what the working tree's changes since REV (default HEAD) do to
+                     effects: each effect gained, lost or made (un)certain, where it
+                     enters (the function that makes the new call) and which callers
+                     inherit it. --fail-on net,process: exit 1 if one is gained
   diff               which summaries changed since the last snapshot, and where
                      propagation stopped
   snapshot           accept current facts into fxmap.lock.json
@@ -62,9 +68,23 @@ DIR is the crate root (with Cargo.toml, src/ and fxmap.toml); default: current d
 FILE is a SCIP index of the crate (`rust-analyzer scip DIR`). With it, calls are
 resolved by rust-analyzer instead of by name, so effects and callers are exact
 for the code the index covers (the target it was made for).
+--scip-rev REV says the index was made at git revision REV: lines of files edited since
+are looked up where they were then (changed lines resolve by name). `changes` assumes
+the index is of its REV unless --scip-rev says otherwise.
 ";
 
 fn main() -> ExitCode {
+    // Parsing and the call graph walks recurse as deep as the code nests; Windows gives the
+    // main thread 1 MiB, which a debug build of a large crate can outgrow.
+    std::thread::Builder::new()
+        .stack_size(256 << 20)
+        .spawn(real_main)
+        .expect("spawning the main thread")
+        .join()
+        .unwrap_or(ExitCode::FAILURE)
+}
+
+fn real_main() -> ExitCode {
     match run() {
         Ok(code) => code,
         Err(e) => {
@@ -86,6 +106,11 @@ fn run() -> Result<ExitCode, String> {
         scip_path = Some(PathBuf::from(args.get(i + 1).ok_or("--scip needs a value")?));
         args.drain(i..i + 2);
     }
+    let mut scip_rev = None;
+    if let Some(i) = args.iter().position(|a| a == "--scip-rev") {
+        scip_rev = Some(args.get(i + 1).ok_or("--scip-rev needs a value")?.clone());
+        args.drain(i..i + 2);
+    }
     let Some(cmd) = args.first().cloned() else {
         print!("{HELP}");
         return Ok(ExitCode::SUCCESS);
@@ -99,7 +124,7 @@ fn run() -> Result<ExitCode, String> {
         for a in rest {
             if skip {
                 skip = false;
-            } else if ["--from", "--depth", "--effect", "--repo", "--crate", "--limit", "--out"].contains(&a.as_str()) {
+            } else if ["--from", "--depth", "--effect", "--repo", "--crate", "--limit", "--out", "--fail-on"].contains(&a.as_str()) {
                 skip = true;
             } else if !a.starts_with('-') {
                 v.push(a);
@@ -131,11 +156,21 @@ fn run() -> Result<ExitCode, String> {
     }
 
     let mut k = parse::load_crate(&root)?;
-    let index = match &scip_path {
+    let mut index = match &scip_path {
         Some(p) => Some(scip::Index::load(p)?),
         None => None,
     };
-    if let Some(p) = &scip_path {
+    // `changes` compares against REV; its index is taken to be of REV unless said otherwise.
+    let base = (cmd == "changes").then(|| positional.first().map(|s| s.to_string()).unwrap_or_else(|| "HEAD".into()));
+    let index_rev = scip_rev.clone().or_else(|| base.clone());
+    if let (Some(ix), Some(rev)) = (index.as_mut(), &index_rev) {
+        match changes::hunks(&root, rev, None) {
+            Ok(h) => ix.set_line_map(&h),
+            // `changes` cannot work without git; elsewhere the index is used as it is.
+            Err(e) if base.is_none() => eprintln!("fxmap: warning: --scip-rev {rev}: {e}; the index is used without it"),
+            Err(e) => return Err(e),
+        }
+    } else if let Some(p) = &scip_path {
         let made = std::fs::metadata(p).and_then(|m| m.modified()).ok();
         let newer = k.fns.values().map(|f| &f.file).collect::<std::collections::BTreeSet<_>>().into_iter().filter(|f| {
             let m = std::fs::metadata(f).and_then(|m| m.modified()).ok();
@@ -145,10 +180,48 @@ fn run() -> Result<ExitCode, String> {
             eprintln!("fxmap: warning: {newer} source files changed after {} was made; it may be stale", p.display());
         }
     }
-    let ext = deps::load(&root, &root, &spec.effect_rules, index.as_ref(), &mut k.warnings);
+    let ext = deps::load(&root, &root, &root, &spec.effect_rules, index.as_ref(), &mut k.warnings);
     analyze::analyze(&mut k, &spec.effect_rules, index.as_ref(), &ext);
     for w in k.warnings.iter().filter(|w| w.starts_with("scip:") || w.starts_with("deps:")) {
         eprintln!("fxmap: warning: {w}");
+    }
+    if let Some(base) = &base {
+        if render::no_effects() {
+            return Err("this fxmap does not compute effects (FXMAP_NO_EFFECTS), so it cannot compare them".into());
+        }
+        let (dir, old_root) = changes::export(&root, base)?;
+        let result = (|| {
+            let mut old = parse::load_crate(&old_root)?;
+            if let (Some(ix), Some(rev)) = (index.as_mut(), &index_rev) {
+                ix.set_line_map(&changes::hunks(&root, rev, Some(base))?);
+            }
+            // Path dependencies as they were at `base`; registry ones from the current
+            // Cargo.lock on both sides (a version no longer in cargo's cache would look like
+            // a change).
+            let old_ext = deps::load(&old_root, &old_root, &root, &spec.effect_rules, index.as_ref(), &mut old.warnings);
+            analyze::analyze(&mut old, &spec.effect_rules, index.as_ref(), &old_ext);
+            let note = (std::env::var_os("FXMAP_NO_REGISTRY").is_none() && !ext.is_empty()).then(|| {
+                "registry dependencies' effects are those of the current Cargo.lock on both sides".to_string()
+            });
+            let mut r = changes::compare(&old, &k, base, changes::changed_files(&root, base)?, note);
+            let abs_root = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+            let dep_dirs: Vec<String> = deps::path_dep_dirs(&root)
+                .iter()
+                .filter_map(|d| std::fs::canonicalize(d).ok()?.strip_prefix(&abs_root).ok().map(|p| p.to_string_lossy().replace('\\', "/")))
+                .collect();
+            r.also_read(&dep_dirs);
+            Ok::<_, String>((r, old))
+        })();
+        let _ = std::fs::remove_dir_all(&dir);
+        let (r, old) = result?;
+        if flag("--json") {
+            println!("{}", changes::json(&r));
+        } else {
+            print!("{}", changes::render(&r, &old, &k));
+        }
+        let fail_on: Vec<String> =
+            opt("--fail-on").map(|s| s.split(',').map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).collect()).unwrap_or_default();
+        return Ok(if changes::fails(&r, &fail_on) { ExitCode::from(1) } else { ExitCode::SUCCESS });
     }
     let lock = lock::load_lock(&root)?;
     let issues = check::check(&k, &spec, lock.as_ref());
