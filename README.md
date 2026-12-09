@@ -191,6 +191,10 @@ analysis resolves those names and picks the targets:
 - anything else (a closure parameter of an unknown iterator, a generic return): every crate
   method of that name, as before.
 
+Std builders keep their type through a chain (`OpenOptions::new().read(true)`, `Command`,
+`DirBuilder`), so a file opened with `OpenOptions` is `fs.write` only where a write mode
+(`write`, `append`, `create`, `create_new`, `truncate`) is set on it, and `fs.read` otherwise.
+
 On cargo's main crate, against rust-analyzer's index as truth (`FXMAP_EVAL_RESOLUTION=1` with
 `--scip`; `FXMAP_NO_RECV_TYPES=1` turns typing off):
 

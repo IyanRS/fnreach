@@ -442,6 +442,17 @@ either way ... not a yes and not a no", and it names `--effect` as the way to fi
 decides. The benchmark's own copies of the legend (`bench/tools.py`) are unchanged until the 9B
 batch ends; they change with the freeze before the real-work runs.
 
+**Read-only opens, 2026-12-09, same run.** The 3 items fxmap answered "yes" with certainty but
+wrongly (`fs.write` for `open_ro_shared`, `OnDiskReports::load`, `resolve_to_string`) had two
+causes. `OpenOptions::new()` matched the rule `std::fs::OpenOptions = fs.write` whatever mode was
+set; with receiver types, std builders now keep their type through a chain, and an `OpenOptions`
+is `fs.write` only where a write mode is set on it. Behind that, `self.shell.try_lock()` on a
+`Mutex<Shell>` field was linked to cargo's `CacheLocker::try_lock` by name, because only outside
+types without type arguments were taken as outside; std's generic types now are (a dependency's
+are not: one may deref to a crate type). The check: 21 not answered right becomes 18, the 3 above,
+nothing else changed. Against the index on cargo, std method calls wrongly linked to crate methods
+go from 1518 to 1484, and missed crate-method calls from 93 to 92.
+
 ### Fixed in advance
 
 - **Task pool.** `python -m bench.cargo_prs list --since 2026-06-01 --until 2026-12-07` on cargo

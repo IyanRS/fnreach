@@ -75,6 +75,7 @@ const EXACT_RULES: &[(&str, &str)] = &[
     ("std::fs::OpenOptions::create_new", "fs.write"),
     ("std::fs::OpenOptions::truncate", "fs.write"),
     ("std::fs::OpenOptions::open", "fs.read"),
+    ("std::fs::File::options", ""),
 ];
 
 const PANIC_METHODS: &[&str] = &["unwrap", "expect", "unwrap_err", "expect_err"];
@@ -292,6 +293,10 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                     }
                     let p = r.resolve(&f.module, f.self_ty.as_deref(), segs);
                     let targets = fn_targets(k, &r.callable(p.clone()), &by_type);
+                    // With receiver types, the mode set on an `OpenOptions` is seen (see
+                    // `STD_BUILDERS`): `OpenOptions::new()` alone writes nothing.
+                    let builder = p.starts_with("std::fs::OpenOptions") || p == "std::fs::File::options";
+                    let rules = if guess.on && builder { &exact_rules } else { rules };
                     if !targets.is_empty() {
                         site(targets, *line, *col, &mut srcs);
                     } else if let Some(fx) = external(&p, rules, *line, &mut effects, false) {
@@ -614,6 +619,26 @@ enum Recv {
     Unknown,
 }
 
+/// Std builders: their setters return the builder (`OpenOptions::new().read(true).write(true)`).
+const STD_BUILDERS: &[(&str, &[&str])] = &[
+    (
+        "std::fs::OpenOptions",
+        &[
+            "read", "write", "append", "truncate", "create", "create_new", "mode", "custom_flags", "share_mode",
+            "access_mode", "attributes", "security_qos_flags",
+        ],
+    ),
+    (
+        "std::process::Command",
+        &[
+            "arg", "args", "raw_arg", "arg0", "env", "envs", "env_remove", "env_clear", "current_dir", "stdin",
+            "stdout", "stderr", "uid", "gid", "groups", "process_group", "creation_flags", "pre_exec",
+        ],
+    ),
+    ("std::fs::DirBuilder", &["recursive", "mode"]),
+];
+/// Std functions that return a type other than their own: `File::options()`.
+const STD_RETURNS: &[(&str, &str)] = &[("std::fs::File::options", "std::fs::OpenOptions")];
 /// The path a tuple type has here (its parts are its arguments).
 const TUPLE: &str = "(..)";
 /// Types named without a path (the prelude): outside the crate.
@@ -621,6 +646,7 @@ const PRELUDE_TYPES: &[&str] = &["Option", "Result", "Vec", "String", "Box"];
 /// Types that dereference to their first type argument.
 const DEREF_TYPES: &[&str] = &[
     "Ref", "RefMut", "MutexGuard", "RwLockReadGuard", "RwLockWriteGuard", "Box", "Rc", "Arc", "ManuallyDrop", "Pin",
+    "LazyLock", "LazyCell", "Lazy", "Cow", "AssertUnwindSafe",
 ];
 /// Collections that iterate over their first type argument.
 const SEQ_TYPES: &[&str] = &["Vec", "VecDeque", "HashSet", "BTreeSet", "IndexSet", "BinaryHeap"];
@@ -746,6 +772,10 @@ impl<'a> Guess<'a> {
         }
     }
 
+    fn is_std(&self, path: &str) -> bool {
+        PRELUDE_TYPES.contains(&path) || path.starts_with("std::")
+    }
+
     fn outside(&self, path: &str) -> bool {
         let first = path.split("::").next().unwrap_or("");
         PRELUDE_TYPES.contains(&first) || (path.contains("::") && self.roots.contains(first))
@@ -851,6 +881,9 @@ impl<'a> Guess<'a> {
                 if !self.outside(&p) {
                     return None;
                 }
+                if let Some((_, t)) = STD_RETURNS.iter().find(|(f, _)| *f == p) {
+                    return Some(Ty::P { path: t.to_string(), args: vec![] });
+                }
                 // `Type::new(..)`, `Type::parse(..)?`: a function of a type from outside the
                 // crate is taken to return that type (generic ones: unknown arguments).
                 let (ty, _) = p.rsplit_once("::")?;
@@ -907,6 +940,9 @@ impl<'a> Guess<'a> {
             return if ITER_ONE.contains(&m) { Ty::wrap("Option", Some((**t).clone())) } else { None };
         }
         if let Ty::P { path, .. } = &bt {
+            if STD_BUILDERS.iter().any(|(t, ms)| t == path && ms.contains(&m)) {
+                return Some(bt.clone());
+            }
             let short = last_seg(path);
             if matches!(short, "RefCell" | "Mutex" | "RwLock")
                 && matches!(m, "borrow" | "borrow_mut" | "lock" | "read" | "write" | "get_mut")
@@ -1039,7 +1075,10 @@ impl<'a> Guess<'a> {
                     Recv::Unknown
                 }
             }
-            Some(Ty::P { path, args }) if args.is_empty() && self.outside(&path) => {
+            // A std generic (`Mutex<Shell>`, `Vec<Unit>`): its own methods, as std's types that
+            // deref to their argument are looked through (`DEREF_TYPES`). A dependency's
+            // generic type may deref to its argument too: those stay unknown.
+            Some(Ty::P { path, args }) if (args.is_empty() || self.is_std(&path)) && self.outside(&path) => {
                 let ts = self.ext_impls(m, Some(last_seg(&path)));
                 if !ts.is_empty() {
                     Recv::Fns(ts)
@@ -1495,6 +1534,15 @@ pub fn aliased(m: &Disks) { if let Some(d) = m.get("a") { d.name(); } }
 pub fn let_else() { let Ok(d) = get_disk() else { return }; d.name(); }
 pub fn matched(o: Option<Disk>) { match o { Some(d) => { d.name(); } None => {} } }
 pub fn if_let_scope(d: &Net, o: Option<Disk>) { if let Some(d) = o { d.name(); } d.name(); }
+pub struct Locker;
+impl Locker { pub fn try_lock(&self) { std::fs::write("l", "").ok(); } }
+pub struct Ctx { shell: std::sync::Mutex<Disk>, all: Vec<Disk> }
+pub fn guarded(c: &Ctx) { let _ = c.shell.try_lock(); c.all.len(); }
+pub fn open_ro(p: &std::path::Path) { std::fs::OpenOptions::new().read(true).open(p).ok(); }
+pub fn open_rw(p: &std::path::Path) { std::fs::OpenOptions::new().read(true).create(true).open(p).ok(); }
+pub fn open_opts(p: &std::path::Path) { let mut o = std::fs::File::options(); o.append(true); o.open(p).ok(); }
+pub fn open_passed(p: &std::path::Path) { open_with(p, std::fs::OpenOptions::new().read(true)); }
+fn open_with(p: &std::path::Path, o: &std::fs::OpenOptions) { o.open(p).ok(); }
 pub fn map_pairs(m: &Disks) { for (_k, d) in m { d.name(); } }
 pub fn map_closure(m: &Disks) { m.iter().for_each(|(_, d)| { d.name(); }); }
 pub fn dep_loop(l: Option<&dep::Lints>) { let Some(l) = l else { return }; for (_t, ls) in l { for (_n, x) in ls { x.name(); } } }
@@ -1514,6 +1562,13 @@ pub fn dep_alias(l: &dep::Lints) { if let Some(t) = l.get("rust") { if let Some(
         let effects = |f: &str| k.fns[&format!("crate::{f}")].effects.keys().cloned().collect::<Vec<_>>();
         // `dep::Lint::name` is not one of the crate's `name` methods.
         assert!(effects("dep_alias").is_empty() && effects("dep_loop").is_empty());
+        // `Mutex<Disk>::try_lock` is std's, not `Locker::try_lock`.
+        assert!(effects("guarded").is_empty());
+        // An `OpenOptions` writes only when a write mode is set on it.
+        assert_eq!(effects("open_ro"), ["fs.read"]);
+        assert_eq!(effects("open_passed"), ["fs.read"]);
+        assert_eq!(effects("open_rw"), ["fs.read", "fs.write"]);
+        assert_eq!(effects("open_opts"), ["fs.read", "fs.write"]);
         // The `d` bound by `if let` is not the parameter `d` after the `if`.
         assert_eq!(effects("if_let_scope"), ["fs.read", "net"]);
         for f in ["aliased", "let_else", "matched", "map_pairs", "map_closure"] {

@@ -175,7 +175,7 @@ fn read_toml(p: &Path) -> Option<toml::Value> {
 }
 
 /// Bumped when what a summary holds or how it is made changes, so old cache files are not used.
-const SUMMARY_VERSION: &str = "6";
+const SUMMARY_VERSION: &str = "8";
 
 struct LockPkg {
     name: String,
