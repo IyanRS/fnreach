@@ -27,7 +27,7 @@ pub enum Reason {
 }
 
 /// How a call edge was found. Effects reached only through `OneOf` (where not every
-/// target has them) or `Drop` edges are possible, not certain: see `Func::unsure`.
+/// target has them) or `Drop` edges are unproven either way: see `Func::unsure`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hop {
     /// A call with one target.
@@ -76,6 +76,8 @@ pub enum RTy {
     Unwrap(Box<RTy>),
     /// An element of: `for x in v`, the `x` of `v.iter().map(|x| ..)` or `opt.map(|x| ..)`.
     Elem(Box<RTy>),
+    /// Part `i` of a tuple: `for (k, v) in &map` (a map's elements are `(key, value)`).
+    Part(Box<RTy>, usize),
 }
 
 #[derive(Debug)]
@@ -86,6 +88,9 @@ pub struct Module {
     pub fields: BTreeMap<(String, String), DTy>,
     /// `impl Deref for T { type Target = U; }` here: T -> U.
     pub derefs: BTreeMap<String, DTy>,
+    /// `type T<A, B> = U;` here: T -> its type parameters and U (with the parameters as
+    /// one-segment paths).
+    pub aliases: BTreeMap<String, (Vec<String>, DTy)>,
     pub parent: Option<String>,
     pub file: PathBuf,
     pub inline: bool,

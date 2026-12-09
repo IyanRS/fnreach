@@ -102,7 +102,55 @@ const COMMON_STD_METHODS: &[&str] = &[
 
 /// Effects of functions in other crates of the workspace (path dependencies, analyzed with
 /// the same index), by path as a caller names them: effect, witness there, possible only.
+/// Two kinds of keys hold no function (a path has no space): `type P` for a type alias, with
+/// one entry (its type parameters, comma-separated; what it stands for, with absolute paths),
+/// and `crate NAME` for each crate summarized, with none.
 pub type Extern = HashMap<String, Vec<(String, String, bool)>>;
+
+/// The `Extern` entries for the type aliases of `k`, a dependency named `prefix` (`name::`).
+pub fn alias_entries(k: &Crate, prefix: &str) -> Vec<(String, Vec<(String, String, bool)>)> {
+    let r = Resolver::new(k);
+    let mut out = vec![];
+    for (mpath, m) in &k.modules {
+        for (name, (params, d)) in &m.aliases {
+            let Some(target) = type_text(&r, mpath, d, params, prefix) else { continue };
+            let Some(rest) = format!("{mpath}::{name}").strip_prefix("crate::").map(str::to_string) else { continue };
+            out.push((format!("type {prefix}{rest}"), vec![(params.join(","), target, false)]));
+        }
+    }
+    out
+}
+
+/// `d` as text with absolute paths (`crate::` as `prefix`), for another crate to read.
+fn type_text(r: &Resolver, module: &str, d: &DTy, params: &[String], prefix: &str) -> Option<String> {
+    let abs = |segs: &[String]| -> String {
+        if segs.len() == 1 && params.contains(&segs[0]) {
+            return segs[0].clone();
+        }
+        let p = r.resolve(module, None, segs);
+        match p.strip_prefix("crate::") {
+            Some(rest) => format!("{prefix}{rest}"),
+            None => p,
+        }
+    };
+    Some(match d {
+        DTy::Path { segs, args } => {
+            let args: Vec<String> = args
+                .iter()
+                .map(|a| a.as_ref().and_then(|a| type_text(r, module, a, params, prefix)).unwrap_or_else(|| "_".into()))
+                .collect();
+            if args.is_empty() {
+                abs(segs)
+            } else {
+                format!("{}<{}>", abs(segs), args.join(", "))
+            }
+        }
+        DTy::Dyn { segs, item } => match item.as_ref().and_then(|i| type_text(r, module, i, params, prefix)) {
+            Some(i) => format!("dyn {}<Item = {i}>", abs(segs)),
+            None => format!("dyn {}", abs(segs)),
+        },
+    })
+}
 
 /// A call site: the functions it can run, the line, how it was found, and its literal
 /// `bool` arguments (see `Func::const_args`).
@@ -547,6 +595,11 @@ impl Ty {
     fn wrap(name: &str, t: Option<Ty>) -> Option<Ty> {
         Some(Ty::P { path: name.to_string(), args: vec![Some(t?)] })
     }
+
+    /// A map's element: the tuple `(key, value)`.
+    fn pair(map: &Ty) -> Ty {
+        Ty::P { path: TUPLE.to_string(), args: vec![map.arg(0), map.arg(1)] }
+    }
 }
 
 /// What a method call can run, by its receiver's type.
@@ -561,6 +614,8 @@ enum Recv {
     Unknown,
 }
 
+/// The path a tuple type has here (its parts are its arguments).
+const TUPLE: &str = "(..)";
 /// Types named without a path (the prelude): outside the crate.
 const PRELUDE_TYPES: &[&str] = &["Option", "Result", "Vec", "String", "Box"];
 /// Types that dereference to their first type argument.
@@ -612,6 +667,9 @@ struct Guess<'a> {
     types: BTreeSet<String>,
     /// (dependency, method name) -> the summarized paths of its methods of that name.
     ext_methods: HashMap<(String, String), Vec<String>>,
+    /// Type aliases, the crate's and its dependencies': path -> type parameters, the module
+    /// the target is written in ("" for a dependency's, whose paths are absolute), target.
+    aliases: HashMap<String, (Vec<String>, String, DTy)>,
     on: bool,
 }
 
@@ -644,11 +702,26 @@ impl<'a> Guess<'a> {
                 derefs.entry(t.clone()).and_modify(|old| *old = None).or_insert(v);
             }
         }
-        let mut roots: BTreeSet<String> = ext.keys().filter_map(|p| p.split("::").next()).map(String::from).collect();
+        let mut roots: BTreeSet<String> =
+            ext.keys().filter(|p| !p.contains(' ')).filter_map(|p| p.split("::").next()).map(String::from).collect();
+        roots.extend(ext.keys().filter_map(|p| p.strip_prefix("crate ")).map(String::from));
         roots.insert("std".into());
+        let mut aliases: HashMap<String, (Vec<String>, String, DTy)> = HashMap::new();
+        for (p, v) in ext {
+            let (Some(path), Some((params, target, _))) = (p.strip_prefix("type "), v.first()) else { continue };
+            if let Some(d) = crate::parse::dty_str(target) {
+                let params = params.split(',').filter(|s| !s.is_empty()).map(String::from).collect();
+                aliases.insert(path.to_string(), (params, String::new(), d));
+            }
+        }
+        for m in k.modules.values() {
+            for (name, (params, d)) in &m.aliases {
+                aliases.insert(format!("{}::{name}", m.path), (params.clone(), m.path.clone(), d.clone()));
+            }
+        }
         let types = k.modules.values().flat_map(|m| m.types.iter().map(|t| t.name.clone())).collect();
         let mut ext_methods: HashMap<(String, String), Vec<String>> = HashMap::new();
-        for p in ext.keys() {
+        for p in ext.keys().filter(|p| !p.contains(' ')) {
             let segs: Vec<&str> = p.split("::").collect();
             // `crate::Type::method`: a type's name starts with a capital.
             if segs.len() >= 3 && segs[segs.len() - 2].starts_with(|c: char| c.is_ascii_uppercase()) {
@@ -658,7 +731,19 @@ impl<'a> Guess<'a> {
         for v in ext_methods.values_mut() {
             v.sort();
         }
-        Guess { k, r, by_type, by_name, fields, derefs, roots, types, ext_methods, on: std::env::var_os("FXMAP_NO_RECV_TYPES").is_none() }
+        Guess {
+            k,
+            r,
+            by_type,
+            by_name,
+            fields,
+            derefs,
+            roots,
+            types,
+            ext_methods,
+            aliases,
+            on: std::env::var_os("FXMAP_NO_RECV_TYPES").is_none(),
+        }
     }
 
     fn outside(&self, path: &str) -> bool {
@@ -667,11 +752,32 @@ impl<'a> Guess<'a> {
     }
 
     fn decl(&self, d: &DTy, module: &str, self_ty: Option<&str>) -> Option<Ty> {
+        self.decl_in(d, module, self_ty, &[], 0)
+    }
+
+    /// `decl`, with the type parameters of an alias being expanded standing for `sub`.
+    fn decl_in(&self, d: &DTy, module: &str, self_ty: Option<&str>, sub: &[(String, Option<Ty>)], depth: usize) -> Option<Ty> {
+        if depth > 8 {
+            return None;
+        }
         match d {
             DTy::Path { segs, args } => {
-                let path = self.r.resolve(module, self_ty, segs);
+                if let [one] = &segs[..] {
+                    if let Some((_, t)) = sub.iter().find(|(p, _)| p == one) {
+                        return t.clone();
+                    }
+                }
+                // A dependency's alias: its paths are absolute already.
+                let path = if module.is_empty() { segs.join("::") } else { self.r.resolve(module, self_ty, segs) };
                 let args: Vec<Option<Ty>> =
-                    args.iter().map(|a| a.as_ref().and_then(|a| self.decl(a, module, self_ty))).collect();
+                    args.iter().map(|a| a.as_ref().and_then(|a| self.decl_in(a, module, self_ty, sub, depth + 1))).collect();
+                // `type Lints = BTreeMap<String, Lint>`: what it stands for.
+                if let Some((params, m, target)) = self.aliases.get(&path) {
+                    let sub: Vec<(String, Option<Ty>)> =
+                        params.iter().cloned().zip(args.into_iter().chain(std::iter::repeat(None))).collect();
+                    let st = if m.is_empty() { None } else { self_ty };
+                    return self.decl_in(target, m, st, &sub, depth + 1);
+                }
                 // Guards and pointers: methods are called on what they point to.
                 if self.outside(&path) && DEREF_TYPES.contains(&last_seg(&path)) {
                     return args.into_iter().next().flatten();
@@ -679,9 +785,9 @@ impl<'a> Guess<'a> {
                 Some(Ty::P { path, args })
             }
             DTy::Dyn { segs, item } => {
-                let path = self.r.resolve(module, self_ty, segs);
+                let path = if module.is_empty() { segs.join("::") } else { self.r.resolve(module, self_ty, segs) };
                 if ITER_TRAITS.contains(&last_seg(&path)) {
-                    let item = item.as_ref().and_then(|i| self.decl(i, module, self_ty))?;
+                    let item = item.as_ref().and_then(|i| self.decl_in(i, module, self_ty, sub, depth + 1))?;
                     return Some(Ty::Iter(Box::new(item)));
                 }
                 Some(Ty::Trait(path))
@@ -770,11 +876,18 @@ impl<'a> Guess<'a> {
                 Ty::Iter(_) => None,
                 other => Some(other),
             },
+            RTy::Part(b, i) => match self.ty(f, b, depth + 1)? {
+                Ty::P { path, args } if path == TUPLE => args.get(*i).cloned().flatten(),
+                _ => None,
+            },
             RTy::Elem(b) => match self.ty(f, b, depth + 1)? {
                 Ty::Iter(t) => Some(*t),
                 bt @ Ty::P { .. } => {
                     let Ty::P { path, .. } = &bt else { unreachable!() };
                     let short = last_seg(path);
+                    if MAP_TYPES.contains(&short) {
+                        return Some(Ty::pair(&bt));
+                    }
                     (SEQ_TYPES.contains(&short) || short == "Option" || short.ends_with("Result")).then(|| bt.arg(0)).flatten()
                 }
                 _ => None,
@@ -820,6 +933,7 @@ impl<'a> Guess<'a> {
             }
             if MAP_TYPES.contains(&short) {
                 return match m {
+                    "iter" | "iter_mut" | "into_iter" | "drain" => Some(Ty::Iter(Box::new(Ty::pair(&bt)))),
                     "keys" | "into_keys" => Some(Ty::Iter(Box::new(bt.arg(0)?))),
                     "values" | "values_mut" | "into_values" => Some(Ty::Iter(Box::new(bt.arg(1)?))),
                     "get" | "get_mut" | "remove" => Ty::wrap("Option", bt.arg(1)),
@@ -1374,13 +1488,37 @@ pub mod git {
     pub mod fetch { pub struct Kind; }
 }
 pub fn module_and_fn() { git::fetch(); }
+type Disks = HashMap<String, Disk>;
+type Res<T> = Result<T, String>;
+fn get_disk() -> Res<Disk> { todo!() }
+pub fn aliased(m: &Disks) { if let Some(d) = m.get("a") { d.name(); } }
+pub fn let_else() { let Ok(d) = get_disk() else { return }; d.name(); }
+pub fn matched(o: Option<Disk>) { match o { Some(d) => { d.name(); } None => {} } }
+pub fn if_let_scope(d: &Net, o: Option<Disk>) { if let Some(d) = o { d.name(); } d.name(); }
+pub fn map_pairs(m: &Disks) { for (_k, d) in m { d.name(); } }
+pub fn map_closure(m: &Disks) { m.iter().for_each(|(_, d)| { d.name(); }); }
+pub fn dep_loop(l: Option<&dep::Lints>) { let Some(l) = l else { return }; for (_t, ls) in l { for (_n, x) in ls { x.name(); } } }
+pub fn dep_alias(l: &dep::Lints) { if let Some(t) = l.get("rust") { if let Some(x) = t.get("a") { x.name(); } } }
 "#,
         )
         .unwrap();
         let mut k = crate::parse::load_crate(&dir).unwrap();
-        analyze(&mut k, &BTreeMap::new(), None, &Default::default());
+        // A dependency's aliases, as its summary gives them: `dep::Lints` is a map of maps of
+        // `dep::Lint`, a type of `dep` (which has no effects).
+        let mut ext = Extern::new();
+        ext.insert("type dep::Lints".into(), vec![(String::new(), "BTreeMap<String, dep::Tool>".into(), false)]);
+        ext.insert("type dep::Tool".into(), vec![(String::new(), "std::collections::BTreeMap<String, dep::Lint>".into(), false)]);
+        ext.insert("crate dep".into(), vec![]);
+        analyze(&mut k, &BTreeMap::new(), None, &ext);
         let _ = std::fs::remove_dir_all(&dir);
         let effects = |f: &str| k.fns[&format!("crate::{f}")].effects.keys().cloned().collect::<Vec<_>>();
+        // `dep::Lint::name` is not one of the crate's `name` methods.
+        assert!(effects("dep_alias").is_empty() && effects("dep_loop").is_empty());
+        // The `d` bound by `if let` is not the parameter `d` after the `if`.
+        assert_eq!(effects("if_let_scope"), ["fs.read", "net"]);
+        for f in ["aliased", "let_else", "matched", "map_pairs", "map_closure"] {
+            assert_eq!(effects(f), ["fs.read"], "{f}");
+        }
         for f in ["param", "looped", "closure", "field_through_deref", "map_values", "sorted", "module_and_fn"] {
             assert_eq!(effects(f), ["fs.read"], "{f}");
         }

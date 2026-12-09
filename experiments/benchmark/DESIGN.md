@@ -423,6 +423,25 @@ Read as: L and T against their `qmix` rows (did the new fxmap, with no hand-writ
 improve the result), and N against L and A (what the effects add over the call graph, and what the
 call graph alone adds). With 6 runs an arm per model, only large differences mean anything.
 
+**`GitSource::download` resolved, and what `?` says, 2026-12-09, during the 9B `qmix2` run (the
+running build is not changed).** In `qmix2`, every 9B run of L and T on `qb-cargo-net` (5 of 5)
+answered "yes" for `GitSource::download` on fxmap's `net?`; gold is no. The uncertain call was
+`unexpected_cfgs.config()` in `lints_to_rustflags`, and then `config.config()` in `verify_lints`:
+the receiver is a `TomlLint`, a type of the `cargo-util-schemas` path dependency, reached through
+the alias `TomlLints = BTreeMap<String, TomlToolLints>`, two `.get()`s and `if let Some(..)`, or
+through `let Some(lints) = lints else` and `for (tool, lints) in lints`. fxmap expanded no type
+alias, did not type `if let`/`let .. else`/`match` bindings or `(key, value)` loop patterns, and
+did not count a dependency without effects as outside the crate, so `.config()` went to all 7 of
+cargo's `config` methods. With these fixed (dependency summaries now carry their aliases and
+crate names; summary version 6), the model-free check over the 71 cargo question items: 25 not
+answered right becomes 21, 21 uncertain becomes 17. The 4 that changed are all gold "no"
+(`GitSource::download`, `cargo_new::new` and `registry_logout` for `net`,
+`checkout_with_libgit2`), and no item got worse. Of the 17 still uncertain, 14 are gold "yes", so
+the legend for `?` no longer says "possible" (read as a yes) or leans either way: "unproven,
+either way ... not a yes and not a no", and it names `--effect` as the way to find the call that
+decides. The benchmark's own copies of the legend (`bench/tools.py`) are unchanged until the 9B
+batch ends; they change with the freeze before the real-work runs.
+
 ### Fixed in advance
 
 - **Task pool.** `python -m bench.cargo_prs list --since 2026-06-01 --until 2026-12-07` on cargo

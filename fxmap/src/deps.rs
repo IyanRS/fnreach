@@ -79,6 +79,8 @@ fn load_dep(
             .collect();
         ext.insert(format!("{prefix}{rest}"), fx);
     }
+    ext.extend(analyze::alias_entries(&k, &prefix));
+    ext.insert(format!("crate {name}"), vec![]);
 }
 
 /// The directories of every path dependency of the crate at `root`, transitively.
@@ -173,7 +175,7 @@ fn read_toml(p: &Path) -> Option<toml::Value> {
 }
 
 /// Bumped when what a summary holds or how it is made changes, so old cache files are not used.
-const SUMMARY_VERSION: &str = "5";
+const SUMMARY_VERSION: &str = "6";
 
 struct LockPkg {
     name: String,
@@ -325,6 +327,8 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, ext: &mut Extern
                 .collect();
             fx.insert(format!("{prefix}{rest}"), v);
         }
+        fx.extend(analyze::alias_entries(&k, &prefix));
+        fx.insert(format!("crate {name}"), vec![]);
         export_aliases(&k, &prefix, &mut fx);
         if let Some(f) = &file {
             let _ = std::fs::create_dir_all(f.parent().unwrap());
@@ -429,7 +433,13 @@ fn export_aliases(k: &crate::model::Crate, prefix: &str, fx: &mut Extern) {
                 let found = fx.get(&t).or_else(|| fx.get(&format!("{t}::{}", abs.last().unwrap())));
                 if let Some(v) = found {
                     if !fx.contains_key(&a) {
-                        add.push((a, v.clone()));
+                        add.push((a.clone(), v.clone()));
+                    }
+                }
+                // A re-exported type alias (`pub use manifest::TomlLints`).
+                if let Some(v) = fx.get(&format!("type {t}")) {
+                    if !fx.contains_key(&format!("type {a}")) {
+                        add.push((format!("type {a}"), v.clone()));
                     }
                 }
             }

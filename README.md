@@ -177,9 +177,12 @@ Each function is shown once per session. Install instructions are at the top of 
 The parser records what each method call's receiver is, as far as syntax tells: a parameter or
 `let` with a written type, `self`, a field of a struct (through `Deref` impls), what a function
 or method returns (`Type::new(..)`, `x.config()?`), an element of a collection or iterator
-(`for d in &deps`, `v.iter().map(|d| ..)`, `map.values()`, `sort_by(|a, b| ..)`), and the
-`T` of `Option<T>`/`Result<T, E>` after `?`, `unwrap` or `expect`. The analysis resolves those
-names and picks the targets:
+(`for d in &deps`, `v.iter().map(|d| ..)`, `map.values()`, `sort_by(|a, b| ..)`, and a map's
+`(key, value)` pairs in `for (k, v) in &map`), and the `T` of `Option<T>`/`Result<T, E>` after
+`?`, `unwrap` or `expect` and in `if let Some(x)`, `while let`, `let Ok(x) = .. else` and
+`match` arms. Type aliases are expanded, the crate's own and its dependencies' (their summaries
+carry them: `cargo_util_schemas::manifest::TomlLints` is a map of maps of `TomlLint`). The
+analysis resolves those names and picks the targets:
 
 - a crate type: its method (or the method of what it derefs to);
 - a trait object or a bounded type parameter: the trait's implementations in the crate;

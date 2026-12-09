@@ -62,6 +62,7 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
         globs: vec![],
         fields: BTreeMap::new(),
         derefs: BTreeMap::new(),
+        aliases: BTreeMap::new(),
         effects: BTreeMap::new(),
         unsure: BTreeSet::new(),
         errors: BTreeSet::new(),
@@ -170,7 +171,13 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
                     }
                 }
             }
-            syn::Item::Type(s) => m.types.push(ty_item("type", &s.ident, &s.vis)),
+            syn::Item::Type(s) => {
+                m.types.push(ty_item("type", &s.ident, &s.vis));
+                if let Some(d) = dty(&s.ty, &Generics::new()) {
+                    let params = s.generics.type_params().map(|p| p.ident.to_string()).collect();
+                    m.aliases.insert(s.ident.to_string(), (params, d));
+                }
+            }
             _ => {}
         }
     }
@@ -444,6 +451,21 @@ const ELEM_CLOSURE_METHODS: &[&str] = &[
     "sort_by", "sort_unstable_by", "dedup_by", "max_by", "min_by", "binary_search_by", "is_sorted_by",
 ];
 
+/// A type written out as text (a dependency's alias in its summary), as `dty` reads it.
+pub fn dty_str(s: &str) -> Option<DTy> {
+    dty(&syn::parse_str::<syn::Type>(s).ok()?, &Generics::new())
+}
+
+/// `Some(x)`, `Ok(x)`, `Some(ref x)`, `Some(&x)`: the name bound to what the value holds.
+fn unwrapped_ident(p: &syn::Pat) -> Option<String> {
+    let syn::Pat::TupleStruct(ts) = p else { return None };
+    let last = ts.path.segments.last()?.ident.to_string();
+    if !matches!(last.as_str(), "Some" | "Ok") || ts.elems.len() != 1 {
+        return None;
+    }
+    ident_of(&ts.elems[0])
+}
+
 fn ident_of(p: &syn::Pat) -> Option<String> {
     match p {
         syn::Pat::Ident(pi) => Some(pi.ident.to_string()),
@@ -472,6 +494,25 @@ struct BodyVisitor {
 }
 
 impl BodyVisitor {
+    /// Bind the names in pattern `p` to what is known of a value of type `t`: a name, or the
+    /// names in a tuple (`(k, v)`, `&(k, v)`).
+    fn bind(&mut self, p: &syn::Pat, t: RTy) {
+        if let Some(n) = ident_of(p) {
+            self.env.insert(n, Some(t));
+            return;
+        }
+        match p {
+            syn::Pat::Tuple(tp) => {
+                for (i, e) in tp.elems.iter().enumerate() {
+                    self.bind(e, RTy::Part(Box::new(t.clone()), i));
+                }
+            }
+            syn::Pat::Reference(r) => self.bind(&r.pat, t),
+            syn::Pat::Paren(pp) => self.bind(&pp.pat, t),
+            _ => {}
+        }
+    }
+
     /// What syntax says about the type of `e`.
     fn rty(&self, e: &syn::Expr) -> Option<RTy> {
         use syn::Expr;
@@ -575,8 +616,8 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         self.visit_expr(&e.expr);
         let saved = self.env.clone();
         self.visit_pat(&e.pat);
-        if let (Some(n), Some(t)) = (ident_of(&e.pat), elem) {
-            self.env.insert(n, Some(t));
+        if let Some(t) = elem {
+            self.bind(&e.pat, t);
         }
         self.visit_block(&e.body);
         self.env = saved;
@@ -588,12 +629,60 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         self.env = saved;
     }
 
+    // `match opt { Some(x) => .. }`: `x` is what `opt` holds.
+    fn visit_expr_match(&mut self, e: &'ast syn::ExprMatch) {
+        let held = self.rty(&e.expr).map(|t| RTy::Unwrap(Box::new(t)));
+        for a in &e.attrs {
+            self.visit_attribute(a);
+        }
+        self.visit_expr(&e.expr);
+        for arm in &e.arms {
+            let saved = self.env.clone();
+            for a in &arm.attrs {
+                self.visit_attribute(a);
+            }
+            self.visit_pat(&arm.pat);
+            if let (Some(n), Some(t)) = (unwrapped_ident(&arm.pat), &held) {
+                self.env.insert(n, Some(t.clone()));
+            }
+            if let Some((_, g)) = &arm.guard {
+                self.visit_expr(g);
+            }
+            self.visit_expr(&arm.body);
+            self.env = saved;
+        }
+    }
+
+    // `if let Some(x) = opt`, `while let Ok(x) = r`: `x` is what the value holds. The
+    // binding lasts until the end of the `if` or `while` (see `visit_expr_if`).
+    fn visit_expr_let(&mut self, e: &'ast syn::ExprLet) {
+        let held = self.rty(&e.expr).map(|t| RTy::Unwrap(Box::new(t)));
+        self.visit_expr(&e.expr);
+        self.visit_pat(&e.pat);
+        if let (Some(n), Some(t)) = (unwrapped_ident(&e.pat), held) {
+            self.env.insert(n, Some(t));
+        }
+    }
+
+    fn visit_expr_while(&mut self, e: &'ast syn::ExprWhile) {
+        let saved = self.env.clone();
+        visit::visit_expr_while(self, e);
+        self.env = saved;
+    }
+
     fn visit_pat_ident(&mut self, p: &'ast syn::PatIdent) {
         self.env.insert(p.ident.to_string(), None);
         visit::visit_pat_ident(self, p);
     }
 
     fn visit_local(&mut self, l: &'ast syn::Local) {
+        // `let Some(x) = opt else { .. }`: `x` is what `opt` holds.
+        if let (Some(n), Some(init)) = (unwrapped_ident(&l.pat), &l.init) {
+            let held = self.rty(&init.expr).map(|t| RTy::Unwrap(Box::new(t)));
+            visit::visit_local(self, l);
+            self.env.insert(n, held);
+            return;
+        }
         let (name, declared) = match &l.pat {
             syn::Pat::Ident(pi) => (Some(pi.ident.to_string()), None),
             syn::Pat::Type(pt) => match &*pt.pat {
@@ -675,9 +764,7 @@ impl<'ast> Visit<'ast> for BodyVisitor {
                     // Comparators (`sort_by(|a, b| ..)`) take two elements.
                     let two = e.method.to_string().ends_with("_by") && !e.method.to_string().ends_with("_by_key");
                     for p in c.inputs.iter().take(if two { 2 } else { 1 }) {
-                        if let Some(n) = ident_of(p) {
-                            self.env.insert(n, Some(t.clone()));
-                        }
+                        self.bind(p, t.clone());
                     }
                     self.visit_expr(&c.body);
                     self.env = saved;
@@ -688,12 +775,15 @@ impl<'ast> Visit<'ast> for BodyVisitor {
     }
 
     fn visit_expr_if(&mut self, e: &'ast syn::ExprIf) {
+        // Names bound in the condition (`if let`) are in scope in the first branch only.
+        let saved = self.env.clone();
         self.visit_expr(&e.cond);
         let (on_true, on_false) = self.cond_guard(&e.cond);
         let n = self.guard.len();
         self.guard.extend(on_true);
         self.visit_block(&e.then_branch);
         self.guard.truncate(n);
+        self.env = saved;
         if let Some((_, el)) = &e.else_branch {
             self.guard.extend(on_false);
             self.visit_expr(el);

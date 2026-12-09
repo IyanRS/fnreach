@@ -81,7 +81,7 @@ fn effects_str(m: &EffectMap, unsure: &BTreeSet<String>) -> String {
     fmt_set(&m.keys().map(|e| if unsure.contains(e) { format!("{e}?") } else { e.clone() }).collect::<Vec<_>>())
 }
 
-const UNSURE_SHORT: &str = "? = possible, not certain: the path goes through a dynamic call or a drop; read the code on it to decide";
+const UNSURE_SHORT: &str = "? = unproven, either way: fxmap's only paths to it go through a call that can run one of several functions (or a drop), and only some of them have it. Not a yes and not a no: --effect NAME names the call it turns on; that call's receiver type decides";
 
 /// How much `show` prints. The default is compact: one line per effect (its first hop
 /// and where it happens) and at most `LIST_CAP` callers and callees.
@@ -95,7 +95,7 @@ pub struct ShowOpts {
 
 const LIST_CAP: usize = 8;
 
-const UNSURE_NOTE: &str = "? = possible, not certain: every witness goes through a call that can run one of several functions (trait objects, generics) and not all of them do it, or through a Drop impl of a value that may be dropped. Read the code on the witness path to decide.";
+const UNSURE_NOTE: &str = "? = unproven, either way: every witness goes through a call that can run one of several functions (trait objects, generics) and not all of them do it, or through a Drop impl of a value that may be dropped. Not a yes and not a no: `fxmap show FN --effect NAME` names the call the answer turns on; the type that call is made on decides it.";
 
 pub fn tree(k: &Crate, spec: &Spec, issues: &[Issue], o: &TreeOpts) -> Result<String, String> {
     if !k.modules.contains_key(&o.from) {
@@ -448,7 +448,7 @@ pub fn in_file(k: &Crate, path: &str, range: Option<(usize, usize)>) -> Result<S
         }
     }
     if unsure {
-        out.push_str("  (? = possible, not certain)\n");
+        out.push_str("  (? = unproven, either way: `fxmap show FN --effect NAME` names the call it turns on)\n");
     }
     Ok(out)
 }
