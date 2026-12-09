@@ -110,7 +110,13 @@ fxmap changes since HEAD: 1 file changed; 2 functions edited, 1 added, 0 removed
 
 An agent can check its own edit with it, and a reviewer can see what a PR adds. `--json` gives
 the same as data, and `--fail-on net,process` exits with 1 when a change gains one of those
-effects (for CI).
+effects (for CI). `--sarif` gives the gains as SARIF 2.1.0 for code scanning (GitHub, GitLab):
+each one at the call that brings the effect in, `--fail-on` effects as errors. A removed
+function's effects are not reported as lost unless a function that is still there loses them.
+
+Sites inside registry dependencies name the crate and its version, as the path under cargo's
+registry sources (`gix-transport-0.62.0/src/client/git/blocking_io.rs:208`). Their summaries
+are cached; a summary no run has used for 30 days is deleted.
 
 **Exact calls with rust-analyzer.** Without an index, a method call goes to the method of its
 receiver's type when the code says what that type is (see "Method calls without an index"
@@ -226,7 +232,7 @@ deterministic summaries that propagate upward only while they change, and a top-
 `fxmap.toml` that code is checked against:
 - `intent` and allowed `effects` per module;
 - `fxmap check` reports a module that does more than its spec allows, with the chain that
-  breaks it;
+  breaks it (`--sarif` for code scanning, at the call that brings the effect in);
 - `fxmap scaffold` turns a spec into compiling stubs;
 - children are marked stale when their parent's spec changes, until reviewed.
 

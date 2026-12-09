@@ -18,6 +18,7 @@ mod parse;
 mod query;
 mod render;
 mod replay;
+mod sarif;
 mod scaffold;
 mod scip;
 mod spec;
@@ -46,12 +47,14 @@ commands:
                      who calls NODE, as a tree upward (default 3 levels), then every
                      transitive caller by module: what a change to NODE can affect
   path FROM TO       a shortest call chain from FROM to TO, with each call site
-  check              spec vs code, stale reviews, stale docs (exit 1 on errors)
-  changes [REV] [--json] [--fail-on E,..]
+  check [--sarif]    spec vs code, stale reviews, stale docs (exit 1 on errors);
+                     --sarif: as SARIF 2.1.0, for code scanning
+  changes [REV] [--json | --sarif] [--fail-on E,..]
                      what the working tree's changes since REV (default HEAD) do to
                      effects: each effect gained, lost or made (un)certain, where it
                      enters (the function that makes the new call) and which callers
-                     inherit it. --fail-on net,process: exit 1 if one is gained
+                     inherit it. --fail-on net,process: exit 1 if one is gained.
+                     --sarif: gains as SARIF 2.1.0 results (--fail-on ones as errors)
   diff               which summaries changed since the last snapshot, and where
                      propagation stopped
   snapshot           accept current facts into fxmap.lock.json
@@ -214,13 +217,15 @@ fn run() -> Result<ExitCode, String> {
         })();
         let _ = std::fs::remove_dir_all(&dir);
         let (r, old) = result?;
-        if flag("--json") {
+        let fail_on: Vec<String> =
+            opt("--fail-on").map(|s| s.split(',').map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).collect()).unwrap_or_default();
+        if flag("--sarif") {
+            println!("{}", changes::sarif(&r, &k, &fail_on, &sarif::repo_prefix(&root)));
+        } else if flag("--json") {
             println!("{}", changes::json(&r));
         } else {
             print!("{}", changes::render(&r, &old, &k));
         }
-        let fail_on: Vec<String> =
-            opt("--fail-on").map(|s| s.split(',').map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).collect()).unwrap_or_default();
         return Ok(if changes::fails(&r, &fail_on) { ExitCode::from(1) } else { ExitCode::SUCCESS });
     }
     let lock = lock::load_lock(&root)?;
@@ -276,6 +281,12 @@ fn run() -> Result<ExitCode, String> {
         "path" => {
             let [from, to] = positional[..] else { return Err("path needs FROM and TO".into()) };
             print!("{}", query::path(&k, from, to)?);
+        }
+        "check" if flag("--sarif") => {
+            println!("{}", sarif::check(&k, &issues, &sarif::repo_prefix(&root)));
+            if issues.iter().any(|i| i.severity == Severity::Error) {
+                return Ok(ExitCode::from(1));
+            }
         }
         "check" => {
             if lock.is_none() {

@@ -22,8 +22,9 @@ have ideas worth taking.
    the computed summaries alone 10, both together the same 10. The summaries find two writes
    inside dependencies the rules missed and add one false `net` (`checkout_with_libgit2` clones
    from a local path through `git_clone`). Left to do:
-   - sites inside a dependency print as `src/build.rs:288`; name the crate (`git2 src/build.rs:288`);
-   - the cache keeps every old summary; prune entries no project's lockfile names;
+   - ~~sites inside a dependency print as `src/build.rs:288`~~ *done*: `git2-0.20.1/src/build.rs:288`;
+   - ~~the cache keeps every old summary~~ *done*: summaries unused for 30 days are deleted (a
+     read refreshes a file's time; another project's lockfile cannot be known);
    - method calls between crates resolve by name (no index for dependencies); check precision.
      *Partly done 2026-12-09*: method calls without an index are resolved by the receiver's
      written type (README, "Method calls without an index"), in the crate and in the dependency
@@ -45,9 +46,13 @@ have ideas worth taking.
    from name-matched method calls (`.patch()`, `.targets()`); with an index for the fix's
    parent, that noise goes (17515: none left; 17552: 14 gained and 13 lost become 14 and 5).
    Files outside the analysed crate (a binary target's own `src/bin/*.rs`) are listed as not
-   compared. Left to do: skip lost effects of removed functions nothing inherits.
+   compared. Lost effects of removed functions that nothing still there inherits are not
+   reported (the removed list has them).
 4. **SARIF output and CI baselines** (from cargo-capsec: `--fail-on`, `diff`, baselines), if
-   `fxmap check` is meant for people as well as agents.
+   `fxmap check` is meant for people as well as agents. *Done 2026-12-09* (`sarif.rs`):
+   `check --sarif` and `changes --sarif`, each result at the call that brings an effect in,
+   paths relative to the repository. `changes REV --fail-on` is the baseline (the base
+   revision); a stored baseline file is not needed for that.
 5. **A syscall-derived map of std functions to capabilities** (from the Rust Foundation's
    cargo-capslock, which instruments the compiler and std test suites): a way to check `fxmap`'s
    effect rules for std against what the functions really do.

@@ -173,7 +173,7 @@ fn read_toml(p: &Path) -> Option<toml::Value> {
 }
 
 /// Bumped when what a summary holds or how it is made changes, so old cache files are not used.
-const SUMMARY_VERSION: &str = "4";
+const SUMMARY_VERSION: &str = "5";
 
 struct LockPkg {
     name: String,
@@ -289,6 +289,10 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, ext: &mut Extern
         keys.insert(i, key.clone());
         let file = cache.as_ref().map(|c| c.join(format!("{}-{}-{key}.json", p.name, p.version)));
         if let Some(fx) = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str::<Extern>(&t).ok()) {
+            // Used now: `prune_cache` keeps it.
+            if let Some(f) = &file {
+                let _ = std::fs::File::options().write(true).open(f).and_then(|h| h.set_modified(std::time::SystemTime::now()));
+            }
             ext.extend(fx);
             cached += 1;
             continue;
@@ -301,6 +305,11 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, ext: &mut Extern
                 continue;
             }
         };
+        // Sites inside it show as `git2-0.20.1/src/build.rs:288`: the crate, and the path
+        // under the registry's source directory.
+        if let Some(parent) = dir.parent() {
+            k.root = parent.to_path_buf();
+        }
         analyze::analyze(&mut k, rules, None, ext);
         let prefix = format!("{name}::");
         let mut fx = Extern::new();
@@ -324,12 +333,37 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, ext: &mut Extern
         ext.extend(fx);
         made += 1;
     }
+    if let Some(c) = &cache {
+        prune_cache(c);
+    }
     if made > 0 {
         warnings.push(format!(
             "deps: summarized {made} registry crates in {:.1}s ({cached} from the cache{})",
             t0.elapsed().as_secs_f64(),
             cache.as_ref().map(|c| format!(", {}", c.display())).unwrap_or_default()
         ));
+    }
+}
+
+/// Summaries no run has used for this long are deleted.
+const CACHE_KEEP: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
+
+/// Delete summaries unused for `CACHE_KEEP` (a read refreshes a file's time), at most once a
+/// day. Old versions of a crate, and summaries made by older versions of fxmap, go this way.
+fn prune_cache(dir: &Path) {
+    use std::time::{Duration, SystemTime};
+    let now = SystemTime::now();
+    let stamp = dir.join(".pruned");
+    let age = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok());
+    if age(&stamp).is_some_and(|a| a < Duration::from_secs(24 * 3600)) {
+        return;
+    }
+    let _ = std::fs::write(&stamp, "");
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.extension().is_some_and(|x| x == "json") && age(&p).is_some_and(|a| a > CACHE_KEEP) {
+            let _ = std::fs::remove_file(&p);
+        }
     }
 }
 
@@ -404,5 +438,29 @@ fn export_aliases(k: &crate::model::Crate, prefix: &str, fx: &mut Extern) {
             break;
         }
         fx.extend(add);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unused_summaries_are_pruned_once_a_day() {
+        let dir = std::env::temp_dir().join(format!("fxmap-test-prune-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (old, new) = (dir.join("a-1.0.0-x.json"), dir.join("a-1.1.0-y.json"));
+        for f in [&old, &new] {
+            std::fs::write(f, "{}").unwrap();
+        }
+        let long_ago = std::time::SystemTime::now() - CACHE_KEEP - std::time::Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(long_ago).unwrap();
+        prune_cache(&dir);
+        assert!(!old.exists() && new.exists());
+        // Not again within a day.
+        std::fs::File::options().write(true).open(&new).unwrap().set_modified(long_ago).unwrap();
+        prune_cache(&dir);
+        assert!(new.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

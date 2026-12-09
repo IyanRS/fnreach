@@ -239,8 +239,12 @@ pub fn compare(old: &Crate, new: &Crate, base: &str, files: Vec<String>, note: O
             groups.entry((kind, e.clone(), origin)).or_default().push((*id).clone());
         }
     }
+    let gone: BTreeSet<&String> = removed.iter().collect();
     let mut changes: Vec<Change> = groups
         .into_iter()
+        // A removed function loses every effect it had; that says nothing when no function
+        // that is still there loses the effect with it (`removed` lists it already).
+        .filter(|((kind, _, _), members)| !(*kind == Kind::Lost && members.iter().all(|m| gone.contains(m))))
         .map(|((kind, effect, origin), members)| {
             let k = if kind == Kind::Lost { old } else { new };
             let mut callers: Vec<String> = members.into_iter().filter(|m| *m != origin).collect();
@@ -406,6 +410,45 @@ pub fn json(r: &Report) -> String {
     .expect("json")
 }
 
+/// `changes --sarif`: one result per effect gained or made certain, at the call that brings it
+/// into its origin. Effects in `fail_on` are errors; lost effects are not findings.
+pub fn sarif(r: &Report, new: &Crate, fail_on: &[String], prefix: &str) -> String {
+    let findings: Vec<crate::sarif::Finding> = r
+        .changes
+        .iter()
+        .filter(|c| matches!(c.kind, Kind::Gained | Kind::NowSure))
+        .map(|c| {
+            let (rule, what) = match c.kind {
+                Kind::Gained => ("fxmap/gained", "gains"),
+                _ => ("fxmap/now-certain", "now certainly has"),
+            };
+            let mut message = format!("`{}` {what} `{}` since {}", c.origin, c.effect, r.base);
+            if !c.callers.is_empty() {
+                message.push_str(&format!("; inherited by {}", names(new, &c.callers)));
+            }
+            let chain: Vec<&str> = c.chain.iter().map(|(h, _)| h.as_str()).collect();
+            if !chain.is_empty() {
+                message.push_str(&format!(". Chain: {}", chain.join(" -> ")));
+            }
+            crate::sarif::Finding {
+                rule: rule.to_string(),
+                level: if fail_on.contains(&c.effect) {
+                    "error"
+                } else if c.kind == Kind::Gained {
+                    "warning"
+                } else {
+                    "note"
+                },
+                message,
+                at: crate::sarif::effect_site(new, &c.origin, &c.effect).or_else(|| crate::sarif::node_site(new, &c.origin)),
+            }
+        })
+        .collect();
+    let rules: Vec<(&str, &str)> =
+        ["fxmap/gained", "fxmap/now-certain"].iter().map(|id| (*id, crate::sarif::rule_text(id))).collect();
+    crate::sarif::render(&findings, &rules, prefix)
+}
+
 /// Whether a change gains one of `effects`, or makes one certain (for `--fail-on`).
 pub fn fails(r: &Report, effects: &[String]) -> bool {
     r.changes.iter().any(|c| matches!(c.kind, Kind::Gained | Kind::NowSure) && effects.contains(&c.effect))
@@ -436,7 +479,8 @@ mod tests {
         let old = krate(
             "old",
             "pub fn save(s: &str) { helper(s); }\nfn helper(s: &str) { let _ = s.len(); }\n\
-             pub fn size() -> usize { std::fs::metadata(\"a\").map(|m| m.len() as usize).unwrap_or(0) }\n",
+             pub fn size() -> usize { std::fs::metadata(\"a\").map(|m| m.len() as usize).unwrap_or(0) }\n\
+             pub fn gone() { std::process::Command::new(\"ls\").status().ok(); }\n",
         );
         let new = krate(
             "new",
@@ -453,8 +497,17 @@ mod tests {
         let l = find(Kind::Lost, "fs.read");
         assert_eq!((l.origin.as_str(), l.callers.as_slice()), ("crate::store::size", &["crate::other".to_string()][..]));
         assert_eq!(r.added, ["crate::store::fresh"]);
+        assert_eq!(r.removed, ["crate::store::gone"]);
+        assert!(!r.changes.iter().any(|c| c.origin == "crate::store::gone"));
         assert_eq!(r.edited, ["crate::store::helper", "crate::store::size"]);
         assert!(fails(&r, &["fs.write".into()]) && !fails(&r, &["net".into()]));
+        let s: serde_json::Value = serde_json::from_str(&sarif(&r, &new, &["fs.write".into()], "crates/demo/")).unwrap();
+        let results = s["runs"][0]["results"].as_array().unwrap();
+        let w = results.iter().find(|x| x["message"]["text"].as_str().unwrap().contains("`fs.write`")).unwrap();
+        assert_eq!(w["level"], "error");
+        assert_eq!(w["locations"][0]["physicalLocation"]["artifactLocation"]["uri"], "crates/demo/src/store.rs");
+        assert_eq!(w["locations"][0]["physicalLocation"]["region"]["startLine"], 2);
+        assert!(results.iter().all(|x| !x["message"]["text"].as_str().unwrap().contains("fs.read")));
         assert!(r.outside.is_empty());
         let r = compare(&old, &new, "HEAD", vec!["src/store.rs".into(), "src/bin/tool.rs".into()], None);
         assert_eq!(r.outside, ["src/bin/tool.rs"]);
