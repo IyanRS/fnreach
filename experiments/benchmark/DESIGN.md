@@ -412,6 +412,17 @@ old names, so a model saw `lod_show` where it now sees `fxmap_show`; the first r
 name are also the first with computed dependency effects, so they are not pooled with earlier
 ones either way. The sandbox keeps its names (`C:\lodbench`, the `lodagent` account).
 
+**Before/after and arm N on the question tasks, 2026-12-09, before any of these runs.** The same
+3 tasks and 2 samples as `runs/qmix-*` (`q-cargo-process`, `qb-cargo-net`, `qb2-cargo-fswrite`),
+with the same models and limits (Qwen 3.5 9B with the 32k limits on a 64k context; Haiku 5.5 at
+the defaults), arms L, T and N, into `runs/qmix2-*`. What changed from `runs/qmix-*`: the fxmap
+build (computed dependency effects, receiver types in uncertain answers, the new name) and
+`BENCH_TASK_RULES=0`, so no hand-written rules: fxmap knows what dependencies do only from its own
+summaries. Arm A doesn't use fxmap and is not run again; its `runs/qmix-*` rows are the baseline.
+Read as: L and T against their `qmix` rows (did the new fxmap, with no hand-written rules, keep or
+improve the result), and N against L and A (what the effects add over the call graph, and what the
+call graph alone adds). With 6 runs an arm per model, only large differences mean anything.
+
 ### Fixed in advance
 
 - **Task pool.** `python -m bench.cargo_prs list --since 2026-06-01 --until 2026-12-07` on cargo

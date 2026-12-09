@@ -114,6 +114,10 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
     kill_agent_processes()
     ws = make_workspace(task["parent"], WORK / f"ws-{worker}", task["repo"].split("/")[-1])
     spec = next((task_dir / n for n in ("fxmap.toml", "lod.toml") if (task_dir / n).exists()), None)
+    # BENCH_TASK_RULES=0: leave the task's hand-written effect rules out, so fxmap knows what
+    # dependencies do only from its computed summaries.
+    if os.environ.get("BENCH_TASK_RULES") == "0":
+        spec = None
     if spec:
         # Project effect rules for fxmap (e.g. which helper-crate calls start a process). Every arm
         # gets the file so the workspaces only differ in the tools.
@@ -292,6 +296,7 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
         "gold_precision": round(len(hit) / len(edited_src), 3) if edited_src else None,
         "first_gold_read_turn": first_gold_read,
         "grade_error": g.get("grade_error"), "limits": limits.as_dict(), "fxmap_build": fxmap_build(),
+        "task_rules": os.environ.get("BENCH_TASK_RULES") != "0",
     }
     if task.get("kind") == "question":
         result.update(score=g["score"], answers=g["answers"], wrong=g["wrong"])
