@@ -17,7 +17,11 @@ have ideas worth taking.
    `gix`'s `connect` uses the network. Analyse the dependencies' sources from the cargo registry
    cache with the same rules for std, and use their summaries. *Done 2026-12-09* (`deps.rs`,
    `load_registry`): summaries per crate version, cached; `*-sys` crates are skipped and the C
-   functions that move data in `curl-sys` and `libgit2-sys` are built-in rules. Left to do:
+   functions that move data in `curl-sys` and `libgit2-sys` are built-in rules. On the 71 cargo
+   question items (`tasks/q*-cargo-*`, model-free): the tasks' hand-written rules alone miss 11,
+   the computed summaries alone 10, both together the same 10. The summaries find two writes
+   inside dependencies the rules missed and add one false `net` (`checkout_with_libgit2` clones
+   from a local path through `git_clone`). Left to do:
    - sites inside a dependency print as `src/build.rs:288`; name the crate (`git2 src/build.rs:288`);
    - the cache keeps every old summary; prune entries no project's lockfile names;
    - method calls between crates resolve by name (no index for dependencies); check precision.
