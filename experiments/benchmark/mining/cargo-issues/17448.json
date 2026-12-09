@@ -1,0 +1,11 @@
+{
+ "number": 17448,
+ "title": "shell completion for `--features` shows incorrect help when feature names overlap in workspace",
+ "body": "### Problem\n\nThe shell completion for `--features` has a problem.\n\nIn a workspace, if two crates define features with the same name, the completion only shows one entry. It is labeled as \"from \\<one of the crate>\".\n\nThis happens because `ArgValueCandidates` only keeps the first value when there are duplicate names.\n\n### Steps\n\n1. Create a workspace with two crates.\n2. Define a feature with the same name in both crates.\n3. Use shell completion for `--features`.\n\n### Possible Solution(s)\n\n1. Show two entries with the same feature name, each marked as from its source crate (this may not be supported by current `clap_complete`).\n2. Or show a single entry with combined help like \"from crate1,crate2\". \n  - This could be implemented by checking before the push at https://github.com/rust-lang/cargo/blob/77fb9722e3e5ec33ca7adc1e99c9e15e512bb21f/src/util/command_prelude.rs#L1169-L1173 If it already exists, then update its help field.\n\n### Notes\n\nThis issue is mostly a display problem and has no impact on actual usage.\n\nIf it is confirmed that this issue should be fixed, I am willing to try to submit a PR.\n\n### Version\n\n```text\ncargo 1.99.0-nightly (c79e8f894 2026-08-04)\nrelease: 1.99.0-nightly\ncommit-hash: c79e8f89441b3e73d6d65d125c0c745792808c74\ncommit-date: 2026-08-04\nhost: x86_64-unknown-linux-gnu\nlibgit2: 1.9.6 (sys:0.21.0 vendored)\nlibcurl: 8.21.0-DEV (sys:0.4.90+curl-8.21.0 vendored ssl:OpenSSL/3.6.3)\nssl: OpenSSL 3.6.3 9 Jun 2026\nos: Arch Linux Rolling Release [64-bit]\n```",
+ "labels": [
+  "C-bug",
+  "S-accepted",
+  "A-completions"
+ ],
+ "is_pr": false
+}

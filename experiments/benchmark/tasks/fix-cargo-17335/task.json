@@ -1,0 +1,30 @@
+{
+  "id": "fix-cargo-17335",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "9a4bc9029a749d595f4b35d5ed755aa8f70f12f2",
+  "parent": "19e7b54b89fa3a607fef5646ddcb46b88ef47883",
+  "date": "2026-08-28",
+  "title": "feat(resolver): Stabilize min-publish-age",
+  "pr": 17335,
+  "issue": 17009,
+  "src_files": [
+    "src/resolver/version_prefs.rs",
+    "src/workspace/features.rs",
+    "src/workspace/workspace.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/cargo/z_help/stdout.term.svg",
+    "tests/testsuite/min_publish_age.rs"
+  ],
+  "other_files": [
+    "doc/book/src/reference/config.md",
+    "doc/book/src/reference/environment-variables.md",
+    "doc/book/src/reference/resolver.md",
+    "doc/book/src/reference/unstable.md"
+  ],
+  "stratum": "multi",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-19e7b54b89/index.scip",
+  "status": "candidate"
+}

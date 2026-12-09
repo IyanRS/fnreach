@@ -1,0 +1,219 @@
+diff --git a/src/cargo/diagnostics/rules/redundant_homepage.rs b/src/cargo/diagnostics/rules/redundant_homepage.rs
+index 8a442807e..ad73e8e15 100644
+--- a/src/cargo/diagnostics/rules/redundant_homepage.rs
++++ b/src/cargo/diagnostics/rules/redundant_homepage.rs
+@@ -5,7 +5,6 @@ use cargo_util_terminal::report::AnnotationKind;
+ use cargo_util_terminal::report::Group;
+ use cargo_util_terminal::report::Level;
+ use cargo_util_terminal::report::Origin;
+-use cargo_util_terminal::report::Patch;
+ use cargo_util_terminal::report::Snippet;
+ use tracing::instrument;
+ 
+@@ -132,26 +131,9 @@ fn lint_package_inner(
+     }
+     primary = primary.element(Level::NOTE.message(emitted_source));
+     let mut report = vec![primary];
+-    if let Some(document) = document
+-        && let Some(contents) = contents
+-        && let Some(span) = get_key_value_span(document, &["package", "homepage"])
+-    {
+-        let span = if let Some(workspace_span) =
+-            get_key_value_span(document, &["package", "homepage", "workspace"])
+-        {
+-            span.key.start..workspace_span.value.end
+-        } else {
+-            span.key.start..span.value.end
+-        };
+-        let mut help =
+-            Group::with_title(Level::HELP.secondary_title("consider removing `package.homepage`"));
+-        help = help.element(
+-            Snippet::source(contents)
+-                .path(manifest_path)
+-                .patch(Patch::new(span, "")),
+-        );
+-        report.push(help);
+-    }
++    let help =
++        Group::with_title(Level::HELP.secondary_title("consider removing `package.homepage`"));
++    report.push(help);
+ 
+     pkg_stats.record_lint(lint_level);
+     gctx.shell().print_report(&report, lint_level.force())?;
+diff --git a/src/cargo/diagnostics/rules/redundant_readme.rs b/src/cargo/diagnostics/rules/redundant_readme.rs
+index d9fa477fa..1923ff29f 100644
+--- a/src/cargo/diagnostics/rules/redundant_readme.rs
++++ b/src/cargo/diagnostics/rules/redundant_readme.rs
+@@ -6,7 +6,6 @@ use cargo_util_terminal::report::AnnotationKind;
+ use cargo_util_terminal::report::Group;
+ use cargo_util_terminal::report::Level;
+ use cargo_util_terminal::report::Origin;
+-use cargo_util_terminal::report::Patch;
+ use cargo_util_terminal::report::Snippet;
+ use tracing::instrument;
+ 
+@@ -135,26 +134,8 @@ fn lint_package_inner(
+     }
+     primary = primary.element(Level::NOTE.message(emitted_source));
+     let mut report = vec![primary];
+-    if let Some(document) = document
+-        && let Some(contents) = contents
+-        && let Some(span) = get_key_value_span(document, &["package", "readme"])
+-    {
+-        let span = if let Some(workspace_span) =
+-            get_key_value_span(document, &["package", "readme", "workspace"])
+-        {
+-            span.key.start..workspace_span.value.end
+-        } else {
+-            span.key.start..span.value.end
+-        };
+-        let mut help =
+-            Group::with_title(Level::HELP.secondary_title("consider removing `package.readme`"));
+-        help = help.element(
+-            Snippet::source(contents)
+-                .path(manifest_path)
+-                .patch(Patch::new(span, "")),
+-        );
+-        report.push(help);
+-    }
++    let help = Group::with_title(Level::HELP.secondary_title("consider removing `package.readme`"));
++    report.push(help);
+ 
+     pkg_stats.record_lint(lint_level);
+     gctx.shell().print_report(&report, lint_level.force())?;
+diff --git a/src/cargo/diagnostics/rules/unused_dependencies.rs b/src/cargo/diagnostics/rules/unused_dependencies.rs
+index 64ff8e63a..2c45ec454 100644
+--- a/src/cargo/diagnostics/rules/unused_dependencies.rs
++++ b/src/cargo/diagnostics/rules/unused_dependencies.rs
+@@ -6,7 +6,6 @@ use cargo_util_terminal::report::AnnotationKind;
+ use cargo_util_terminal::report::Group;
+ use cargo_util_terminal::report::Level;
+ use cargo_util_terminal::report::Origin;
+-use cargo_util_terminal::report::Patch;
+ use cargo_util_terminal::report::Snippet;
+ use indexmap::IndexMap;
+ use tracing::{debug, instrument, trace};
+@@ -149,19 +148,10 @@ pub(crate) fn lint_package(
+             primary = primary.element(Level::NOTE.message(emitted_source));
+         }
+         let mut report = vec![primary];
+-        if let Some(document) = document
+-            && let Some(contents) = contents
+-            && let Some(span) = get_key_value_span(document, &["build-dependencies", dep_name])
+-        {
+-            let span = span.key.start..span.value.end;
+-            let mut help = Group::with_title(Level::HELP.secondary_title("remove the dependency"));
+-            help = help.element(
+-                Snippet::source(contents)
+-                    .path(&manifest_path)
+-                    .patch(Patch::new(span, "")),
+-            );
+-            report.push(help);
+-        }
++        let help = Group::with_title(
++            Level::HELP.secondary_title("consider removing the unused dependency"),
++        );
++        report.push(help);
+ 
+         pkg_stats.record_lint(lint_level);
+         gctx.shell().print_report(&report, lint_level.force())?;
+@@ -335,20 +325,10 @@ fn lint_package_build_results(
+                 }
+                 lint_count += 1;
+                 let mut report = vec![primary];
+-                if let Some(document) = document
+-                    && let Some(contents) = contents
+-                    && let Some(span) = get_key_value_span(document, &toml_path)
+-                {
+-                    let span = span.key.start..span.value.end;
+-                    let mut help =
+-                        Group::with_title(Level::HELP.secondary_title("remove the dependency"));
+-                    help = help.element(
+-                        Snippet::source(contents)
+-                            .path(&manifest_path)
+-                            .patch(Patch::new(span, "")),
+-                    );
+-                    report.push(help);
+-                }
++                let help = Group::with_title(
++                    Level::HELP.secondary_title("consider removing the unused dependency"),
++                );
++                report.push(help);
+                 if used_in_dev {
+                     let help = Group::with_title(Level::HELP.secondary_title(
+                         "to still use for development builds, move to `dev-dependencies`",
+diff --git a/src/cargo/diagnostics/rules/unused_workspace_dependencies.rs b/src/cargo/diagnostics/rules/unused_workspace_dependencies.rs
+index ed2b1ddd8..9e8994dbe 100644
+--- a/src/cargo/diagnostics/rules/unused_workspace_dependencies.rs
++++ b/src/cargo/diagnostics/rules/unused_workspace_dependencies.rs
+@@ -5,7 +5,6 @@ use cargo_util_terminal::report::AnnotationKind;
+ use cargo_util_terminal::report::Group;
+ use cargo_util_terminal::report::Level;
+ use cargo_util_terminal::report::Origin;
+-use cargo_util_terminal::report::Patch;
+ use cargo_util_terminal::report::Snippet;
+ use indexmap::IndexSet;
+ use tracing::instrument;
+@@ -150,21 +149,10 @@ pub(crate) fn lint_workspace(
+             primary = primary.element(Level::NOTE.message(emitted_source));
+         }
+         let mut report = vec![primary];
+-        if let Some(document) = document
+-            && let Some(contents) = contents
+-        {
+-            let mut help = Group::with_title(
+-                Level::HELP.secondary_title("consider removing the unused dependency"),
+-            );
+-            let mut snippet = Snippet::source(contents).path(&manifest_path);
+-            if let Some(span) =
+-                get_key_value_span(document, &["workspace", "dependencies", unused.as_str()])
+-            {
+-                snippet = snippet.patch(Patch::new(span.key.start..span.value.end, ""));
+-            }
+-            help = help.element(snippet);
+-            report.push(help);
+-        }
++        let help = Group::with_title(
++            Level::HELP.secondary_title("consider removing the unused workspace dependency"),
++        );
++        report.push(help);
+ 
+         pkg_stats.record_lint(lint_level);
+         gctx.shell().print_report(&report, lint_level.force())?;
+diff --git a/src/cargo/diagnostics/rules/unused_workspace_package_fields.rs b/src/cargo/diagnostics/rules/unused_workspace_package_fields.rs
+index 294f13184..8d92a0efa 100644
+--- a/src/cargo/diagnostics/rules/unused_workspace_package_fields.rs
++++ b/src/cargo/diagnostics/rules/unused_workspace_package_fields.rs
+@@ -4,7 +4,6 @@ use cargo_util_terminal::report::AnnotationKind;
+ use cargo_util_terminal::report::Group;
+ use cargo_util_terminal::report::Level;
+ use cargo_util_terminal::report::Origin;
+-use cargo_util_terminal::report::Patch;
+ use cargo_util_terminal::report::Snippet;
+ use indexmap::IndexSet;
+ use tracing::instrument;
+@@ -119,21 +118,9 @@ pub(crate) fn lint_workspace(
+             primary = primary.element(Level::NOTE.message(emitted_source));
+         }
+         let mut report = vec![primary];
+-        if let Some(document) = document
+-            && let Some(contents) = contents
+-        {
+-            let mut help = Group::with_title(
+-                Level::HELP.secondary_title("consider removing the unused field"),
+-            );
+-            let mut snippet = Snippet::source(contents).path(&manifest_path);
+-            if let Some(span) =
+-                get_key_value_span(document, &["workspace", "package", unused.as_ref()])
+-            {
+-                snippet = snippet.patch(Patch::new(span.key.start..span.value.end, ""));
+-            }
+-            help = help.element(snippet);
+-            report.push(help);
+-        }
++        let help =
++            Group::with_title(Level::HELP.secondary_title("consider removing the unused field"));
++        report.push(help);
+ 
+         pkg_stats.record_lint(lint_level);
+         gctx.shell().print_report(&report, lint_level.force())?;

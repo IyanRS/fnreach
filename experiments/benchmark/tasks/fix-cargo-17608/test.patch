@@ -1,0 +1,195 @@
+diff --git a/tests/testsuite/check.rs b/tests/testsuite/check.rs
+index b4ae6372d..37cd9a5ff 100644
+--- a/tests/testsuite/check.rs
++++ b/tests/testsuite/check.rs
+@@ -1896,3 +1896,150 @@ fn check_build_should_not_uplift_proc_macro_dylib_deps() {
+ 
+ "#]]);
+ }
++
++#[cargo_test]
++fn dead_code_pub_in_binary_library_tests() {
++    let p = project()
++        .file(
++            "Cargo.toml",
++            r#"
++                [package]
++                name = "lint_test"
++                version = "0.1.0"
++                edition = "2021"
++
++                [lints.rust]
++                dead_code_pub_in_binary = "warn"
++            "#,
++        )
++        .file(
++            "src/lib.rs",
++            "pub fn unused_library_api() {}
++",
++        )
++        .build();
++
++    p.cargo("check --all-targets")
++        .with_stderr_data(str![[r#"
++[CHECKING] lint_test v0.1.0 ([ROOT]/foo)
++[FINISHED] `dev` profile [unoptimized + debuginfo] target(s) in [ELAPSED]s
++
++"#]])
++        .run();
++}
++
++#[cargo_test]
++fn dead_code_pub_in_binary_library_without_harness() {
++    let p = project()
++        .file(
++            "Cargo.toml",
++            r#"
++                [package]
++                name = "lint_test_no_harness"
++                version = "0.1.0"
++                edition = "2021"
++
++                [lib]
++                harness = false
++
++                [lints.rust]
++                dead_code_pub_in_binary = "warn"
++            "#,
++        )
++        .file(
++            "src/lib.rs",
++            "pub fn unused_library_api() {}
++#[cfg(test)]
++fn main() {}
++",
++        )
++        .build();
++
++    p.cargo("check --all-targets")
++        .with_stderr_data(str![[r#"
++[CHECKING] lint_test_no_harness v0.1.0 ([ROOT]/foo)
++[FINISHED] `dev` profile [unoptimized + debuginfo] target(s) in [ELAPSED]s
++
++"#]])
++        .run();
++}
++
++#[cargo_test]
++fn dead_code_pub_in_binary_rustflags() {
++    let p = project()
++        .file(
++            "Cargo.toml",
++            r#"
++                [package]
++                name = "lint_rustflags"
++                version = "0.1.0"
++                edition = "2021"
++
++                [lints.rust]
++                dead_code_pub_in_binary = "warn"
++            "#,
++        )
++        .file(
++            "src/lib.rs",
++            "pub fn unused_library_api() {}
++",
++        )
++        .build();
++
++    // Library test units should not warn even when RUSTFLAGS enables the lint.
++    p.cargo("check --all-targets")
++        .env("RUSTFLAGS", "-Wdead_code_pub_in_binary")
++        .with_stderr_data(str![[r#"
++[CHECKING] lint_rustflags v0.1.0 ([ROOT]/foo)
++[FINISHED] `dev` profile [unoptimized + debuginfo] target(s) in [ELAPSED]s
++
++"#]])
++        .run();
++}
++
++#[cargo_test]
++fn dead_code_pub_in_binary_custom_test_harness() {
++    let p = project()
++        .file(
++            "Cargo.toml",
++            r#"
++                [package]
++                name = "lint_custom_harness"
++                version = "0.1.0"
++                edition = "2021"
++
++                [[test]]
++                name = "custom"
++                harness = false
++
++                [lints.rust]
++                dead_code_pub_in_binary = "warn"
++            "#,
++        )
++        .file(
++            "src/lib.rs",
++            "pub fn unused_library_api() {}
++",
++        )
++        .file(
++            "tests/custom.rs",
++            "pub fn unused_custom_test_api() {}
++fn main() {}
++",
++        )
++        .build();
++
++    // A custom integration-test harness is still an executable target.
++    // Its unused public items should continue to trigger the lint.
++    p.cargo("check --all-targets")
++        .with_stderr_data(str![[r#"
++[CHECKING] lint_custom_harness v0.1.0 ([ROOT]/foo)
++[WARNING] function `unused_custom_test_api` is never used
++...
++
++[WARNING] `lint_custom_harness` (test "custom") generated 1 warning
++[FINISHED] `dev` profile [unoptimized + debuginfo] target(s) in [ELAPSED]s
++
++"#]])
++        .run();
++}
+diff --git a/tests/testsuite/profile_targets.rs b/tests/testsuite/profile_targets.rs
+index 665275bde..530cf2e72 100644
+--- a/tests/testsuite/profile_targets.rs
++++ b/tests/testsuite/profile_targets.rs
+@@ -277,7 +277,7 @@ fn profile_selection_build_all_targets_release() {
+ [RUNNING] `[..][ROOT]/foo/target/release/build/foo/[HASH]/out/build_script_build`
+ [foo 0.0.1] foo custom build PROFILE=release DEBUG=false OPT_LEVEL=3
+ [RUNNING] `[..] rustc --crate-name foo --edition=2015 src/lib.rs [..]--crate-type lib --emit=[..]link[..] -C opt-level=3 -C panic=abort[..]-C codegen-units=2 [..]`
+-[RUNNING] `[..] rustc --crate-name foo --edition=2015 src/lib.rs [..]--emit=[..]link[..] -C opt-level=3[..]-C codegen-units=2 --test [..]`
++[RUNNING] `[..] rustc --crate-name foo --edition=2015 src/lib.rs [..]--emit=[..]link[..] -C opt-level=3[..]-C codegen-units=2 --test [..]-Adead_code_pub_in_binary [..]`
+ [RUNNING] `[..] rustc --crate-name foo --edition=2015 src/lib.rs [..]--crate-type lib --emit=[..]link[..] -C opt-level=3[..]-C codegen-units=2 [..]`
+ [RUNNING] `[..] rustc --crate-name test1 --edition=2015 tests/test1.rs [..]--emit=[..]link[..] -C opt-level=3[..]-C codegen-units=2 --test [..]`
+ [RUNNING] `[..] rustc --crate-name bench1 --edition=2015 benches/bench1.rs [..]--emit=[..]link[..] -C opt-level=3[..]-C codegen-units=2 --test [..]`
+@@ -414,7 +414,7 @@ fn profile_selection_test_release() {
+ [foo 0.0.1] foo custom build PROFILE=release DEBUG=false OPT_LEVEL=3
+ [RUNNING] `[..] rustc --crate-name foo --edition=2015 src/lib.rs [..]--crate-type lib --emit=[..]link[..] -C opt-level=3 -C panic=abort[..]-C codegen-units=2 [..]`
+ [RUNNING] `[..] rustc --crate-name foo --edition=2015 src/lib.rs [..]--crate-type lib --emit=[..]link[..] -C opt-level=3[..]-C codegen-units=2 [..]`
+-[RUNNING] `[..] rustc --crate-name foo --edition=2015 src/lib.rs [..]--emit=[..]link[..] -C opt-level=3[..]-C codegen-units=2 --test [..]`
++[RUNNING] `[..] rustc --crate-name foo --edition=2015 src/lib.rs [..]--emit=[..]link[..] -C opt-level=3[..]-C codegen-units=2 --test [..]-Adead_code_pub_in_binary [..]`
+ [RUNNING] `[..] rustc --crate-name test1 --edition=2015 tests/test1.rs [..]--emit=[..]link[..] -C opt-level=3[..]-C codegen-units=2 --test [..]`
+ [RUNNING] `[..] rustc --crate-name foo --edition=2015 src/main.rs [..]--emit=[..]link[..] -C opt-level=3[..]-C codegen-units=2 --test [..]`
+ [RUNNING] `[..] rustc --crate-name ex1 --edition=2015 examples/ex1.rs [..]--crate-type bin --emit=[..]link[..] -C opt-level=3[..]-C codegen-units=2 [..]`
+@@ -486,7 +486,7 @@ fn profile_selection_bench() {
+ [foo 0.0.1] foo custom build PROFILE=release DEBUG=false OPT_LEVEL=3
+ [RUNNING] `[..] rustc --crate-name foo --edition=2015 src/lib.rs [..]--crate-type lib --emit=[..]link[..] -C opt-level=3 -C panic=abort[..]-C codegen-units=4 [..]`
+ [RUNNING] `[..] rustc --crate-name foo --edition=2015 src/lib.rs [..]--crate-type lib --emit=[..]link[..] -C opt-level=3[..]-C codegen-units=4 [..]`
+-[RUNNING] `[..] rustc --crate-name foo --edition=2015 src/lib.rs [..]--emit=[..]link[..] -C opt-level=3[..]-C codegen-units=4 --test [..]`
++[RUNNING] `[..] rustc --crate-name foo --edition=2015 src/lib.rs [..]--emit=[..]link[..] -C opt-level=3[..]-C codegen-units=4 --test [..]-Adead_code_pub_in_binary [..]`
+ [RUNNING] `[..] rustc --crate-name bench1 --edition=2015 benches/bench1.rs [..]--emit=[..]link[..] -C opt-level=3[..]-C codegen-units=4 --test [..]`
+ [RUNNING] `[..] rustc --crate-name foo --edition=2015 src/main.rs [..]--emit=[..]link[..] -C opt-level=3[..]-C codegen-units=4 --test [..]`
+ [RUNNING] `[..] rustc --crate-name foo --edition=2015 src/main.rs [..]--crate-type bin --emit=[..]link[..] -C opt-level=3 -C panic=abort[..]-C codegen-units=4 [..]`
+@@ -608,7 +608,7 @@ fn profile_selection_check_all_targets_release() {
+ [foo 0.0.1] foo custom build PROFILE=release DEBUG=false OPT_LEVEL=3
+ [RUNNING] `[..] rustc --crate-name foo --edition=2015 src/lib.rs [..]--crate-type lib --emit=[..]metadata -C opt-level=3 -C panic=abort[..]-C codegen-units=2 [..]
+ [RUNNING] `[..] rustc --crate-name foo --edition=2015 src/lib.rs [..]--crate-type lib --emit=[..]metadata -C opt-level=3[..]-C codegen-units=2 [..]
+-[RUNNING] `[..] rustc --crate-name foo --edition=2015 src/lib.rs [..]--emit=[..]metadata -C opt-level=3[..]-C codegen-units=2 --test [..]
++[RUNNING] `[..] rustc --crate-name foo --edition=2015 src/lib.rs [..]--emit=[..]metadata -C opt-level=3[..]-C codegen-units=2 --test [..]-Adead_code_pub_in_binary [..]
+ [RUNNING] `[..] rustc --crate-name test1 --edition=2015 tests/test1.rs [..]--emit=[..]metadata -C opt-level=3[..]-C codegen-units=2 --test [..]
+ [RUNNING] `[..] rustc --crate-name foo --edition=2015 src/main.rs [..]--emit=[..]metadata -C opt-level=3[..]-C codegen-units=2 --test [..]
+ [RUNNING] `[..] rustc --crate-name bench1 --edition=2015 benches/bench1.rs [..]--emit=[..]metadata -C opt-level=3[..]-C codegen-units=2 --test [..]

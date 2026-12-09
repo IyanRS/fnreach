@@ -1,0 +1,24 @@
+{
+  "id": "fix-cargo-17517",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "7521c3fd0cd46184e0c83346963a5b5466213fa2",
+  "parent": "07b80494920f3824e2515e536b76ff282e23993e",
+  "date": "2026-09-27",
+  "title": "feat(metadata): mirror package features in features_v2",
+  "pr": 17517,
+  "issue": 17507,
+  "src_files": [
+    "src/workspace/package.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/metadata.rs"
+  ],
+  "other_files": [
+    "doc/book/src/reference/unstable.md"
+  ],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-07b8049492/index.scip",
+  "status": "candidate"
+}

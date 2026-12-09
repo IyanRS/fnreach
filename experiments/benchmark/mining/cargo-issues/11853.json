@@ -1,0 +1,11 @@
+{
+ "number": 11853,
+ "title": "Detect CI-platforms and incremental compilation",
+ "body": "### Problem\n\nIt seems to be consensus that using incremental compilation on CI platforms outweighs the benefits: A blank build starts from a blank cache, and the bookkeeping for incremental compilation is a cost we pay that never gets amortized, as the next build starts from a blank cache again or trashes the cache. People using GH-actions infrastructure like `dtolnay/rust-toolchain` already have incremental compilation disabled for them automatically due to this (see [also](https://github.com/dtolnay/rust-toolchain/issues/26)).\r\n\r\n\n\n### Proposed Solution\n\nIt seems [easy enough](https://github.com/lukaslueg/built/blob/e565935ef97e9def4798b62c3727670ff70faeda/src/lib.rs#L329-L381) for Cargo to detect CI platforms, issue a warning if incremental compilation is enabled, and suggest to set `CARGO_INCREMENTAL=0`.\n\n### Notes\n\nWe should make sure that CI-platforms are detected reliably before issuing a warning. For example, a single `CI`-environment-variable will suffer from false positives and useless warnings.\r\n\r\nAlso, the warning issued by `cargo` might not reach the user, if the logs on a successful build are never reviewed. Yet, there is no cost to this problem.",
+ "labels": [
+  "C-feature-request",
+  "A-profiles",
+  "S-needs-team-input"
+ ],
+ "is_pr": false
+}

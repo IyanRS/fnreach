@@ -1,0 +1,35 @@
+{
+  "id": "fix-cargo-17518",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "38bd8c72144987c5e86230210c2f5aaf8c348fde",
+  "parent": "9dcba4a584194a497dff058c89e87b3e92364f85",
+  "date": "2026-11-14",
+  "title": "perf(compile)!: Switch dev profile to debug=lines-and-tables-only",
+  "pr": 17518,
+  "issue": 15931,
+  "src_files": [
+    "src/workspace/profiles.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/build.rs",
+    "tests/testsuite/build_script.rs",
+    "tests/testsuite/cross_compile.rs",
+    "tests/testsuite/features2.rs",
+    "tests/testsuite/profile_custom.rs",
+    "tests/testsuite/profile_settings.rs",
+    "tests/testsuite/profile_targets.rs",
+    "tests/testsuite/profile_trim_paths.rs",
+    "tests/testsuite/run.rs",
+    "tests/testsuite/rustc.rs",
+    "tests/testsuite/unit_graph.rs"
+  ],
+  "other_files": [
+    "doc/book/src/guide/build-performance.md",
+    "doc/book/src/reference/profiles.md"
+  ],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-9dcba4a584/index.scip",
+  "status": "candidate"
+}

@@ -9,12 +9,13 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
+import functools
 import re
 import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from .common import CARGO, FXMAP, RUN_AS, WIN_AGENT, WORK, cargo_env, run_code
+from .common import TARGETS, CARGO, FXMAP, GIT_CMD, RUN_AS, WIN_AGENT, WORK, cargo_env, run_code
 
 MAX_OUT = 30_000          # characters of any tool result
 MAX_READ_LINES = 800
@@ -167,13 +168,16 @@ EXACT_NOTE = (" Calls are resolved by rust-analyzer with type information (not b
               "callees and the call chains behind effects are exact for this platform.")
 
 
-def arm_tools(arm: str, exact: bool, limits: Limits = DEFAULT_LIMITS) -> list[dict]:
+def arm_tools(arm: str, exact: bool, limits: Limits = DEFAULT_LIMITS, test_bin: str = "integration") -> list[dict]:
     """The arm's tools; with an index, the fxmap tools say their call graph is exact. With scaled
     limits, read_file and grep state them. At the default limits the tools are as committed."""
     import copy
 
     def adjust(t: dict) -> dict:
         t = copy.deepcopy(t)
+        if t["name"] == "cargo" and test_bin != "integration":   # the example names the task's suite
+            a = t["input_schema"]["properties"]["args"]
+            a["description"] = a["description"].replace('"integration", "functions::"', f'"{test_bin}", "timings::"')
         if ARMS[arm].get("no_effects") and t["name"] == "fxmap_show":
             t["description"] = FXMAP_SHOW_NAV
             del t["input_schema"]["properties"]["effect"]
@@ -538,14 +542,35 @@ class Toolbox:
         return self._fxmap("path", kw["from"], to)
 
 
+@functools.lru_cache(maxsize=None)
+def _has_scip_rev() -> bool:
+    """Whether the fxmap build in use takes `--scip-rev` (older builds, used by runs started
+    before it, do not)."""
+    try:
+        return "--scip-rev" in subprocess.run([str(FXMAP)], capture_output=True, text=True, timeout=30).stdout
+    except OSError:
+        return False
+
+
 def run_fxmap(ws: Path, *args: str, scip: Path | None = None, no_effects: bool = False):
     """`scip`: a rust-analyzer index of the task's parent commit, for exact call resolution.
     `no_effects`: fxmap as a navigation tool only (arm N)."""
     env = {"PATH": "/usr/bin:/bin", "HOME": f"/home/{RUN_AS}"} if RUN_AS and os.name != "nt" else None
     if no_effects:
-        env = {**(env if env is not None else cargo_env(WORK / "target-misc") if WIN_AGENT else os.environ),
+        env = {**(env if env is not None else cargo_env(TARGETS / "target-misc") if WIN_AGENT else os.environ),
                "FXMAP_NO_EFFECTS": "1"}
-    index = ["--scip", str(scip)] if scip else []
+    # The index is of the workspace's one commit (HEAD); `--scip-rev HEAD` makes fxmap look the
+    # lines of files the agent edited up where they were then (via `git diff`), instead of
+    # reading a stale index at shifted lines. fxmap needs git for that, and the workspace's
+    # repository belongs to the harness user, so git must be told it is safe.
+    index = ["--scip", str(scip)] + (["--scip-rev", "HEAD"] if _has_scip_rev() else []) if scip else []
+    if scip and _has_scip_rev():
+        base = env if env is not None else cargo_env(TARGETS / "target-misc") if WIN_AGENT else dict(os.environ)
+        path = base.get("PATH", "")
+        if GIT_CMD and str(GIT_CMD) not in path:
+            path = os.pathsep.join([path, str(GIT_CMD)])
+        env = {**base, "PATH": path, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory",
+               "GIT_CONFIG_VALUE_0": "*"}
     return run_code([str(FXMAP), "--root", str(ws), *index, *args], cwd=ws, env=env, timeout=120)
 
 

@@ -1,0 +1,52 @@
+{
+  "id": "fix-cargo-17126",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "8f92105838477d10cd2dc38cb9ffc48b37b8a8ed",
+  "parent": "43d5282b41266e34b2c906c9a27ecf06968e804f",
+  "date": "2026-08-07",
+  "title": "feat(toml): allow overriding inherited default-features in 2024",
+  "pr": 17126,
+  "issue": 16959,
+  "src_files": [
+    "src/ops/cargo_add/mod.rs",
+    "src/workspace/editor/dependency.rs",
+    "src/workspace/parser/mod.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/cargo_add/inherit_default_features_2024_edition/in/Cargo.toml",
+    "tests/testsuite/cargo_add/inherit_default_features_2024_edition/in/bar/Cargo.toml",
+    "tests/testsuite/cargo_add/inherit_default_features_2024_edition/in/bar/src/lib.rs",
+    "tests/testsuite/cargo_add/inherit_default_features_2024_edition/in/foo/Cargo.toml",
+    "tests/testsuite/cargo_add/inherit_default_features_2024_edition/in/foo/src/lib.rs",
+    "tests/testsuite/cargo_add/inherit_default_features_2024_edition/mod.rs",
+    "tests/testsuite/cargo_add/inherit_default_features_2024_edition/out/Cargo.toml",
+    "tests/testsuite/cargo_add/inherit_default_features_2024_edition/out/bar/Cargo.toml",
+    "tests/testsuite/cargo_add/inherit_default_features_2024_edition/out/bar/src/lib.rs",
+    "tests/testsuite/cargo_add/inherit_default_features_2024_edition/out/foo/Cargo.toml",
+    "tests/testsuite/cargo_add/inherit_default_features_2024_edition/out/foo/src/lib.rs",
+    "tests/testsuite/cargo_add/inherit_default_features_2024_edition/stderr.term.svg",
+    "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/in/Cargo.toml",
+    "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/in/bar/Cargo.toml",
+    "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/in/bar/src/lib.rs",
+    "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/in/foo/Cargo.toml",
+    "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/in/foo/src/lib.rs",
+    "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/mod.rs",
+    "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/out/Cargo.toml",
+    "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/out/bar/Cargo.toml",
+    "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/out/bar/src/lib.rs",
+    "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/out/foo/Cargo.toml",
+    "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/out/foo/src/lib.rs",
+    "tests/testsuite/cargo_add/inherit_no_default_features_2024_edition/stderr.term.svg",
+    "tests/testsuite/cargo_add/mod.rs",
+    "tests/testsuite/inheritable_workspace_fields.rs"
+  ],
+  "other_files": [
+    "doc/book/src/reference/specifying-dependencies.md",
+    "doc/book/src/reference/workspaces.md"
+  ],
+  "stratum": "multi",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-43d5282b41/index.scip",
+  "status": "candidate"
+}

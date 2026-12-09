@@ -12,7 +12,7 @@ import re
 import time
 from pathlib import Path
 
-from .common import (AGENT_CARGO, CARGO, REPO, WIN_AGENT, TASKS, WORK, apply_patch, cargo_env, git, load_json, kill_agent_processes,
+from .common import (TARGETS, AGENT_CARGO, CARGO, REPO, WIN_AGENT, TASKS, WORK, apply_patch, cargo_env, git, load_json, kill_agent_processes,
                      make_workspace, rmtree, run_code, run_suite, save_json, sh)
 
 SKIP_TITLE = re.compile(r"^(Release|Bump|Update (dependencies|changelog)|Merge )", re.I)
@@ -89,7 +89,7 @@ def test_modules(ws: Path, test_files: list[str]) -> list[str]:
 def validate(tid: str, worker: int = 0, log=print) -> dict:
     d = TASKS / tid
     task = load_json(d / "task.json")
-    target = WORK / f"target-{worker}"
+    target = TARGETS / f"target-{worker}"
     ws = WORK / f"validate-{worker}"
     t0 = time.time()
 
@@ -134,7 +134,7 @@ def prefetch(log=print) -> int:
     seen: set[str] = set()
     skipped: set[str] = set()
     ws = WORK / "prefetch"
-    env = cargo_env(WORK / "target-prefetch")
+    env = cargo_env(TARGETS / "target-prefetch")
     env.pop("CARGO_NET_OFFLINE")
     for p in sorted(TASKS.glob("*/task.json")):
         task = load_json(p)
@@ -166,3 +166,147 @@ def _finish(d: Path, task: dict, status: str, reason: str, t0: float, log_tail: 
         (d / "validate.log").write_text(log_tail, encoding="utf-8", newline="\n")
     save_json(d / "task.json", task)
     return task
+
+
+# --- cargo (DESIGN.md, "Real work on cargo") ----------------------------------------------------
+
+# The multi-module stratum, fixed in DESIGN.md before validation.
+CARGO_MULTI = {16632, 16927, 17126, 17135, 17208, 17238, 17298, 17333, 17335, 17388, 17806, 17826}
+CARGO_SUITE = "testsuite"
+
+
+def cargo_statement(issue: dict, test_patch: str) -> str:
+    """The linked issue as its author wrote it, then the acceptance tests as a diff."""
+    return (
+        f"# {issue['title']}\n\n"
+        f"{issue['body'].strip()}\n\n"
+        "---\n\n"
+        "Fix this issue in the Cargo repository.\n\n"
+        "When you finish, the acceptance tests below are applied to `tests/` and cargo's "
+        f"`{CARGO_SUITE}` is run: they must pass and no existing test may break. Anything you change "
+        "under `tests/` is discarded before that, but you may add the tests yourself to run them.\n\n"
+        "## Acceptance tests (diff against `tests/`)\n\n"
+        f"```diff\n{test_patch.rstrip()}\n```\n"
+    )
+
+
+def mine_cargo() -> list[str]:
+    """`fix-cargo-<PR>` for the 40 candidates of mining/cargo-prs.json (PRs that change a test .rs
+    file). Test patch: everything under tests/; gold patch: the rest."""
+    from .cargo_prs import FIXES
+    from .common import BENCH
+    repo = REPO.parent / "cargo"
+    prs = load_json(BENCH / "mining" / "cargo-prs.json")
+    made = []
+    for p in prs:
+        if not any(t.endswith(".rs") for t in p["tests"]):
+            continue
+        parent, merge = p["parent"], p["merge"]
+        # The first issue the PR names (the pool lists them sorted).
+        body = git("log", "-1", "--format=%B", merge, cwd=repo)
+        named = [int(x) for x in FIXES.findall(body) if int(x) in p["issues"]]
+        issue_no = named[0] if named else p["issues"][0]
+        issue = load_json(BENCH / "mining" / "cargo-issues" / f"{issue_no}.json")
+        gold = git("diff", "--binary", parent, merge, "--", ".", ":(exclude)tests", cwd=repo)
+        test = git("diff", "--binary", parent, merge, "--", "tests", cwd=repo)
+        tid = f"fix-cargo-{p['pr']}"
+        d = TASKS / tid
+        old = load_json(d / "task.json") if (d / "task.json").exists() else {}
+        files = git("diff", "--name-only", parent, merge, cwd=repo).split()
+        save_json(d / "task.json", {
+            **old,
+            "id": tid, "repo": "rust-lang/cargo", "project": "Cargo, the Rust package manager",
+            "commit": merge, "parent": parent, "date": p["date"],
+            "title": re.sub(r"\s*\(#\d+\)\s*$", "", p["title"]), "pr": p["pr"], "issue": issue_no,
+            "src_files": p["src"], "test_files": [f for f in files if f.startswith("tests/")],
+            "other_files": [f for f in files if not f.startswith("tests/") and f not in p["src"]],
+            "stratum": "multi" if p["pr"] in CARGO_MULTI else "single",
+            "test_bin": CARGO_SUITE,
+            "scip": f"scip-cargo-{parent[:10]}/index.scip",
+            "status": old.get("status", "candidate"),
+        })
+        (d / "gold.patch").write_text(gold, encoding="utf-8", newline="\n")
+        (d / "test.patch").write_text(test, encoding="utf-8", newline="\n")
+        (d / "statement.md").write_text(cargo_statement(issue, test), encoding="utf-8", newline="\n")
+        made.append(tid)
+    return made
+
+
+def cargo_test_modules(test_files: list[str]) -> list[str]:
+    """Libtest filters for the testsuite modules a PR's test files belong to:
+    `tests/testsuite/timings.rs` -> `timings::`, `tests/testsuite/cargo_add/foo/mod.rs` or a
+    snapshot under it (`.../foo/stderr.term.svg`, `.../foo/in/...`) -> `cargo_add::foo::`.
+    Files outside `tests/testsuite` (`tests/build-std`, a nightly-only suite) map to nothing."""
+    out = []
+    for f in test_files:
+        parts = f.split("/")
+        if parts[:2] != ["tests", "testsuite"] or len(parts) < 3:
+            continue
+        rest = parts[2:]
+        for i, x in enumerate(rest[:-1]):   # snapshot fixtures: cut at the in/ or out/ directory
+            if x in ("in", "out"):
+                rest = rest[:i] + ["_"]
+                break
+        name = rest[-1]
+        mods = rest[:-1] + ([name[:-3]] if name.endswith(".rs") and name not in ("mod.rs", "main.rs", "_") else [])
+        if mods and mods[0] not in ("support",):
+            flt = "::".join(mods) + "::"
+            if flt not in out:
+                out.append(flt)
+    return out
+
+
+def validate_cargo(tid: str, worker: int = 0, log=print) -> dict:
+    """F2P: tests of the touched modules that fail on parent + test patch (a build failure fails
+    them all) and pass in both gold runs. P2P: the touched modules' other tests that pass before
+    and in both gold runs. Full P2P: every test that passes both full gold runs, minus F2P.
+    Dropped only for no F2P, an F2P or P2P test that differs between the gold runs, or no
+    offline build."""
+    d = TASKS / tid
+    task = load_json(d / "task.json")
+    target = TARGETS / f"target-cargo-{worker}"
+    ws = WORK / f"validate-cargo-{worker}"
+    t0 = time.time()
+    make_workspace(task["parent"], ws, "cargo")
+    kill_agent_processes()
+    base = run_code([CARGO, "test", "--test", CARGO_SUITE, "--no-run", "--quiet"], cwd=ws,
+                    env=cargo_env(target), timeout=3600)
+    if base.returncode != 0:
+        return _finish(d, task, "error", "parent does not build (environment; try `prefetch`)", t0,
+                       log_tail=base.stderr.decode(errors="replace")[-4000:])
+    try:
+        apply_patch(ws, (d / "test.patch").read_text(encoding="utf-8"))
+    except RuntimeError as e:
+        return _finish(d, task, "invalid", f"test patch does not apply: {e}", t0)
+    mods = cargo_test_modules(task["test_files"])
+    if not mods:
+        return _finish(d, task, "invalid", "no testsuite module among the test files", t0)
+    before = run_suite(ws, target, filters=mods, test_bin=CARGO_SUITE, timeout=3600)
+    log(f"  {tid}: before {len(before.results)} tests ({'built' if before.built else 'no build'}), "
+        f"{before.seconds:.0f}s", flush=True)
+    apply_patch(ws, (d / "gold.patch").read_text(encoding="utf-8"))
+    runs = []
+    for i in range(2):
+        g = run_suite(ws, target, test_bin=CARGO_SUITE, timeout=4 * 3600)
+        if not g.built:
+            return _finish(d, task, "invalid", "gold state does not build", t0, log_tail=g.log_tail)
+        log(f"  {tid}: gold run {i + 1}: {len(g.passed())}/{len(g.results)} passed, {g.seconds:.0f}s", flush=True)
+        runs.append(g)
+    g1, g2 = runs
+    in_mods = lambda t: any(t.startswith(m) for m in mods)
+    stable = g1.passed() & g2.passed()
+    flaky = sorted(g1.passed() ^ g2.passed())
+    f2p = sorted(t for t in stable if in_mods(t) and before.results.get(t) != "ok")
+    p2p = sorted(t for t in stable if in_mods(t) and before.results.get(t) == "ok")
+    full = sorted(stable - set(f2p))
+    local_flaky = [t for t in flaky if in_mods(t)]
+    save_json(d / "tests.json", {"filters": mods, "fail_to_pass": f2p, "pass_to_pass": p2p,
+                                 "full_pass_to_pass": full, "flaky": flaky,
+                                 "gold_failed": sorted(t for t, s in g1.results.items() if s == "FAILED"),
+                                 "seconds": {"before": round(before.seconds), "gold": [round(g.seconds) for g in runs]}})
+    task["n_f2p"], task["n_p2p"], task["n_full_p2p"] = len(f2p), len(p2p), len(full)
+    if local_flaky:
+        return _finish(d, task, "invalid", f"flaky: {', '.join(local_flaky[:5])}", t0)
+    if not f2p:
+        return _finish(d, task, "invalid", "no fail-to-pass test", t0)
+    return _finish(d, task, "valid", "", t0)

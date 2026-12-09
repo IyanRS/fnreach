@@ -1,0 +1,54 @@
+diff --git a/crates/cargo-test-support/src/lib.rs b/crates/cargo-test-support/src/lib.rs
+index 7ec99de19..55d345dc2 100644
+--- a/crates/cargo-test-support/src/lib.rs
++++ b/crates/cargo-test-support/src/lib.rs
+@@ -1439,6 +1439,7 @@ pub trait TestEnvCommandExt: Sized {
+             .env("CARGO_INCREMENTAL", "0")
+             // Don't read the system git config which is out of our control.
+             .env("GIT_CONFIG_NOSYSTEM", "1")
++            .env_remove("CI")
+             .env_remove("__CARGO_DEFAULT_LIB_METADATA")
+             .env_remove("ALL_PROXY")
+             .env_remove("EMAIL")
+diff --git a/src/cargo/core/profiles.rs b/src/cargo/core/profiles.rs
+index ad289f8c6..5182f02d9 100644
+--- a/src/cargo/core/profiles.rs
++++ b/src/cargo/core/profiles.rs
+@@ -31,6 +31,7 @@ use crate::util::interning::InternedString;
+ use crate::util::toml::validate_profile;
+ use crate::util::{CargoResult, GlobalContext, closest_msg, context};
+ use anyhow::{Context as _, bail};
++use cargo_util::is_ci;
+ use cargo_util_schemas::manifest::TomlTrimPaths;
+ use cargo_util_schemas::manifest::TomlTrimPathsValue;
+ use cargo_util_schemas::manifest::{
+@@ -72,7 +73,10 @@ impl Profiles {
+         let gctx = ws.gctx();
+         let incremental = match gctx.get_env_os("CARGO_INCREMENTAL") {
+             Some(v) => Some(v == "1"),
+-            None => gctx.build_config()?.incremental,
++            None => gctx
++                .build_config()?
++                .incremental
++                .or_else(|| is_ci().then_some(false)),
+         };
+         let mut profiles = merge_config_profiles(ws, requested_profile)?;
+         let rustc_host = ws.gctx().load_global_rustc(Some(ws))?.host;
+diff --git a/src/doc/src/reference/config.md b/src/doc/src/reference/config.md
+index 2a2f94376..a6389adc0 100644
+--- a/src/doc/src/reference/config.md
++++ b/src/doc/src/reference/config.md
+@@ -641,9 +641,10 @@ Additional flags may also be passed with the [`cargo rustdoc`] command.
+ * Default: from profile
+ * Environment: `CARGO_BUILD_INCREMENTAL` or `CARGO_INCREMENTAL`
+ 
+-Whether or not to perform [incremental compilation]. The default if not set is
+-to use the value from the [profile](profiles.md#incremental). Otherwise this overrides the setting of
+-all profiles.
++Whether or not to perform [incremental compilation].
++
++In environments with `CI` set, the default if not set is `CARGO_BUILD_INCREMENTAL=false`.
++Otherwise, the default is to use the value from the [profile](profiles.md#incremental).
+ 
+ The `CARGO_INCREMENTAL` environment variable can be set to `1` to force enable
+ incremental compilation for all profiles, or `0` to disable it. This env var

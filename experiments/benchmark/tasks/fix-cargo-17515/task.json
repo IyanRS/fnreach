@@ -1,0 +1,22 @@
+{
+  "id": "fix-cargo-17515",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "4575705a1c78dab1fc3ba1e0b98bfefe6d329d38",
+  "parent": "694054f34bcb04025b16d0eaf075038c0e58a15d",
+  "date": "2026-09-25",
+  "title": "fix(diag): Don't report unused normal deps when static libs are skipped",
+  "pr": 17515,
+  "issue": 17501,
+  "src_files": [
+    "src/compiler/unused_deps.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/lints/unused_dependencies.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-694054f3/index.scip",
+  "status": "candidate"
+}

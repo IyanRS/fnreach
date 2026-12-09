@@ -1,0 +1,22 @@
+{
+  "id": "fix-cargo-17562",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "9d5a15d175a3073a185cb344fa476ab81cf82554",
+  "parent": "58e1dfdd157a7b58956f3112a886b16fcb36cdec",
+  "date": "2026-10-12",
+  "title": "Bypass rustup proxy when RUSTUP_TOOLCHAIN is an absolute path",
+  "pr": 17562,
+  "issue": 17496,
+  "src_files": [
+    "src/context/mod.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/rustup.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-58e1dfdd/index.scip",
+  "status": "candidate"
+}

@@ -1,0 +1,33 @@
+{
+  "id": "fix-cargo-17333",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "691958b6752375148c5603eb20bd98f13be5fde8",
+  "parent": "0632810e88377a44342fe044f6c55f1207f94498",
+  "date": "2026-08-13",
+  "title": "fix(update)!: Remove unstable `--breaking`",
+  "pr": 17333,
+  "issue": 14259,
+  "src_files": [
+    "src/bin/cargo/commands/update.rs",
+    "src/ops/cargo_update.rs",
+    "src/ops/mod.rs",
+    "src/workspace/editor/mod.rs",
+    "src/workspace/editor/upgrade.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/cargo_update/help/stdout.term.svg",
+    "tests/testsuite/update.rs"
+  ],
+  "other_files": [
+    "doc/book/src/commands/cargo-update.md",
+    "doc/book/src/reference/unstable.md",
+    "doc/man/cargo-update.md",
+    "doc/man/generated_txt/cargo-update.txt",
+    "etc/man/cargo-update.1"
+  ],
+  "stratum": "multi",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-0632810e88/index.scip",
+  "status": "candidate"
+}

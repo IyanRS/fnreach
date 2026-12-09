@@ -1,0 +1,22 @@
+{
+  "id": "fix-cargo-17527",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "8d91d31c70c6c32b60e5e55562a022ec51b857ff",
+  "parent": "a198e728660b64c5e9ecb894b53a6c3b18d73236",
+  "date": "2026-10-08",
+  "title": "fix(job): Allow explicit child process breakaway on Windows",
+  "pr": 17527,
+  "issue": 4841,
+  "src_files": [
+    "src/util/job.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/run.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-a198e72866/index.scip",
+  "status": "candidate"
+}

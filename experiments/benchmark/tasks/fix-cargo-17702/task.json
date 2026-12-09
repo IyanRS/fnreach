@@ -1,0 +1,22 @@
+{
+  "id": "fix-cargo-17702",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "7548a1caf165d2a8e7cfb2c924a3487657934162",
+  "parent": "88c49cfe76798666d8b5fa3742419d6479da80a8",
+  "date": "2026-11-09",
+  "title": "fix(doc): do not suggest cargo fix for rustdoc warnings",
+  "pr": 17702,
+  "issue": 12277,
+  "src_files": [
+    "src/compiler/job_queue/mod.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/doc.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-88c49cfe/index.scip",
+  "status": "candidate"
+}

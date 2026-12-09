@@ -1,0 +1,102 @@
+diff --git a/src/util/frontmatter.rs b/src/util/frontmatter.rs
+index 3feeb105c..c95f4796c 100644
+--- a/src/util/frontmatter.rs
++++ b/src/util/frontmatter.rs
+@@ -38,6 +38,13 @@ impl<'s> ScriptSource<'s> {
+ 
+         let mut input = winnow::stream::LocatingSlice::new(raw);
+ 
++        // rustc strips a byte order mark before looking for a shebang or frontmatter
++        const BOM: &str = "\u{feff}";
++        if input.as_ref().starts_with(BOM) {
++            let _ = input.next_slice(BOM.len());
++            source.content = input.current_token_start()..content_end;
++        }
++
+         if let Some(shebang_end) = strip_shebang(input.as_ref()) {
+             let shebang_start = input.current_token_start();
+             let _ = input.next_slice(shebang_end);
+@@ -431,6 +438,45 @@ content: "fn main() {}\n"
+         );
+     }
+ 
++    #[test]
++    fn split_bom() {
++        assert_source(
++            "\u{feff}---
++[dependencies]
++time=\"0.1.25\"
++---
++fn main() {}
++",
++            str![[r#"
++shebang: None
++info: None
++frontmatter: "[dependencies]\ntime=\"0.1.25\"\n"
++content: "fn main() {}\n"
++
++"#]],
++        );
++    }
++
++    #[test]
++    fn split_bom_shebang() {
++        assert_source(
++            "\u{feff}#!/usr/bin/env cargo
++---
++[dependencies]
++time=\"0.1.25\"
++---
++fn main() {}
++",
++            str![[r##"
++shebang: "#!/usr/bin/env cargo\n"
++info: None
++frontmatter: "[dependencies]\ntime=\"0.1.25\"\n"
++content: "fn main() {}\n"
++
++"##]],
++        );
++    }
++
+     #[test]
+     fn split_dependencies() {
+         assert_source(
+diff --git a/src/workspace/editor/manifest.rs b/src/workspace/editor/manifest.rs
+index 9037d8958..85d0294f0 100644
+--- a/src/workspace/editor/manifest.rs
++++ b/src/workspace/editor/manifest.rs
+@@ -279,7 +279,8 @@ impl LocalManifest {
+                 embedded = Some(Embedded::after(shebang));
+                 data = String::new();
+             } else {
+-                embedded = Some(Embedded::start());
++                // Insert after a byte order mark, if any
++                embedded = Some(Embedded::start(source.content_span().start));
+                 data = String::new();
+             }
+         }
+@@ -303,7 +304,11 @@ impl LocalManifest {
+                 let fence = "---\n";
+                 let prefix = &self.raw[0..*start];
+                 let suffix = &self.raw[*start..];
+-                let empty_line = if prefix.is_empty() { "\n" } else { "" };
++                let empty_line = if prefix.trim_start_matches('\u{feff}').is_empty() {
++                    "\n"
++                } else {
++                    ""
++                };
+                 format!("{prefix}{fence}{manifest}{fence}{empty_line}{suffix}")
+             }
+             Some(Embedded::Explicit(span)) => {
+@@ -610,8 +615,8 @@ pub enum Embedded {
+ }
+ 
+ impl Embedded {
+-    fn start() -> Self {
+-        Self::Implicit(0)
++    fn start(start: usize) -> Self {
++        Self::Implicit(start)
+     }
+ 
+     fn after(after: std::ops::Range<usize>) -> Self {

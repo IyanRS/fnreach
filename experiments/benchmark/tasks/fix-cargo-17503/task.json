@@ -1,0 +1,25 @@
+{
+  "id": "fix-cargo-17503",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "4416a6628e4db15c062bcd4d30889ce70c963916",
+  "parent": "3d7cf6e937d6127d0f49881bf689c560b36d35c4",
+  "date": "2026-09-25",
+  "title": "fix(compilation): Preventing OUT_DIR env var from leaking into cargo run after build.rs run",
+  "pr": 17503,
+  "issue": 17456,
+  "src_files": [
+    "src/compiler/compilation.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/run.rs",
+    "tests/testsuite/test.rs"
+  ],
+  "other_files": [
+    "doc/book/src/reference/environment-variables.md"
+  ],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-3d7cf6e9/index.scip",
+  "status": "candidate"
+}

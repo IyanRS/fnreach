@@ -1,0 +1,10 @@
+{
+ "number": 17755,
+ "title": "Description for `cargo::default` is not correct in The Cargo Book",
+ "body": "### Problem\n\nThe description for the `cargo::default` lint group in [_The Cargo Book_](https://doc.rust-lang.org/nightly/cargo/reference/lints.html) is:\n\n> all lints that are on by default (correctness, suspicious, style, complexity, perf)\n\nHowever there are no lint groups called `complexity` or `perf`.\n\n### Steps\n\nAccess the website: https://doc.rust-lang.org/nightly/cargo/reference/lints.html\n\n### Possible Solution(s)\n\nChange the description to:\n\n> all lints that are on by default (correctness, suspicious, style)",
+ "labels": [
+  "C-bug",
+  "S-triage"
+ ],
+ "is_pr": false
+}

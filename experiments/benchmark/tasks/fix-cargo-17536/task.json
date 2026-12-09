@@ -1,0 +1,23 @@
+{
+  "id": "fix-cargo-17536",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "f3865b2a4d1acc5276f6b3c67d0e057f4dab3928",
+  "parent": "0c38e943f4640efe8ade36f1034fdd8d87c26dcb",
+  "date": "2026-09-29",
+  "title": "fix(config): Proper dotted tuple support with legacy fallback",
+  "pr": 17536,
+  "issue": 15901,
+  "src_files": [
+    "src/context/key.rs",
+    "src/context/target.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/config.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-0c38e943f4/index.scip",
+  "status": "candidate"
+}

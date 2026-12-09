@@ -1,0 +1,116 @@
+diff --git a/src/compiler/fingerprint/mod.rs b/src/compiler/fingerprint/mod.rs
+index 7a8e701bf..1084b628c 100644
+--- a/src/compiler/fingerprint/mod.rs
++++ b/src/compiler/fingerprint/mod.rs
+@@ -79,7 +79,7 @@
+ //! `__CARGO_DEFAULT_LIB_METADATA`[^4]         |             | ✓                        | ✓
+ //! `__CARGO_RUSTC_BOOTSTRAP_WS_REMAP`[^2]     | ✓           |                          |
+ //! `package_id`                               |             | ✓                        | ✓
+-//! Target src path relative to ws             | ✓           |                          |
++//! Target src path relative to ws[^9]         | ✓           |                          |
+ //! Target flags (test/bench/for_host/edition) | ✓           |                          |
+ //! -C incremental=… flag                      | ✓           |                          |
+ //! mtime of sources                           | ✓[^3]       |                          |
+@@ -111,6 +111,9 @@
+ //!
+ //! [^8]: including `-Cextra-filename`
+ //!
++//! [^9]: Absolute source paths, for example registry deps,
++//!       are hashed after remapping when `trim-paths` is enabled.
++//!
+ //! When deciding what should go in the Metadata vs the Fingerprint, consider
+ //! that some files (like dylibs) do not have a hash in their filename. Thus,
+ //! if a value changes, only the fingerprint will detect the change (consider,
+@@ -395,6 +398,7 @@ use std::time::SystemTime;
+ use anyhow::Context as _;
+ use anyhow::format_err;
+ use cargo_util::paths;
++use cargo_util_schemas::manifest::TomlTrimPaths;
+ use filetime::FileTime;
+ use serde::de;
+ use serde::ser;
+@@ -1709,13 +1713,35 @@ fn calculate_normal(
+     let mut declared_features = unit.pkg.summary().features().keys().collect::<Vec<_>>();
+     declared_features.sort(); // to avoid useless rebuild if the user orders it's features
+     // differently
++
++    let src_path = {
++        // Note that .0 is hashed here, not .1 which is the cwd. That doesn't
++        // actually affect the output artifact so there's no need to hash it.
++        let src_path = path_args(build_runner.bcx.ws, unit).0;
++
++        // Some CI has random CI path for different runs.
++        // By tracking remapped paths, we avoid rebuilds when `CARGO_HOME` moves.
++        // See rust-lang/cargo#10915
++        let should_remap = match unit.profile.trim_paths {
++            TomlTrimPaths::None => false,
++            TomlTrimPaths::Object | TomlTrimPaths::All => true,
++        };
++
++        if should_remap
++            && src_path.is_absolute()
++            && let Some(remapped) = super::trim_paths::remap_path(build_runner, unit, &src_path)
++        {
++            remapped
++        } else {
++            src_path
++        }
++    };
++
+     Ok(Fingerprint {
+         rustc: util::hash_u64(&build_runner.bcx.rustc().verbose_version),
+         target: util::hash_u64(&unit.target),
+         profile: profile_hash,
+-        // Note that .0 is hashed here, not .1 which is the cwd. That doesn't
+-        // actually affect the output artifact so there's no need to hash it.
+-        path: util::hash_u64(path_args(build_runner.bcx.ws, unit).0),
++        path: util::hash_u64(src_path),
+         features: format!("{:?}", unit.features),
+         declared_features: format!("{declared_features:?}"),
+         deps,
+diff --git a/src/compiler/trim_paths.rs b/src/compiler/trim_paths.rs
+index e48f71522..9c17fa1c8 100644
+--- a/src/compiler/trim_paths.rs
++++ b/src/compiler/trim_paths.rs
+@@ -102,15 +102,32 @@ pub(crate) fn trim_paths_args(
+ ///
+ /// [RFC 3127]: https://rust-lang.github.io/rfcs/3127-trim-paths.html
+ pub(crate) fn trim_paths_remap(build_runner: &BuildRunner<'_, '_>, unit: &Unit) -> Vec<OsString> {
+-    let mut remaps = Vec::with_capacity(4);
+-    remaps.extend(
+-        package_remap(build_runner, unit)
+-            .into_iter()
+-            .map(join_remap),
+-    );
+-    remaps.push(join_remap(build_dir_remap(build_runner)));
+-    remaps.push(join_remap(sysroot_remap(build_runner, unit)));
+-    remaps
++    remap_pairs(build_runner, unit).map(join_remap).collect()
++}
++
++/// Remaps `path` the same way rustc does with [`trim_paths_remap`] rules,
++/// like the last takes precedence.
++///
++/// `None` if no rule matches.
++pub(crate) fn remap_path(
++    build_runner: &BuildRunner<'_, '_>,
++    unit: &Unit,
++    path: &Path,
++) -> Option<PathBuf> {
++    remap_pairs(build_runner, unit)
++        .filter_map(|(from, to)| {
++            let rest = path.strip_prefix(&from).ok()?;
++            Some(Path::new(&to).join(rest))
++        })
++        .last()
++}
++
++/// Like [`trim_paths_remap`] but yields `(from, to)` pairs.
++fn remap_pairs(build_runner: &BuildRunner<'_, '_>, unit: &Unit) -> impl Iterator<Item = RemapPair> {
++    package_remap(build_runner, unit).into_iter().chain([
++        build_dir_remap(build_runner),
++        sysroot_remap(build_runner, unit),
++    ])
+ }
+ 
+ fn join_remap((from, to): RemapPair) -> OsString {

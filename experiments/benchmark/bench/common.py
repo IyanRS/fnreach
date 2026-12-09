@@ -27,6 +27,7 @@ CARGO_HOME_BIN = (Path(shutil.which("cargo")).parent if os.name != "nt" and shut
 CARGO = shutil.which("cargo") or str(CARGO_HOME_BIN / ("cargo.exe" if os.name == "nt" else "cargo"))
 GIT_USR_BIN = next((p for p in [Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "usr" / "bin"]
                     if os.name == "nt" and (p / "sh.exe").exists()), None)
+GIT_CMD = GIT_USR_BIN.parent.parent / "cmd" if GIT_USR_BIN and (GIT_USR_BIN.parent.parent / "cmd" / "git.exe").exists() else None
 
 
 def sh(args: list[str], cwd: Path | None = None, env: dict | None = None, timeout: float | None = None,
@@ -52,6 +53,10 @@ if WIN_AGENT:
     FXMAP = Path(os.environ.get("BENCH_FXMAP") or AGENT_ROOT / "bin" / "fxmap.exe")
     AGENT_CARGO_HOME = AGENT_CARGO_HOME or str(AGENT_ROOT / "cargo")
 AGENT_CARGO = AGENT_ROOT / "toolchain" / "bin" / "cargo.exe"   # a plain toolchain copy, no rustup
+# Cargo target dirs (builds, and cargo's own test projects under target/tmp) take tens of GB:
+# BENCH_TARGET_ROOT puts them elsewhere, e.g. on another disk. The agent account needs modify
+# rights there (winagent/README.md).
+TARGETS = Path(os.environ["BENCH_TARGET_ROOT"]) if os.environ.get("BENCH_TARGET_ROOT") else WORK
 
 
 def run_code(args: list[str], cwd: Path, env: dict, timeout: float, input: bytes | None = None
@@ -64,7 +69,7 @@ def run_code(args: list[str], cwd: Path, env: dict, timeout: float, input: bytes
         from .winrun import run_as
         if args and str(args[0]) == CARGO:   # the agent cannot read the signed-in user's toolchain
             args = [str(AGENT_CARGO), *args[1:]]
-        return run_as(args, cwd, env if env is not None else cargo_env(WORK / "target-misc"), timeout,
+        return run_as(args, cwd, env if env is not None else cargo_env(TARGETS / "target-misc"), timeout,
                       input=input)
     if not RUN_AS:
         if os.name == "nt":   # keep the desktop responsive while builds and tests run
@@ -112,6 +117,10 @@ def cargo_env(target_dir: Path) -> dict:
             rf"{sysroot}\System32\WindowsPowerShell\v1.0"]
     else:
         path = [str(CARGO_HOME_BIN), "/usr/local/bin", "/usr/bin", "/bin"]
+    # cargo's tests check for a `git` executable (without one every git-related test's output gets
+    # a warning); just's environment stays as it was. cargo's target dirs are named target-cargo-*.
+    if GIT_CMD and "cargo" in target_dir.name:
+        path.insert(2 if GIT_USR_BIN else 1, str(GIT_CMD))
     env["PATH"] = os.pathsep.join(path)
     if WIN_AGENT:   # nothing may point into the signed-in user's profile
         home = AGENT_ROOT / "home"
@@ -166,10 +175,15 @@ def make_index(repo: str, commit: str, name: str) -> Path:
     ws = make_workspace(commit, WORK / name, repo)
     ra = AGENT_CARGO.parent / "rust-analyzer.exe" if WIN_AGENT else Path(shutil.which("rust-analyzer") or "rust-analyzer")
     r = run_code([str(ra), "scip", ".", "--output", "index.scip", "--num-threads", "2"],
-                 cwd=ws, env=cargo_env(WORK / f"target-{name}"), timeout=3600)
+                 cwd=ws, env=cargo_env(TARGETS / f"target-{name}"), timeout=3600)
     out = ws / "index.scip"
     if r.returncode != 0 or not out.exists():
         raise RuntimeError(f"rust-analyzer scip failed ({r.returncode}): " + r.stderr.decode(errors="replace")[-3000:])
+    # Keep only the index: the source copy and the build scripts' output are not needed again.
+    for x in ws.iterdir():
+        if x != out:
+            shutil.rmtree(x, ignore_errors=True) if x.is_dir() else x.unlink(missing_ok=True)
+    shutil.rmtree(TARGETS / f"target-{name}", ignore_errors=True)
     return out
 
 
@@ -205,18 +219,19 @@ class SuiteResult:
 
 
 def run_suite(ws: Path, target_dir: Path, timeout: float = 1800, filters: list[str] | None = None,
-              exact: bool = False) -> SuiteResult:
-    """`cargo test --test integration`, parsed per test. A build failure counts every test as failed.
+              exact: bool = False, test_bin: str = "integration") -> SuiteResult:
+    """`cargo test --test <test_bin>` (`integration` for just, `testsuite` for cargo), parsed per
+    test. A build failure counts every test as failed.
 
     `filters` are libtest name filters (substring, or full names with `exact`)."""
     import time
     env = cargo_env(target_dir)
     t0 = time.time()
-    b = run_code([CARGO, "test", "--test", "integration", "--no-run", "--quiet"], cwd=ws, env=env, timeout=timeout)
+    b = run_code([CARGO, "test", "--test", test_bin, "--no-run", "--quiet"], cwd=ws, env=env, timeout=timeout)
     if b.returncode != 0:
         return SuiteResult(False, {}, time.time() - t0, b.stderr.decode(errors="replace")[-4000:])
     # no --quiet here: libtest would print dots instead of one line per test
-    args = [CARGO, "test", "--test", "integration", "--"]
+    args = [CARGO, "test", "--test", test_bin, "--"]
     if filters:
         args += filters + (["--exact"] if exact else [])
     p = run_code(args, cwd=ws, env=env, timeout=timeout)

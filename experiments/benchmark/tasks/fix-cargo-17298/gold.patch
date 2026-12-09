@@ -1,0 +1,453 @@
+diff --git a/crates/xtask-lint-docs/src/main.rs b/crates/xtask-lint-docs/src/main.rs
+index b2265a24a..a7ce7daf8 100644
+--- a/crates/xtask-lint-docs/src/main.rs
++++ b/crates/xtask-lint-docs/src/main.rs
+@@ -45,11 +45,7 @@ fn main() -> anyhow::Result<()> {
+ >
+ > See [the lints section in the Manifest Format
+ > chapter](manifest.md#the-lints-section) to configure lint levels for tools
+-> such as `rustc` or `clippy`.
+-
+-> [!WARNING]
+-> [Cargo's linting system is unstable](unstable.md#lintscargo) and can only be used on nightly
+-> toolchains."
++> such as `rustc` or `clippy`."
+     )?;
+     writeln!(buf)?;
+ 
+diff --git a/doc/book/src/guide/build-performance.md b/doc/book/src/guide/build-performance.md
+index 1b4f322d4..e314bcc01 100644
+--- a/doc/book/src/guide/build-performance.md
++++ b/doc/book/src/guide/build-performance.md
+@@ -151,16 +151,11 @@ Trade-offs:
+ 
+ ### Removing unused dependencies
+ 
+-Recommendation: periodically review unused dependencies for removal using:
+-```console
+-$ cargo +nightly check -Zcargo-lints --workspace --all-targets
+-```
+-This may have false positives from:
+-- when a dependency's use is dynamically controlled by a `build.rs` or `RUSTFLAGS`
++The [`cargo::unused_dependencies`](../reference/lints.md#unused_dependencies) will identify most unused dependencies with few false positives.
+ 
+-Also, periodically review hidden [`cargo::unused_dependencies`] results:
++For everything else, periodically review hidden [`cargo::unused_dependencies`] results:
+ ```console
+-$ CARGO_LOG=cargo::diagnostics::rules::unused_dependencies=debug cargo +nightly check -Zcargo-lints --workspace --all-targets
++$ CARGO_LOG=cargo::diagnostics::rules::unused_dependencies=debug cargo check --workspace --all-targets
+ ```
+ This will show potential unused dependencies for
+ - registry and git dependencies
+@@ -174,10 +169,8 @@ it can be easy to miss that a dependency is no longer used and can be removed.
+ 
+ Trade-offs:
+ - ✅ Faster full build and link times
+-- ❌ **Requires using nightly Rust and an [unstable Cargo feature][cargo-lints] when reviewing unused dependencies**
+ - ❌ It takes effort to identify unused dependencies from among the false positives
+ 
+-[cargo-lints]: ../reference/unstable.md#lintscargo
+ [`cargo::unused_dependencies`]: ../reference/lints.md#unused_dependencies
+ [`package.rust-version`]: ../reference/rust-version.md
+ 
+diff --git a/doc/book/src/reference/lints.md b/doc/book/src/reference/lints.md
+index 6ad0b9381..103db3b76 100644
+--- a/doc/book/src/reference/lints.md
++++ b/doc/book/src/reference/lints.md
+@@ -7,10 +7,6 @@
+ > chapter](manifest.md#the-lints-section) to configure lint levels for tools
+ > such as `rustc` or `clippy`.
+ 
+-> [!WARNING]
+-> [Cargo's linting system is unstable](unstable.md#lintscargo) and can only be used on nightly
+-> toolchains.
+-
+ 
+ 
+ | Group                | Description                                                                         | Default level |
+diff --git a/doc/book/src/reference/unstable.md b/doc/book/src/reference/unstable.md
+index 196ab8d85..2a74a601a 100644
+--- a/doc/book/src/reference/unstable.md
++++ b/doc/book/src/reference/unstable.md
+@@ -114,7 +114,6 @@ Each new feature described below should explain how to use it.
+     * [per-package-target](#per-package-target) --- Sets the `--target` to use for each individual package.
+     * [artifact dependencies](#artifact-dependencies) --- Allow build artifacts to be included into other build artifacts and build them for different targets.
+     * [Profile `trim-paths` option](#profile-trim-paths-option) --- Control the sanitization of file paths in build outputs.
+-    * [`[lints.cargo]`](#lintscargo) --- Allows configuring lints for Cargo.
+     * [path bases](#path-bases) --- Named base directories for path dependencies.
+     * [`unstable-editions`](#unstable-editions) --- Allows use of editions that are not yet stable.
+ * Information and metadata
+@@ -1758,27 +1757,6 @@ panic = "immediate-abort"
+ 
+ Use fine grain locking instead of locking the entire build cache.
+ 
+-## `[lints.cargo]`
+-
+-* Tracking Issue: [#12235](https://github.com/rust-lang/cargo/issues/12235)
+-
+-A new `lints` tool table for `cargo` that can be used to configure lints emitted
+-by `cargo` itself when `-Zcargo-lints` is used
+-```toml
+-[lints.cargo]
+-implicit-features = "warn"
+-```
+-
+-This will work with
+-[RFC 2906 `workspace-deduplicate`](https://rust-lang.github.io/rfcs/2906-cargo-workspace-deduplicate.html):
+-```toml
+-[workspace.lints.cargo]
+-implicit-features = "warn"
+-
+-[lints]
+-workspace = true
+-```
+-
+ ## Path Bases
+ 
+ * Tracking Issue: [#14355](https://github.com/rust-lang/cargo/issues/14355)
+@@ -2482,3 +2460,9 @@ See <https://github.com/rust-lang/cargo/pull/17333> fopr the reason for its remo
+ ## build-dir-new-layout
+ 
+ The new build-dir filesystem layout was stabilized in the 1.100.0 release.
++
++## `[lints.cargo]`
++
++Cargo's linting system and the `[lints.cargo]` table have been stabilized in Rust 1.100.
++See the [lints chapter](lints.md) and [the lints section](manifest.md#the-lints-section)
++for information about configuring Cargo lints.
+diff --git a/src/compiler/job_queue/mod.rs b/src/compiler/job_queue/mod.rs
+index 24560da47..93feb98fe 100644
+--- a/src/compiler/job_queue/mod.rs
++++ b/src/compiler/job_queue/mod.rs
+@@ -841,15 +841,13 @@ impl<'gctx> DrainState<'gctx> {
+         }
+         self.progress.clear();
+ 
+-        if build_runner.bcx.gctx.cli_unstable().cargo_lints {
+-            let mut global_stats = GlobalDiagnosticStats::new();
+-            drop(unused_dependencies::lint_build_results(
+-                build_runner,
+-                &mut global_stats,
+-            ));
+-            errors.count += global_stats.error_count();
+-            build_runner.compilation.lint_warning_count += global_stats.lint_warning_count();
+-        }
++        let mut global_stats = GlobalDiagnosticStats::new();
++        drop(unused_dependencies::lint_build_results(
++            build_runner,
++            &mut global_stats,
++        ));
++        errors.count += global_stats.error_count();
++        build_runner.compilation.lint_warning_count += global_stats.lint_warning_count();
+ 
+         let profile_name = build_runner.bcx.build_config.requested_profile;
+         // NOTE: this may be a bit inaccurate, since this may not display the
+diff --git a/src/compiler/mod.rs b/src/compiler/mod.rs
+index e655eacd7..0fd0fcf0c 100644
+--- a/src/compiler/mod.rs
++++ b/src/compiler/mod.rs
+@@ -881,11 +881,9 @@ fn prepare_rustc(build_runner: &BuildRunner<'_, '_>, unit: &Unit) -> CargoResult
+         base.env("CARGO_TARGET_TMPDIR", tmp.display().to_string());
+     }
+ 
+-    if build_runner.bcx.gctx.cli_unstable().cargo_lints {
+-        // Added last to reduce the risk of RUSTFLAGS or `[lints]` from interfering with
+-        // `unused_dependencies` tracking
+-        base.arg("--force-warn=unused_crate_dependencies");
+-    }
++    // Added last to reduce the risk of RUSTFLAGS or `[lints]` from interfering with
++    // `unused_dependencies` tracking
++    base.arg("--force-warn=unused_crate_dependencies");
+ 
+     Ok(base)
+ }
+@@ -1273,10 +1271,9 @@ fn add_error_format_and_color(build_runner: &BuildRunner<'_, '_>, cmd: &mut Proc
+ 
+     cmd.arg("--error-format=json");
+ 
+-    let mut json = String::from("--json=diagnostic-rendered-ansi,artifacts,future-incompat");
+-    if build_runner.bcx.gctx.cli_unstable().cargo_lints {
+-        json.push_str(",unused-externs-silent");
+-    }
++    let mut json = String::from(
++        "--json=diagnostic-rendered-ansi,artifacts,future-incompat,unused-externs-silent",
++    );
+     if let MessageFormat::Short | MessageFormat::Json { short: true, .. } =
+         build_runner.bcx.build_config.message_format
+     {
+diff --git a/src/diagnostics/passes.rs b/src/diagnostics/passes.rs
+index 11fadc3ad..696cf4174 100644
+--- a/src/diagnostics/passes.rs
++++ b/src/diagnostics/passes.rs
+@@ -153,19 +153,17 @@ fn emit_parse_pkg_diagnostics(
+                 rule(workspace, manifest, &path, &mut pkg_stats, workspace.gctx())?;
+             }
+             ParsePassRule::LintManifest { rule, lint } => {
+-                if workspace.gctx().cli_unstable().cargo_lints {
+-                    let manifest: ManifestFor<'_> = pkg.into();
+-                    let level = manifest.lint_level(&cargo_lints, lint, workspace.gctx());
+-                    if level.level != LintLevel::Allow {
+-                        rule(
+-                            workspace,
+-                            manifest,
+-                            &path,
+-                            level,
+-                            &mut pkg_stats,
+-                            workspace.gctx(),
+-                        )?;
+-                    }
++                let manifest: ManifestFor<'_> = pkg.into();
++                let level = manifest.lint_level(&cargo_lints, lint, workspace.gctx());
++                if level.level != LintLevel::Allow {
++                    rule(
++                        workspace,
++                        manifest,
++                        &path,
++                        level,
++                        &mut pkg_stats,
++                        workspace.gctx(),
++                    )?;
+                 }
+             }
+             ParsePassRule::DiagnosticWorkspace { .. } | ParsePassRule::LintWorkspace { .. } => {}
+@@ -173,24 +171,22 @@ fn emit_parse_pkg_diagnostics(
+                 rule(workspace, pkg, &path, &mut pkg_stats, workspace.gctx())?;
+             }
+             ParsePassRule::LintPackage { rule, lint } => {
+-                if workspace.gctx().cli_unstable().cargo_lints {
+-                    let level = lint.level(
+-                        &cargo_lints,
+-                        pkg.rust_version(),
+-                        pkg.manifest().unstable_features(),
+-                        workspace.gctx(),
+-                    );
++                let level = lint.level(
++                    &cargo_lints,
++                    pkg.rust_version(),
++                    pkg.manifest().unstable_features(),
++                    workspace.gctx(),
++                );
+ 
+-                    if level.level != LintLevel::Allow {
+-                        rule(
+-                            workspace,
+-                            pkg,
+-                            &path,
+-                            level,
+-                            &mut pkg_stats,
+-                            workspace.gctx(),
+-                        )?;
+-                    }
++                if level.level != LintLevel::Allow {
++                    rule(
++                        workspace,
++                        pkg,
++                        &path,
++                        level,
++                        &mut pkg_stats,
++                        workspace.gctx(),
++                    )?;
+                 }
+             }
+         }
+@@ -242,19 +238,17 @@ fn emit_parse_ws_diagnostics(
+                 )?;
+             }
+             ParsePassRule::LintManifest { rule, lint } => {
+-                if workspace.gctx().cli_unstable().cargo_lints {
+-                    let manifest: ManifestFor<'_> = (workspace, workspace.root_maybe()).into();
+-                    let level = manifest.lint_level(&cargo_lints, lint, workspace.gctx());
+-                    if level.level != LintLevel::Allow {
+-                        rule(
+-                            workspace,
+-                            manifest,
+-                            workspace.root_manifest(),
+-                            level,
+-                            &mut pkg_stats,
+-                            workspace.gctx(),
+-                        )?;
+-                    }
++                let manifest: ManifestFor<'_> = (workspace, workspace.root_maybe()).into();
++                let level = manifest.lint_level(&cargo_lints, lint, workspace.gctx());
++                if level.level != LintLevel::Allow {
++                    rule(
++                        workspace,
++                        manifest,
++                        workspace.root_manifest(),
++                        level,
++                        &mut pkg_stats,
++                        workspace.gctx(),
++                    )?;
+                 }
+             }
+             ParsePassRule::DiagnosticWorkspace { rule } => {
+@@ -267,23 +261,21 @@ fn emit_parse_ws_diagnostics(
+                 )?;
+             }
+             ParsePassRule::LintWorkspace { rule, lint } => {
+-                if workspace.gctx().cli_unstable().cargo_lints {
+-                    let level = lint.level(
+-                        &cargo_lints,
+-                        workspace.lowest_rust_version(),
+-                        workspace.root_maybe().unstable_features(),
++                let level = lint.level(
++                    &cargo_lints,
++                    workspace.lowest_rust_version(),
++                    workspace.root_maybe().unstable_features(),
++                    workspace.gctx(),
++                );
++                if level.level != LintLevel::Allow {
++                    rule(
++                        workspace,
++                        workspace.root_maybe(),
++                        workspace.root_manifest(),
++                        level,
++                        &mut pkg_stats,
+                         workspace.gctx(),
+-                    );
+-                    if level.level != LintLevel::Allow {
+-                        rule(
+-                            workspace,
+-                            workspace.root_maybe(),
+-                            workspace.root_manifest(),
+-                            level,
+-                            &mut pkg_stats,
+-                            workspace.gctx(),
+-                        )?;
+-                    }
++                    )?;
+                 }
+             }
+             ParsePassRule::DiagnosticPackage { .. } | ParsePassRule::LintPackage { .. } => {}
+diff --git a/src/workspace/features.rs b/src/workspace/features.rs
+index 5a3f6dd6c..94043e762 100644
+--- a/src/workspace/features.rs
++++ b/src/workspace/features.rs
+@@ -886,7 +886,6 @@ unstable_cli_options!(
+     build_std: Option<Vec<String>>  = ("Enable Cargo to compile the standard library itself as part of a crate graph compilation"),
+     #[serde(deserialize_with = "deserialize_comma_separated_list")]
+     build_std_features: Option<Vec<String>>  = ("Configure features enabled for the standard library itself when building the standard library"),
+-    cargo_lints: bool = ("Enable the `[lints.cargo]` table"),
+     checksum_freshness: bool = ("Use a checksum to determine if output is fresh rather than filesystem mtime"),
+     codegen_backend: bool = ("Enable the `codegen-backend` option in profiles in .cargo/config.toml file"),
+     direct_minimal_versions: bool = ("Resolve minimal dependency versions instead of maximum (direct dependencies only)"),
+@@ -1003,6 +1002,8 @@ const STABILIZED_REGISTRY_AUTH: &str =
+ 
+ const STABILIZED_LINTS: &str = "The `[lints]` table is now always available.";
+ 
++const STABILIZED_CARGO_LINTS: &str = "The `[lints.cargo]` table is now always available.";
++
+ const STABILIZED_CHECK_CFG: &str =
+     "Compile-time checking of conditional (a.k.a. `-Zcheck-cfg`) is now always enabled.";
+ 
+@@ -1422,6 +1423,7 @@ impl CliUnstable {
+             "lockfile-path" => stabilized_warn(k, "1.97", STABILIZED_LOCKFILE_PATH),
+             "warnings" => stabilized_warn(k, "1.97", STABILIZED_WARNINGS),
+             "build-dir-new-layout" => stabilized_warn(k, "1.100", STABILIZED_BUILD_DIR_NEW_LAYOUT),
++            "cargo-lints" => stabilized_warn(k, "1.100", STABILIZED_CARGO_LINTS),
+ 
+             // Unstable features
+             // Sorted alphabetically:
+@@ -1434,7 +1436,6 @@ impl CliUnstable {
+             "build-analysis" => self.build_analysis = parse_empty(k, v)?,
+             "build-std" => self.build_std = Some(parse_list(v)),
+             "build-std-features" => self.build_std_features = Some(parse_list(v)),
+-            "cargo-lints" => self.cargo_lints = parse_empty(k, v)?,
+             "codegen-backend" => self.codegen_backend = parse_empty(k, v)?,
+             "direct-minimal-versions" => self.direct_minimal_versions = parse_empty(k, v)?,
+             "dual-proc-macros" => self.dual_proc_macros = parse_empty(k, v)?,
+diff --git a/src/workspace/parser/mod.rs b/src/workspace/parser/mod.rs
+index cb51fe36f..23665eb1c 100644
+--- a/src/workspace/parser/mod.rs
++++ b/src/workspace/parser/mod.rs
+@@ -85,7 +85,7 @@ pub fn read_manifest(
+         let cargo_features = original_toml.cargo_features.as_ref().unwrap_or(&empty);
+         let features = Features::new(cargo_features, gctx, &mut warnings, source_id.is_path())?;
+         let workspace_config =
+-            to_workspace_config(&original_toml, path, is_embedded, gctx, &mut warnings)?;
++            to_workspace_config(&original_toml, path, is_embedded, &mut warnings)?;
+         if let WorkspaceConfig::Root(ws_root_config) = &workspace_config {
+             let package_root = path.parent().unwrap();
+             gctx.ws_roots()
+@@ -233,7 +233,6 @@ fn to_workspace_config(
+     original_toml: &manifest::TomlManifest,
+     manifest_file: &Path,
+     is_embedded: bool,
+-    gctx: &GlobalContext,
+     warnings: &mut Vec<String>,
+ ) -> CargoResult<WorkspaceConfig> {
+     if is_embedded {
+@@ -245,7 +244,7 @@ fn to_workspace_config(
+         original_toml.package().and_then(|p| p.workspace.as_ref()),
+     ) {
+         (Some(toml_config), None) => {
+-            verify_lints(toml_config.lints.as_ref(), gctx, warnings)?;
++            verify_lints(toml_config.lints.as_ref(), warnings)?;
+             if let Some(ws_deps) = &toml_config.dependencies {
+                 for (name, dep) in ws_deps {
+                     if dep.is_optional() {
+@@ -1664,7 +1663,6 @@ pub fn to_real_manifest(
+         normalized_toml
+             .normalized_lints()
+             .expect("previously normalized"),
+-        gctx,
+         warnings,
+     )?;
+     let default = manifest::TomlLints::default();
+@@ -2676,7 +2674,6 @@ fn validate_profile_override(profile: &manifest::TomlProfile, which: &str) -> Ca
+ 
+ fn verify_lints(
+     lints: Option<&manifest::TomlLints>,
+-    gctx: &GlobalContext,
+     warnings: &mut Vec<String>,
+ ) -> CargoResult<()> {
+     let Some(lints) = lints else {
+@@ -2694,9 +2691,6 @@ supported tools: {}",
+             warnings.push(message);
+             continue;
+         }
+-        if tool == "cargo" && !gctx.cli_unstable().cargo_lints {
+-            warn_for_cargo_lint_feature(gctx, warnings);
+-        }
+         let mut seen_normalized: HashMap<String, String> = HashMap::default();
+         for (name, config) in lints {
+             let normalized = name.replace('-', "_");
+@@ -2749,38 +2743,6 @@ static EXPECTED_LINT_CONFIG: &[(&str, &str, &str)] = &[
+     ("rust", "unexpected_cfgs", "check-cfg"),
+ ];
+ 
+-fn warn_for_cargo_lint_feature(gctx: &GlobalContext, warnings: &mut Vec<String>) {
+-    use std::fmt::Write as _;
+-
+-    let key_name = "lints.cargo";
+-    let feature_name = "cargo-lints";
+-
+-    let mut message = String::new();
+-
+-    let _ = write!(
+-        message,
+-        "unused manifest key `{key_name}` (may be supported in a future version)"
+-    );
+-    if gctx.nightly_features_allowed {
+-        let _ = write!(
+-            message,
+-            "
+-
+-consider passing `-Z{feature_name}` to enable this feature."
+-        );
+-    } else {
+-        let _ = write!(
+-            message,
+-            "
+-
+-this Cargo does not support nightly features, but if you
+-switch to nightly channel you can pass
+-`-Z{feature_name}` to enable this feature.",
+-        );
+-    }
+-    warnings.push(message);
+-}
+-
+ fn lints_to_rustflags(lints: &manifest::TomlLints) -> CargoResult<Vec<String>> {
+     let mut rustflags = lints
+         .iter()

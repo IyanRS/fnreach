@@ -1,0 +1,11 @@
+{
+ "number": 17280,
+ "title": "Autocompletions of filename in fish",
+ "body": "### Problem\n\ncargo does not complete filename after \"--\" (or maybe anything ?)\n\n<img width=\"620\" height=\"114\" alt=\"Image\" src=\"https://github.com/user-attachments/assets/a3c3750f-ed40-4548-b364-50001d2f3cb8\" />\n\n### Steps\n\n`cargo run --bin mybinary -- command --path folder/<TAB>`\n\n### Possible Solution(s)\n\n_No response_\n\n### Notes\n\nComing from https://github.com/NixOS/nixpkgs/issues/545180\n\nit used to work before the switch to cargo native fish completion\n\n### Version\n\n```text\ncargo 1.95.0 (f2d3ce0bd 2026-03-21)\n```",
+ "labels": [
+  "C-bug",
+  "S-accepted",
+  "A-completions"
+ ],
+ "is_pr": false
+}

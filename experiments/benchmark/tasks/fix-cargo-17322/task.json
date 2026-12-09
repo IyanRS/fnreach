@@ -1,0 +1,23 @@
+{
+  "id": "fix-cargo-17322",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "593ae3e482ae226d1f4533b29106f76e43649b70",
+  "parent": "97b3bcefc74ddf1203b21f158129e4b7df33254a",
+  "date": "2026-08-11",
+  "title": "fix(clean): respect target with --doc",
+  "pr": 17322,
+  "issue": 17310,
+  "src_files": [
+    "src/ops/cargo_clean.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/clean.rs",
+    "tests/testsuite/clean_legacy_layout.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-97b3bcefc7/index.scip",
+  "status": "candidate"
+}

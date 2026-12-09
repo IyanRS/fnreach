@@ -1,0 +1,22 @@
+{
+  "id": "fix-cargo-17552",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "33f504c39f7a041a263d563ae4e4f856baf42090",
+  "parent": "29c5daa1afc262323364e039bb70c83372cc702c",
+  "date": "2026-10-08",
+  "title": "Fix: cargo installing from a directory source fails for binary packages with no dependencies.",
+  "pr": 17552,
+  "issue": 17458,
+  "src_files": [
+    "src/sources/directory.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/directory.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-29c5daa1/index.scip",
+  "status": "candidate"
+}

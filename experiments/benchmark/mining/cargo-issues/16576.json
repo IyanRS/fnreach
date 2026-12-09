@@ -1,0 +1,12 @@
+{
+ "number": 16576,
+ "title": "Associate `--message-format=json` with session ID from `-Zbuild-analysis`",
+ "body": "### Problem\n\nBefore `-Zbuild-analysis`, if people wanted to analyze `cargo build` information, they usually invoked Cargo with `--message-format=json`, captured stdout, and did live or post analysis.\n\nNow with `-Zbuild-analysis`, the new structured logging system, Cargo has two similar systems emitting build information. While at the moment `--message-format=json` is closer to the actual compiler invocation, there are still overlaps between them. We plan to design around either unifying them, or having a clear principle for what message goes where. There was <https://github.com/rust-lang/cargo/pull/16418>, which did a dumb, simple pull request that redirected logs as stdout messages, and vice versa, without thinking more deeply about that question. The pull request was just speculation, and we didn't know if it was really useful, hence it was closed.\n\nHowever, on Zulip one user [pointed out](https://rust-lang.zulipchat.com/#narrow/channel/246057-t-cargo/topic/no.20easy.20way.20to.20get.20raw.20timing.20info.20from.20builds.20anymore) that the removal of `--timings=json` without any alternative makes real-time timings analysis harder. There is no programmatic way to connect the build you just ran with a log file in `~/.cargo/log`.\n\nWhile the design space of log/message unification is much larger than this problem, we may want to provide a short-term solution that also gives us a better foundation to solicit feedback for different use cases\n\n\n### Proposed Solution\n\nFor a short term workaround to unblock people to do more experiments, we might want to\n\n* either emit `LogMessage::BuildStarted` as a [JSON message](https://github.com/rust-lang/cargo/blob/fe2f314aef06e688a9517da1ac0577bb1854d01f/src/cargo/util/machine_message.rs),\n* or we add a new build-started JSON message with the run ID.\n\nEither way, that enables user to associate them.\n\nNote that everything should behind `-Zbuild-analysis`. If the nightly flag is not enabled, Cargo must not emit any new fields.\n\n### Notes\n\n_No response_",
+ "labels": [
+  "C-feature-request",
+  "S-needs-design",
+  "A-json-output",
+  "Z-build-analysis"
+ ],
+ "is_pr": false
+}

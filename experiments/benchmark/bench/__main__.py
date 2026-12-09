@@ -1,6 +1,7 @@
 """usage: python -m bench <command> [options]   (run from experiments/benchmark)
 
   mine      --since DATE [--until DATE]        write task candidates from just's history
+  mine      --repo cargo                       write the fix-cargo-<PR> candidates (DESIGN.md, real work)
   prefetch                                     download every task's dependencies (network), once
   validate  [--ids ID..] [--limit N] [--all] [--per-stratum N]
                                                find F2P/P2P tests; newest unvalidated first
@@ -49,16 +50,17 @@ def main(argv=None) -> int:
         a.ids = [i for part in a.ids for i in part.split(",") if i]
 
     if a.cmd == "mine":
-        from .mine import mine
-        made = mine(a.since or "2026-06-01", a.until)
+        from .mine import mine, mine_cargo
+        made = mine_cargo() if a.repo == "cargo" else mine(a.since or "2026-06-01", a.until)
         print(f"{len(made)} candidate tasks in {TASKS}")
     elif a.cmd == "prefetch":
         from .mine import prefetch
         print(f"{prefetch()} distinct Cargo.lock files fetched")
     elif a.cmd == "validate":
-        from .mine import validate
+        from .mine import validate as validate_just, validate_cargo
+        validate = lambda tid, w: (validate_cargo if tid.startswith("fix-cargo-") else validate_just)(tid, w)
         todo = ([t["id"] for t in all_tasks()] if a.all else a.ids if a.ids is not None
-                else [t["id"] for s in ("1", "2-4", "5+")
+                else [t["id"] for s in ("1", "2-4", "5+", "single", "multi")
                       for t in [t for t in all_tasks() if t["stratum"] == s][: a.per_stratum]] if a.per_stratum
                 else [t["id"] for t in all_tasks("candidate") + all_tasks("error")])
         if a.limit:

@@ -1,0 +1,11 @@
+{
+ "number": 15931,
+ "title": "Debugger support in `dev` profile slows down builds",
+ "body": "The `dev` profile serves double duty:\n- faster iteration time\n- debugger support\n\nThese come into conflict with some settings for debuggers slowing down builds, with potential changes to values like\n- [`debug`](https://doc.rust-lang.org/cargo/reference/profiles.html#debug)\n- [`opt-level`](https://doc.rust-lang.org/cargo/reference/profiles.html#opt-level)\n\nSee also\n- #10481\n- https://blog.rust-lang.org/inside-rust/2024/12/13/this-development-cycle-in-cargo-1.84/#improving-the-built-in-profiles\n- https://internals.rust-lang.org/t/feedback-request-performance-improvements-from-reducing-debug-info/21825\n- [#t-cargo > Effect of disabling debuginfo in the dev profile @ \ud83d\udcac](https://rust-lang.zulipchat.com/#narrow/channel/246057-t-cargo/topic/Effect.20of.20disabling.20debuginfo.20in.20the.20dev.20profile/near/493805868)\n- [#t-cargo > &#96;-Csplit-debuginfo=unpacked&#96; on Linux @ \ud83d\udcac](https://rust-lang.zulipchat.com/#narrow/channel/246057-t-cargo/topic/.60-Csplit-debuginfo.3Dunpacked.60.20on.20Linux/near/307639121)\n- https://blog.rust-lang.org/2024/02/19/2023-Rust-Annual-Survey-2023-results.html#challenges has build times and debugging as neck and neck\n- https://mas.to/@davidlattimore/113484821980790635",
+ "labels": [
+  "A-profiles",
+  "S-needs-design",
+  "Performance"
+ ],
+ "is_pr": false
+}

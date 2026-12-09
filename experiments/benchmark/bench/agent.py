@@ -12,7 +12,7 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from .common import (CARGO, WORK, cargo_env, kill_agent_processes, load_json, make_workspace, rmtree,
+from .common import (TARGETS, CARGO, WORK, cargo_env, kill_agent_processes, load_json, make_workspace, rmtree,
                      run_code, save_json)
 from .grade import agent_patch, grade
 from .models import ContextLimit, Usage, cost
@@ -113,7 +113,7 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
     run_id = f"{task_id}.{arm}.{sample}"
     kill_agent_processes()
     ws = make_workspace(task["parent"], WORK / f"ws-{worker}", task["repo"].split("/")[-1])
-    spec = next((task_dir / n for n in ("fxmap.toml", "lod.toml") if (task_dir / n).exists()), None)
+    spec = task_dir / "fxmap.toml" if (task_dir / "fxmap.toml").exists() else None
     # BENCH_TASK_RULES=0: leave the task's hand-written effect rules out, so fxmap knows what
     # dependencies do only from its computed summaries.
     if os.environ.get("BENCH_TASK_RULES") == "0":
@@ -126,14 +126,17 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
     scip = WORK / task["scip"] if task.get("scip") else None
     if scip and not scip.exists():
         raise EnvironmentError(f"{task_id}: index {scip} is missing")
-    target = WORK / f"target-{worker}"
+    # One target dir per worker and repository (just's keep their old name).
+    repo = task.get("repo", "casey/just").split("/")[-1]
+    target = TARGETS / (f"target-{worker}" if repo == "just" else f"target-{repo}-{worker}")
+    test_bin = task.get("test_bin", "integration")
     question = task.get("kind") in ("question", "localize")   # answered in text, nothing to build
     # The untouched checkout must build before the model sees it. If it does not, the environment
     # is broken (most often dependencies missing from the offline cache: run `prefetch`); grading
     # would score that as an unresolved run with every test failing, so stop instead and record
     # nothing. The build also warms the target dir, so the agent's first cargo call is not slower.
     pre_build = None if question else run_code(
-        [CARGO, "test", "--test", "integration", "--no-run", "--quiet"], cwd=ws, env=cargo_env(target), timeout=1800)
+        [CARGO, "test", "--test", test_bin, "--no-run", "--quiet"], cwd=ws, env=cargo_env(target), timeout=1800)
     if pre_build is not None and pre_build.returncode != 0:
         raise EnvironmentError(f"{task_id}: the task's parent does not build, so the environment is "
                                f"broken (try `python -m bench prefetch`):\n"
@@ -146,8 +149,9 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
     box = Toolbox(ws, arm, target, scip, limits)
 
     pre = preload_text(ws, arm, scip)
-    system = (SYSTEM_QUESTION.format(project=task.get("project", "the `just` command runner"))
-              if question else SYSTEM)
+    project = task.get("project", "the `just` command runner")
+    system = (SYSTEM_QUESTION.format(project=project) if question
+              else SYSTEM.replace("the `just` command runner", project))
     if ARMS[arm].get("hint"):
         system += "\n\n" + ARMS[arm]["hint"]
     if limits != DEFAULT_LIMITS:
@@ -155,7 +159,7 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
         system += "\n\n" + CONTEXT_NOTE.format(ctx=model.context_tokens, out=limits.out,
                                               lines=limits.read_lines, turn=limits.turn_out)
     system += "\n\n" + pre if pre else ""
-    tools = arm_tools(arm, scip is not None, limits)
+    tools = arm_tools(arm, scip is not None, limits, test_bin)
     if task.get("kind") == "localize":
         # Nothing to change: without the editing tools a run spends no turns on edits.
         tools = [t for t in tools if t["name"] not in ("edit", "write_file")]
@@ -277,7 +281,9 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
         g = {**(grade_files(task, final) if task["kind"] == "localize" else
                 {**grade_answer(task, final), "changed": []}), "grade_seconds": 0}
     else:
-        g = grade(ws, task_dir, target)
+        # BENCH_FULL_CHECK=0 skips cargo's full-suite check (for runs outside the drawn subset,
+        # DESIGN.md "Full-suite check").
+        g = grade(ws, task_dir, target, test_bin, full_check=os.environ.get("BENCH_FULL_CHECK") != "0")
     edited_src = {f for f in g.get("changed", []) if not f.startswith("tests/")}
     hit = edited_src & gold
     result = {
@@ -287,6 +293,8 @@ def run_one(task_id: str, arm: str, sample: int, make_model, out_dir: Path, work
         "outcome": outcome, "forced_answer": forced, "wrap_note_turn": warned, "resolved": g["resolved"], "built": g.get("built"),
         "f2p_passed": g.get("f2p_passed"), "f2p_total": g.get("f2p_total"), "p2p_failed": g.get("p2p_failed"),
         "p2p_failed_names": g.get("p2p_failed_names", []),
+        **{k: g[k] for k in ("resolved_local", "full_checked", "full_built", "regressions", "regression_names",
+                             "full_seconds") if k in g},
         "turns": turns, "tool_calls": calls,
         "usage": asdict(total), "cost_usd": round(cost(model.model, total), 4),
         "agent_seconds": round(agent_seconds), "grade_seconds": g.get("grade_seconds"),

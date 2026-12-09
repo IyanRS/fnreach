@@ -1,0 +1,22 @@
+{
+  "id": "fix-cargo-17268",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "88e0ae88276c937e4a5614c8b2812fa9902193a3",
+  "parent": "983b5661b8d07839453b68358a6d5edf3221bcf8",
+  "date": "2026-08-03",
+  "title": "fix: prevent panic when `package.build` is empty",
+  "pr": 17268,
+  "issue": 17261,
+  "src_files": [
+    "src/workspace/parser/targets.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/build_script.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-983b5661b8/index.scip",
+  "status": "candidate"
+}

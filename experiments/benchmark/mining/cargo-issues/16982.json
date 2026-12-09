@@ -1,0 +1,12 @@
+{
+ "number": 16982,
+ "title": "Incorrect suggestion-diff for lint `unused_workspace_dependencies`",
+ "body": "## Problem\n\nCargo suggests broken code for short (`one.line`) dependency defs.\n\n```toml\n[dependencies]\nrand.version = \"*\"\nsub.path = \"sub\"\n```\n\n\nDiff:\n```diff\n7 - rand.version = \"*\"\n7 + .version = \"*\"\n...\n8 - sub.path = \"sub\"\n8 + .path = \"sub\"\n```\n\n\n\n## Steps to reproduce\n\n1. `cargo new --vcs=none --lib --name=\"main\" ./tmp`\n2. `cargo new --vcs=none --lib --name=\"sub\" ./tmp/sub`\n3. edit main manifest (`tmp/Cargo.toml`), add dependency for `main` crate as well as for `workspace`:\n```toml\n[dependencies]\nsub.path = \"sub\"\n\n[workspace.dependencies]\nsub.path = \"sub\"\n```\n\n4. `cargo check`, read warnings\n\n```text\nwarning: unused workspace dependency\n  --> Cargo.toml:17:1\n   |\n17 | sub.path = \"sub\"\n   | ^^^\n   |\n   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default\nhelp: consider removing the unused dependency\n   |\n17 - sub.path = \"sub\"\n17 + .path = \"sub\"\n```\n\n\u261d\ud83c\udffb here is two last lines (diff) are totally wrong.\n\n\n\n- - -\n\nVersion:\n```text\ncargo 1.97.0-nightly (eb9b60f1f 2026-04-24)\nrelease: 1.97.0-nightly\ncommit-hash: eb9b60f1f6604b5e022c56be31692c215b8ba11d\ncommit-date: 2026-04-24\nhost: aarch64-apple-darwin\n```\n\n\n - - -\n\nUpdate. Same problem for named dependencies:\n```\n[dependencies.rand]\nversion = \"*\"\n```\n```diff\n9 - [dependencies.rand]\n9 + [dependencies.\n```\n",
+ "labels": [
+  "C-bug",
+  "A-diagnostics",
+  "S-needs-design",
+  "A-lints"
+ ],
+ "is_pr": false
+}

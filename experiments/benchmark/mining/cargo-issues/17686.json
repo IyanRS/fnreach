@@ -1,0 +1,10 @@
+{
+ "number": 17686,
+ "title": "From<&String> for CrateType parses \"procmacro\" instead of \"proc-macro\"",
+ "body": "### Problem\n&String to CrateType conversion incorrectly matches \"proc-macro\" crate types as `CrateType::Other` instead of `CrateType::ProcMacro`.\n```rust\nimpl<'a> From<&'a String> for CrateType {\n    fn from(s: &'a String) -> Self {\n        match s.as_str() {\n            ...\n            \"procmacro\" => CrateType::ProcMacro,\n            _ => CrateType::Other(s.clone()),\n        }\n    }\n}\n```\n\n`CrateType.as_str` contains the correct conversion, meaning round trip CrateType -> &String -> CrateType fails.\n```rust\nimpl CrateType {\n    pub fn as_str(&self) -> &str {\n        match self {\n            ...\n            CrateType::ProcMacro => \"proc-macro\",\n            CrateType::Other(s) => s,\n        }\n    }\n```\n\nAdditionally, rustc does not understand the string \"procmacro\":\n```\n% rustc --crate-type procmacro pm.rs\nerror: unknown crate type: `procmacro`, expected one of: `lib`, `rlib`, `staticlib`, `dylib`, `cdylib`, `bin`, `proc-macro`\n```",
+ "labels": [
+  "C-bug",
+  "S-triage"
+ ],
+ "is_pr": false
+}

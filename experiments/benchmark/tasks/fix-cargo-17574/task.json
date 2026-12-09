@@ -1,0 +1,23 @@
+{
+  "id": "fix-cargo-17574",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "cf423f68a8c95c5b4c5e97470d706af7e6c19b17",
+  "parent": "70fe93bacce9ced1db28c813a307a309840cc415",
+  "date": "2026-10-17",
+  "title": "Feat: Shell completion show all the packages having the feature",
+  "pr": 17574,
+  "issue": 17448,
+  "src_files": [
+    "src/util/command_prelude.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/completions.rs",
+    "tests/testsuite/main.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-70fe93bacc/index.scip",
+  "status": "candidate"
+}

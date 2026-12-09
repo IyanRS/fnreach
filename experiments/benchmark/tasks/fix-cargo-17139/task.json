@@ -1,0 +1,32 @@
+{
+  "id": "fix-cargo-17139",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "a335d47ff8036918d3d548dabd513dc0444096a9",
+  "parent": "92c4113a9375e3ec806b6d4f7c57fc583f7f5165",
+  "date": "2026-06-26",
+  "title": "fix(diag): Remove sometimes-invalid removal suggestions",
+  "pr": 17139,
+  "issue": 16982,
+  "src_files": [
+    "src/cargo/diagnostics/rules/redundant_homepage.rs",
+    "src/cargo/diagnostics/rules/redundant_readme.rs",
+    "src/cargo/diagnostics/rules/unused_dependencies.rs",
+    "src/cargo/diagnostics/rules/unused_workspace_dependencies.rs",
+    "src/cargo/diagnostics/rules/unused_workspace_package_fields.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/lints/mod.rs",
+    "tests/testsuite/lints/redundant_homepage.rs",
+    "tests/testsuite/lints/redundant_readme.rs",
+    "tests/testsuite/lints/unused_dependencies.rs",
+    "tests/testsuite/lints/unused_workspace_dependencies.rs",
+    "tests/testsuite/lints/unused_workspace_package_fields.rs",
+    "tests/testsuite/warning_override.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-92c4113a93/index.scip",
+  "status": "candidate"
+}

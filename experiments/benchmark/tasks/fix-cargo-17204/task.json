@@ -1,0 +1,22 @@
+{
+  "id": "fix-cargo-17204",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "5bf4c0cf6aed9e3f3c7b020edca95d8ef541451b",
+  "parent": "3d357a9dd6576d7108be731802282176e560d70f",
+  "date": "2026-07-12",
+  "title": "fix(source): incorrect duplicate package warning",
+  "pr": 17204,
+  "issue": 15981,
+  "src_files": [
+    "src/cargo/sources/path.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/git.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-3d357a9dd6/index.scip",
+  "status": "candidate"
+}

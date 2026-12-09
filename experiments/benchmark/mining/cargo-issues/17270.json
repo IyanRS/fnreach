@@ -1,0 +1,10 @@
+{
+ "number": 17270,
+ "title": "`cargo -Zscript` panics on frontmatter including Unicode chars",
+ "body": "### Problem\n\nWhen running `cargo -Zscript` on file whose frontmatter contains Unicode chars, Cargo panics with:\n```none\nthread 'main' (166781) panicked at /rustc/375b1431b7d89d1c2e2bc168c011848ae12b7d14/library/core/src/str/mod.rs:861:21:\nend byte index 2 is not a char boundary; it is inside '\u2502' (bytes 1..4 of string)\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n```\n\n### Steps\n\n1. Create a file `script.rs` containing:\n   ```rust\n   ---  \n   -\u2502\n   ```\n   (The `\u2502` is a Unicode char and not ASCII).\n2. Run `cargo +nightly -Zscript script.rs`. Observe Cargo panics.\n\n### Possible Solution(s)\n\n_No response_\n\n### Notes\n\nThis was originally reported against rust-analyzer (that copied frontmatter detection from Cargo), in https://github.com/rust-lang/rust-analyzer/issues/22880.\n\n### Version\n\n```text\ncargo 1.99.0-nightly (59800466c 2026-07-07)\nrelease: 1.99.0-nightly\ncommit-hash: 59800466c5c41c444d264b1010b4d57e85a7117f\ncommit-date: 2026-07-07\nhost: x86_64-unknown-linux-gnu\nlibgit2: 1.9.4 (sys:0.21.0 vendored)\nlibcurl: 8.21.0-DEV (sys:0.4.90+curl-8.21.0 vendored ssl:OpenSSL/3.6.3)\nssl: OpenSSL 3.6.3 9 Jun 2026\nos: Ubuntu 24.4.0 (noble) [64-bit]\n```",
+ "labels": [
+  "C-bug",
+  "S-triage"
+ ],
+ "is_pr": false
+}

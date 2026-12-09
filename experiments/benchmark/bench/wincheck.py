@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .common import AGENT_CARGO, AGENT_ROOT, BENCH, FXMAP, RUN_AS, WORK, cargo_env
+from .common import TARGETS, AGENT_CARGO, AGENT_ROOT, BENCH, FXMAP, RUN_AS, WORK, cargo_env
 from .winrun import run_as
 
 SYS = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
@@ -25,7 +25,7 @@ def main() -> int:
     if os.name != "nt" or not RUN_AS:
         print("set BENCH_RUN_AS=lodagent first (Windows only)")
         return 2
-    env = cargo_env(WORK / "target-check")
+    env = cargo_env(TARGETS / "target-check")
     private = BENCH / "README.md"     # in the signed-in user's profile
     checks = [
         ("runs as the agent account", [str(SYS / "whoami.exe")], lambda r: RUN_AS.lower() in r.out.lower()),

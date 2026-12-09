@@ -1,0 +1,25 @@
+{
+  "id": "fix-cargo-17220",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "5ce6109f799d509774b9e57fb92fb6cfb7a7edf3",
+  "parent": "bd30b79bffa0ff8d7ca53dc38ef7b909b36b0d38",
+  "date": "2026-07-15",
+  "title": "feat(profile): Disable incremental compilation under CI by default",
+  "pr": 17220,
+  "issue": 11853,
+  "src_files": [
+    "src/cargo/core/profiles.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/build.rs"
+  ],
+  "other_files": [
+    "crates/cargo-test-support/src/lib.rs",
+    "src/doc/src/reference/config.md"
+  ],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-bd30b79bff/index.scip",
+  "status": "candidate"
+}

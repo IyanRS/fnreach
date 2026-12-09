@@ -1,0 +1,23 @@
+{
+  "id": "fix-cargo-17556",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "2710fadf20ab9173adb2f79f860143ad8a58b618",
+  "parent": "6029bd5a5a14d1cb0564ac2d991333fbe215d990",
+  "date": "2026-11-13",
+  "title": "fix(trim-paths): sanitize absolute source paths in fingerprint",
+  "pr": 17556,
+  "issue": 10915,
+  "src_files": [
+    "src/compiler/fingerprint/mod.rs",
+    "src/compiler/trim_paths.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/profile_trim_paths.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-6029bd5a/index.scip",
+  "status": "candidate"
+}

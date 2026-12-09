@@ -1,0 +1,11 @@
+{
+ "number": 7169,
+ "title": "\"cargo install\" apparently ignores \"Cargo.lock\" as opposed to \"cargo build\"",
+ "body": "*[View all comments](https://triagebot.infra.rust-lang.org/gh-comments/rust-lang/cargo/issues/7169)*\n\nI've encountered a strange issue today.\n\nBackground: The `percent-encoding` crate recently made a new major release. Knowing that stuff could break I held off on updating the crate because I haven't yet had time to check what changed.\n\n**Problem**\nWhen I compile my binary crate using `cargo build` (with and without `--release`) everything builds fine. However, if I compile my binary using `cargo install --path . -f`, compilation fails with an error related to `percent-encoding` (the breaking change warranting the major version bump I assume..). In the output I see that it compiled `percent-encoding v2.0.0` instead of `percent-encoding v1.0.1` as specified in `Cargo.lock`. (Note: The `Cargo.toml` doesn't specify a specific version.)\n\nThe crate is the following, if you want to try at home:\nhttps://github.com/df5602/bingers\n\n**Steps**\n1. `$ cargo clean`\n2. `$ cargo build`\n```\n...\nCompiling percent-encoding v1.0.1\n...\nFinished dev [unoptimized + debuginfo] target(s) in 48.32s\n```\n3. `$ cargo build --release`\n```\n...\nCompiling percent-encoding v1.0.1\n...\nFinished release [optimized] target(s) in 1m 25s\n```\n4. `$ cargo install --path . -f`\n```\n  Installing bingers v0.1.0 (/path/to/bingers)\n    Updating crates.io index\n   Compiling percent-encoding v2.0.0\n   Compiling bingers v0.1.0 (/path/to/bingers)\nerror[E0432]: unresolved import `percent_encoding::QUERY_ENCODE_SET`\n  --> src/tvmaze_api.rs:10:45\n   |\n10 | use percent_encoding::{utf8_percent_encode, QUERY_ENCODE_SET};\n   |                                             ^^^^^^^^^^^^^^^^ no `QUERY_ENCODE_SET` in the root\n\nerror: aborting due to previous error\n```\n\nI can work around it by specifying an explicit version in `Cargo.toml`, but the observed behaviour was surprising to me...\n\n**Notes**\n\nOutput of `cargo version`:\n\n`cargo 1.36.0 (c4fcfb725 2019-05-15)`\n\nOS: Mac\n\n<!-- TRIAGEBOT_START -->\n\n<!-- TRIAGEBOT_ASSIGN_START -->\n\n<!-- TRIAGEBOT_ASSIGN_END -->\n<!-- TRIAGEBOT_END -->",
+ "labels": [
+  "C-bug",
+  "Command-install",
+  "S-accepted"
+ ],
+ "is_pr": false
+}

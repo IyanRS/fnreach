@@ -1,0 +1,36 @@
+diff --git a/src/diagnostics/rules/manual_readme.rs b/src/diagnostics/rules/manual_readme.rs
+index aa57900aa..fc049b504 100644
+--- a/src/diagnostics/rules/manual_readme.rs
++++ b/src/diagnostics/rules/manual_readme.rs
+@@ -22,6 +22,7 @@ use crate::diagnostics::workspace_rel_path;
+ use crate::workspace::Package;
+ use crate::workspace::Workspace;
+ use crate::workspace::parser::DEFAULT_README_FILES;
++use crate::workspace::parser::default_readme_from_package_root;
+ 
+ pub static LINT: &Lint = &Lint {
+     name: "manual_readme",
+@@ -109,7 +110,9 @@ fn lint_package_inner(
+         return Ok(());
+     };
+ 
+-    if !DEFAULT_README_FILES.contains(&readme.as_str()) {
++    if !DEFAULT_README_FILES.contains(&readme.as_str())
++        || default_readme_from_package_root(pkg.root()).as_deref() != Some(readme)
++    {
+         return Ok(());
+     }
+ 
+diff --git a/src/workspace/parser/mod.rs b/src/workspace/parser/mod.rs
+index 6e57423d0..6790c746a 100644
+--- a/src/workspace/parser/mod.rs
++++ b/src/workspace/parser/mod.rs
+@@ -859,7 +859,7 @@ pub const DEFAULT_README_FILES: [&str; 3] = ["README.md", "README.txt", "README"
+ 
+ /// Checks if a file with any of the default README file names exists in the package root.
+ /// If so, returns a `String` representing that name.
+-fn default_readme_from_package_root(package_root: &Path) -> Option<String> {
++pub(crate) fn default_readme_from_package_root(package_root: &Path) -> Option<String> {
+     for &readme_filename in DEFAULT_README_FILES.iter() {
+         if package_root.join(readme_filename).is_file() {
+             return Some(readme_filename.to_string());

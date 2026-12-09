@@ -1,0 +1,23 @@
+{
+  "id": "fix-cargo-16632",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "04b8ad83c7caf921c5bbf830c4323b0f89fe9f9a",
+  "parent": "0e07a155371a6ce88ae53a2c00df940280c09a67",
+  "date": "2026-08-06",
+  "title": "feat(log): emit build-started JSON message with run_id",
+  "pr": 16632,
+  "issue": 16576,
+  "src_files": [
+    "src/ops/cargo_compile/mod.rs",
+    "src/util/machine_message.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/build_analysis.rs"
+  ],
+  "other_files": [],
+  "stratum": "multi",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-0e07a15537/index.scip",
+  "status": "candidate"
+}

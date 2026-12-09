@@ -1,0 +1,25 @@
+diff --git a/tests/testsuite/clean.rs b/tests/testsuite/clean.rs
+index ad74958a1..8825c863d 100644
+--- a/tests/testsuite/clean.rs
++++ b/tests/testsuite/clean.rs
+@@ -949,6 +949,20 @@ warning: no files deleted due to --dry-run
+             .raw(),
+         )
+         .run();
++
++    p.cargo("clean")
++        // Keep .rustc_info.json out of the file count and size.
++        .env("CARGO_CACHE_RUSTC_INFO", "0")
++        .with_stderr_data(
++            str![[r#"
++     Removed 2 files, 1.0KiB total
++
++"#]]
++            .raw(),
++        )
++        .run();
++    assert!(!original.exists());
++    assert!(!linked.exists());
+ }
+ 
+ #[cargo_test]

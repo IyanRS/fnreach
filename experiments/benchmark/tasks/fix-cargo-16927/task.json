@@ -1,0 +1,27 @@
+{
+  "id": "fix-cargo-16927",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "5b6fca726068a0916e00067fb8f05b1b83eab6a6",
+  "parent": "f0001ff5a8006ba56fa934a9038edd074502b97b",
+  "date": "2026-07-22",
+  "title": "fix(path): clarify error message when path dependency has wrong package",
+  "pr": 16927,
+  "issue": 15296,
+  "src_files": [
+    "src/resolver/errors.rs",
+    "src/sources/path.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/build.rs",
+    "tests/testsuite/cargo_add/invalid_path/stderr.term.svg",
+    "tests/testsuite/install.rs",
+    "tests/testsuite/path.rs",
+    "tests/testsuite/workspaces.rs"
+  ],
+  "other_files": [],
+  "stratum": "multi",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-f0001ff5a8/index.scip",
+  "status": "candidate"
+}

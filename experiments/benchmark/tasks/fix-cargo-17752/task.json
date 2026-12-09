@@ -1,0 +1,22 @@
+{
+  "id": "fix-cargo-17752",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "ff828447b701d17420256f28a2ca5296aa83d98b",
+  "parent": "6928527a5b6f721f504e62fffbdc58128863d3fb",
+  "date": "2026-11-18",
+  "title": "Fix git checkout long paths",
+  "pr": 17752,
+  "issue": 13020,
+  "src_files": [
+    "src/sources/git/utils.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/git.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-6928527a/index.scip",
+  "status": "candidate"
+}

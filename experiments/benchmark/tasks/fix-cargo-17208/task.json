@@ -1,0 +1,23 @@
+{
+  "id": "fix-cargo-17208",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "ef229e47b92dfb5d3804f4c1604709d321a3610f",
+  "parent": "c6dd6ae8769438e2c3a9da80905c1dcb06aea588",
+  "date": "2026-07-31",
+  "title": "Fix manual_readme lint for lower-priority README files",
+  "pr": 17208,
+  "issue": 17206,
+  "src_files": [
+    "src/diagnostics/rules/manual_readme.rs",
+    "src/workspace/parser/mod.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/lints/manual_readme.rs"
+  ],
+  "other_files": [],
+  "stratum": "multi",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-c6dd6ae876/index.scip",
+  "status": "candidate"
+}

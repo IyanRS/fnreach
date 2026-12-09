@@ -1,0 +1,9 @@
+{
+ "number": 17165,
+ "title": "Bound transitive unused dependency traversal",
+ "body": "_Thanks for the pull request \ud83c\udf89!_\r\n_Please read the contribution guide: <https://doc.crates.io/contrib/>._\r\n\r\n### What does this PR try to resolve?\r\n\r\nFixes #17154.\r\n\r\nThe `cargo::unused_dependencies` transitive dependency check queued every path through the unit graph. For shared dependency graphs, the same unit could be enqueued many times, causing the traversal to grow with the number of paths instead of the number of units.\r\n\r\nThis bounds the traversal by tracking visited units while keeping the existing breadth-first search behavior.\r\n\r\n### How to test and review this PR?\r\n\r\nThe implementation change is limited to `is_transitive_dep` in `src/cargo/diagnostics/rules/unused_dependencies.rs`. Reviewers should check that the traversal still skips the direct dependency as before, while only enqueueing each reachable unit once.",
+ "labels": [
+  "S-waiting-on-author"
+ ],
+ "is_pr": true
+}

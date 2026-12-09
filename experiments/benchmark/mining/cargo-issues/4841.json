@@ -1,0 +1,13 @@
+{
+ "number": 4841,
+ "title": "In windows, the program by cargo run called don't have JOB_OBJECT_LIMIT_BREAKAWAY_OK flag",
+ "body": "My app needs to create a child process with CREATE_BREAKAWAY_FROM_JOB flag, but the program by cargo run called don't have JOB_OBJECT_LIMIT_BREAKAWAY_OK flag, so I got deny error.\r\n\r\nsee https://msdn.microsoft.com/en-US/library/ms684863\r\n\r\nI have to change `cargo run` to `cargo build && .\\target\\debug\\app.exe` to fix this.\r\n\r\nIs it a feature, or a bug?",
+ "labels": [
+  "C-bug",
+  "Command-run",
+  "O-windows",
+  "S-accepted",
+  "A-custom-subcommands"
+ ],
+ "is_pr": false
+}

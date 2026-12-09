@@ -1,0 +1,22 @@
+{
+  "id": "fix-cargo-17594",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "3022244f7ba6d509b2db1fc65900f4bdda1d52a9",
+  "parent": "cf423f68a8c95c5b4c5e97470d706af7e6c19b17",
+  "date": "2026-10-17",
+  "title": "fix(config): Apply dotted tuple support for rustflags",
+  "pr": 17594,
+  "issue": 17593,
+  "src_files": [
+    "src/compiler/build_context/target_info.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/rustflags.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-cf423f68/index.scip",
+  "status": "candidate"
+}

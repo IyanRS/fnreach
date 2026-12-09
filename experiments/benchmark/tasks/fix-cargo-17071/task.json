@@ -1,0 +1,22 @@
+{
+  "id": "fix-cargo-17071",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "b50aa179d3d1099b53548bc8693dd17ddd019ab4",
+  "parent": "3ddc827746fd73532741394f9395738c21acfdbe",
+  "date": "2026-06-10",
+  "title": "fix(publish): avoid false deadlock when to_confirm is non-empty",
+  "pr": 17071,
+  "issue": 17028,
+  "src_files": [
+    "src/cargo/ops/registry/publish.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/publish.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-3ddc827746/index.scip",
+  "status": "candidate"
+}

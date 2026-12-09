@@ -1,0 +1,12 @@
+{
+ "number": 17507,
+ "title": "`cargo metadata` output for feature metadata",
+ "body": "### Problem\n\nRFC 3416 and RFC 3485  are both implemented in #15056 and #17447.\n\nA Cargo feature can now be a table with metadata including `enables` and `doc`. However, `cargo metadata` output still doesn't include any of those feature metadata at all. This makes external tools harder to consumer the information.\n\nThis was left as an RFC unresolved question that should be figured out before stabilization.\n\n\n\n### Proposed Solution\n\nSome possible solutions:\n\n\n* Add a parallel field mirroring `features` like one map per feature\n  (<https://github.com/rust-lang/rfcs/pull/3485#issuecomment-2229613051>, <https://github.com/rust-lang/rfcs/pull/3485#discussion_r2330527551>)\n  Downside is that we carry duplicates until format version v2.\n\n  Example:\n\n  ```json\n  \"features\": {\n      \"default\": [\"serde\"],\n      \"serde\": [\"dep:serde\"]\n  },\n  \"features_v2\": {\n      \"default\": { \"enables\": [\"serde\"] },\n      \"serde\": { \"enables\": [\"dep:serde\"], \"doc\": \"Enables support for serialization via serde.\" }\n  }\n  ```\n\n* Add a parallel field with only the new info.\n  Smaller than full mirror field, but consumer need extra work to merge two maps\n\n* Change `features` in place (<https://github.com/rust-lang/rfcs/pull/3485#issuecomment-3262149802>).\n  It is a type change though so it may be considered a breaking change, like at least `cargo_metadata` need to update to be able to consume it.\n\n* Bump to format-version 2.\n  (<https://github.com/rust-lang/rfcs/pull/3485#issuecomment-2229243153>)\n  This is the cleanest one, but we anyway need to support the v1 format forever and v2 would be opt-in.\n\n\nBefore jumping into any solutions, keep in mind that our JSON [compatibility policy](https://doc.rust-lang.org/nightly/cargo/commands/cargo-metadata.html#compatibility) says adding fields is fine within a format version. Type changes are not.\n\n### Notes\n\nPart of #14157 and #17445\n\n<!-- TRIAGEBOT_START -->\n\n<!-- TRIAGEBOT_ASSIGN_START -->\n\n<!-- TRIAGEBOT_ASSIGN_END -->\n<!-- TRIAGEBOT_END -->",
+ "labels": [
+  "Command-metadata",
+  "C-feature-request",
+  "S-accepted",
+  "Z-feature-metadata"
+ ],
+ "is_pr": false
+}

@@ -1,0 +1,79 @@
+diff --git a/doc/book/src/guide/build-performance.md b/doc/book/src/guide/build-performance.md
+index e314bcc01..f50366561 100644
+--- a/doc/book/src/guide/build-performance.md
++++ b/doc/book/src/guide/build-performance.md
+@@ -28,30 +28,21 @@ Common locations to override defaults are:
+ Recommendation: Add to your `Cargo.toml` or `.cargo/config.toml`:
+ 
+ ```toml
+-[profile.dev]
+-debug = "line-tables-only"
+-
+ [profile.dev.package."*"]
+ debug = false
+-
+-[profile.debugging]
+-inherits = "dev"
+-debug = true
+ ```
+ 
+ This will:
+ - Change the [`dev` profile](../reference/profiles.md#dev) (default for development commands) to:
+-  - Limit [debug information](../reference/profiles.md#debug) for workspace members to what is needed for useful panic backtraces
+-  - Avoid generating any debug information for dependencies
++  - Avoid generating any [debug information](../reference/profiles.md#debug) for dependencies
+ - Provide an opt-in for when debugging via [`--profile debugging`](../reference/profiles.md#custom-profiles)
+ 
+-> **Note:** re-evaluating the `dev` profile is being tracked in [#15931](https://github.com/rust-lang/cargo/issues/15931).
++> **Note:**  The `dev` profile defaults to what is needed for useful panic backtraces
+ 
+ Trade-offs:
+ - ✅ Faster code generation (`cargo build`)
+ - ✅ Faster link times
+ - ✅ Smaller disk usage of the `target` directory
+-- ❌ Requires a full rebuild to have a high-quality debugger experience
+ 
+ ### Use an alternative codegen backend
+ 
+diff --git a/doc/book/src/reference/profiles.md b/doc/book/src/reference/profiles.md
+index 22563c5ee..a372e38e9 100644
+--- a/doc/book/src/reference/profiles.md
++++ b/doc/book/src/reference/profiles.md
+@@ -422,7 +422,7 @@ The default settings for the `dev` profile are:
+ ```toml
+ [profile.dev]
+ opt-level = 0
+-debug = true
++debug = "line-tables-only"
+ split-debuginfo = '...'  # Platform-specific.
+ strip = "none"
+ debug-assertions = true
+@@ -444,6 +444,7 @@ The default settings for the `debug` profile are:
+ ```toml
+ [profile.debug]
+ inherits = "dev"
++debug = true
+ ```
+ 
+ ### release
+diff --git a/src/workspace/profiles.rs b/src/workspace/profiles.rs
+index 08221802c..bf436410c 100644
+--- a/src/workspace/profiles.rs
++++ b/src/workspace/profiles.rs
+@@ -157,6 +157,7 @@ impl Profiles {
+                 "debug",
+                 TomlProfile {
+                     inherits: Some(String::from("dev")),
++                    debug: Some(TomlDebugInfo::Full),
+                     ..TomlProfile::default()
+                 },
+             ),
+@@ -774,7 +775,7 @@ impl Profile {
+         Profile {
+             name: "dev".into(),
+             root: ProfileRoot::Debug,
+-            debuginfo: DebugInfo::Resolved(TomlDebugInfo::Full),
++            debuginfo: DebugInfo::Resolved(TomlDebugInfo::LineTablesOnly),
+             debug_assertions: true,
+             overflow_checks: true,
+             incremental: true,

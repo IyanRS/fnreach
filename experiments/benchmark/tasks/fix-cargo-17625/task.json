@@ -1,0 +1,23 @@
+{
+  "id": "fix-cargo-17625",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "1dd6c6c281fc42c3d74db37d375dc782fae015ab",
+  "parent": "07999b69c031c29852957e6d6eafc117c9310a94",
+  "date": "2026-10-23",
+  "title": "Fix unused dep annotation",
+  "pr": 17625,
+  "issue": 17609,
+  "src_files": [
+    "src/diagnostics/rules/unused_dependencies.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/lints/unused_dependencies.rs",
+    "tests/testsuite/warning_override.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-07999b69c0/index.scip",
+  "status": "candidate"
+}

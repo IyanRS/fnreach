@@ -1,0 +1,22 @@
+{
+  "id": "fix-cargo-17509",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "3d7cf6e937d6127d0f49881bf689c560b36d35c4",
+  "parent": "4575705a1c78dab1fc3ba1e0b98bfefe6d329d38",
+  "date": "2026-09-25",
+  "title": "fix(package): preserve feature metadata in normalized manifests",
+  "pr": 17509,
+  "issue": 17472,
+  "src_files": [
+    "src/workspace/parser/mod.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/features.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-4575705a1c/index.scip",
+  "status": "candidate"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "fix-cargo-17608",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "00247ca01e36d3f7406210c6742463e6b6c0b781",
+  "parent": "31d3246e0e8d3a80d4a90b54aa48ff180adb408b",
+  "date": "2026-10-28",
+  "title": "Suppress `dead_code_pub_in_binary` for library test units",
+  "pr": 17608,
+  "issue": 17619,
+  "src_files": [
+    "src/compiler/mod.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/check.rs",
+    "tests/testsuite/profile_targets.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-31d3246e0e/index.scip",
+  "status": "candidate"
+}

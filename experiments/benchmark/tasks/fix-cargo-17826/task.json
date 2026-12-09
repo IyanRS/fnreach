@@ -1,0 +1,29 @@
+{
+  "id": "fix-cargo-17826",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "1f622b864a85a90a7a962effde405244eb563598",
+  "parent": "c0d7d24967ebd477d353d17d595e165f0f6317c0",
+  "date": "2026-12-02",
+  "title": "feat(timings): stabilize `-Zmem-stats`",
+  "pr": 17826,
+  "issue": 17577,
+  "src_files": [
+    "src/compiler/build_context/mod.rs",
+    "src/compiler/timings/mod.rs",
+    "src/workspace/features.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/build_analysis.rs",
+    "tests/testsuite/cargo/z_help/stdout.term.svg",
+    "tests/testsuite/timings.rs"
+  ],
+  "other_files": [
+    "doc/book/src/reference/timings.md",
+    "doc/book/src/reference/unstable.md"
+  ],
+  "stratum": "multi",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-c0d7d24967/index.scip",
+  "status": "candidate"
+}

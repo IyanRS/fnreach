@@ -26,6 +26,11 @@ What the account can and cannot do (checked by `python -m bench.wincheck`):
    docs), the cargo registry cache and `target\release\fxmap.exe`, and sets the permissions.
    Run it again after `python -m bench prefetch`, a toolchain update or a `fxmap` rebuild.
 3. `python -m bench.wincheck` with `BENCH_RUN_AS=lodagent`: every line must say `ok`.
+4. Optional, for cargo's real-work tasks: cargo's test suite writes its test projects under the
+   target dir, about 10 GB per full run. To keep target dirs off a small system disk, make a
+   folder elsewhere that the agent can modify, the same way as `C:\lodbench\work`:
+   `icacls D:\x /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*<your SID>:(OI)(CI)F" "*<lodagent SID>:(OI)(CI)M"`,
+   and set `BENCH_TARGET_ROOT=D:\x` for every `python -m bench` command.
 
 Then run the benchmark with `BENCH_RUN_AS=lodagent` set (and `BENCH_JOBS`, default 2):
 

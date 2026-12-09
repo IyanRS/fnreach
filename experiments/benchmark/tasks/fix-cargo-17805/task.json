@@ -1,0 +1,22 @@
+{
+  "id": "fix-cargo-17805",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "2a5e21d6df65c6fbcf5d429d98e59f33ad526ad9",
+  "parent": "fdfd6a721e386bd3d3e84282c7ef3f6cba2a030e",
+  "date": "2026-11-27",
+  "title": "fix(clean): Don't double count hardlinks when actually cleaning",
+  "pr": 17805,
+  "issue": 17812,
+  "src_files": [
+    "src/ops/cargo_clean.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/clean.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-fdfd6a72/index.scip",
+  "status": "candidate"
+}

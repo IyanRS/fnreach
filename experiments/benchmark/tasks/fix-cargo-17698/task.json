@@ -1,0 +1,22 @@
+{
+  "id": "fix-cargo-17698",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "9d17b597701c9194dc2fe0156849d13867eb6a13",
+  "parent": "c07ac2c4d12237effc4b94f4543769b421790045",
+  "date": "2026-11-07",
+  "title": "fix(lockfile): sort unused patches in Cargo.lock",
+  "pr": 17698,
+  "issue": 17375,
+  "src_files": [
+    "src/resolver/encode.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/patch.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-c07ac2c4d1/index.scip",
+  "status": "candidate"
+}

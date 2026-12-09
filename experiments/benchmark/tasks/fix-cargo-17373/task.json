@@ -1,0 +1,22 @@
+{
+  "id": "fix-cargo-17373",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "e58ed5577389b5cf597dca04bc53f4134b6444dc",
+  "parent": "75d17360928f57ff2a7d2f2da1c753f5fe1926d1",
+  "date": "2026-08-27",
+  "title": "fix(run): Printing a new line to avoid overwriting error code after \\r",
+  "pr": 17373,
+  "issue": 17343,
+  "src_files": [
+    "src/bin/cargo/commands/run.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/run.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-75d1736092/index.scip",
+  "status": "candidate"
+}

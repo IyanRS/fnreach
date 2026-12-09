@@ -1,0 +1,23 @@
+{
+  "id": "fix-cargo-17135",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "83acc2ea93e13544f66db275c518ed76607ec37e",
+  "parent": "42eefe07e24ce74e0495620dc1661dae2dc206b1",
+  "date": "2026-07-03",
+  "title": "fix(bindeps): register transitive artifact targets",
+  "pr": 17135,
+  "issue": 10647,
+  "src_files": [
+    "src/cargo/core/resolver/resolve.rs",
+    "src/cargo/ops/resolve.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/artifact_dep.rs"
+  ],
+  "other_files": [],
+  "stratum": "multi",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-42eefe07e2/index.scip",
+  "status": "candidate"
+}

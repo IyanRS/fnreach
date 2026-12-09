@@ -1,0 +1,22 @@
+{
+  "id": "fix-cargo-17469",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "c8703d8e515b2122d8c886accd279ec0e657258d",
+  "parent": "f325466b745072e7781470fd95fba67f6e969390",
+  "date": "2026-09-16",
+  "title": "fix: return correct package specs when resolving workspace deps",
+  "pr": 17469,
+  "issue": 16583,
+  "src_files": [
+    "src/ops/resolve.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/feature_unification.rs"
+  ],
+  "other_files": [],
+  "stratum": "single",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-f325466b74/index.scip",
+  "status": "candidate"
+}

@@ -1,0 +1,124 @@
+diff --git a/doc/book/src/reference/timings.md b/doc/book/src/reference/timings.md
+index 1b6742f08..4c0fbf308 100644
+--- a/doc/book/src/reference/timings.md
++++ b/doc/book/src/reference/timings.md
+@@ -64,4 +64,10 @@ Tips for addressing compile times:
+   your attention on improving that one crate to improve parallelism.
+ 
+ The last table lists the total time and "codegen" time spent on each unit,
+-as well as the features that were enabled during each unit's compilation.
++its peak memory usage (resident set size),
++and the features that were enabled during each unit's compilation.
++
++> [!NOTE]
++> Peak memory is currently a lower bound.
++> On Unix, it is the largest RSS of a single process in the unit's process tree.
++> On Windows, it covers only the unit's own process.
+diff --git a/doc/book/src/reference/unstable.md b/doc/book/src/reference/unstable.md
+index 9583454ef..b28af7416 100644
+--- a/doc/book/src/reference/unstable.md
++++ b/doc/book/src/reference/unstable.md
+@@ -100,7 +100,6 @@ Each new feature described below should explain how to use it.
+     * [fine-grain-locking](#fine-grain-locking) --- Use fine grain locking instead of locking the entire build cache
+     * [json-target-spec](#json-target-spec) --- Allows the use of `.json` custom target specs.
+     * [hint-msrv](#hint-msrv) --- Allows Cargo to set `-Zhint-msrv`
+-    * [mem-stats](#mem-stats) --- Reports peak memory usage per build unit in `--timings`.
+ * rustdoc
+     * [rustdoc-map](#rustdoc-map) --- Provides mappings for documentation to link to external sites like [docs.rs](https://docs.rs/).
+     * [scrape-examples](#scrape-examples) --- Shows examples within documentation.
+@@ -1920,19 +1919,6 @@ HTML/JSON output.
+ cargo +nightly -Zsection-timings build --timings
+ ```
+ 
+-## mem-stats
+-
+-Adds a "Peak memory usage per unit" table to the `cargo build --timings` report,
+-showing the peak resident set size of each build unit's process (`rustc`,
+-`rustdoc`, and build scripts).
+-
+-```console
+-cargo +nightly -Zmem-stats build --timings
+-```
+-
+-Peak memory is measured on Unix (`wait4`'s `ru_maxrss`) and Windows
+-(`GetProcessMemoryInfo`); the table is omitted on other platforms.
+-
+ ## Build analysis
+ 
+ * Original Issue: [rust-lang/rust-project-goals#332](https://github.com/rust-lang/rust-project-goals/pull/332)
+@@ -2457,3 +2443,8 @@ See <https://github.com/rust-lang/cargo/pull/17333> for the reason for its remov
+ The `trim-paths` profile option was stabilized in Rust 1.101.
+ See the [`trim-paths` profile setting](profiles.md#trim-paths)
+ for more information.
++
++## mem-stats
++
++Reporting peak memory usage in `--timings` HTML output was stabilized in Rust 1.103.
++See [the timings doc](timings.md#reading-the-graphs) for more information.
+diff --git a/src/compiler/build_context/mod.rs b/src/compiler/build_context/mod.rs
+index b3029e675..5b3737fc7 100644
+--- a/src/compiler/build_context/mod.rs
++++ b/src/compiler/build_context/mod.rs
+@@ -164,10 +164,8 @@ impl<'a, 'gctx> BuildContext<'a, 'gctx> {
+     }
+ 
+     /// Whether to measure the peak memory usage (rusage) of build unit processes.
+-    ///
+-    /// Only true when `-Zmem-stats` is enabled and the build logger is active.
+     pub fn capture_rusage(&self) -> bool {
+-        self.gctx.cli_unstable().mem_stats && self.logger.is_some()
++        self.logger.is_some()
+     }
+ }
+ 
+diff --git a/src/compiler/timings/mod.rs b/src/compiler/timings/mod.rs
+index 4befbc61a..92984b659 100644
+--- a/src/compiler/timings/mod.rs
++++ b/src/compiler/timings/mod.rs
+@@ -233,8 +233,6 @@ impl<'gctx> Timings<'gctx> {
+     }
+ 
+     /// Record the peak memory usage (in bytes) of a unit's process.
+-    ///
+-    /// This should only be called when `-Zmem-stats` is enabled.
+     pub fn unit_peak_memory(&mut self, build_runner: &BuildRunner<'_, '_>, id: JobId, bytes: u64) {
+         let Some(logger) = build_runner.bcx.logger else {
+             return;
+diff --git a/src/workspace/features.rs b/src/workspace/features.rs
+index c3fbe2e38..2775fa6dc 100644
+--- a/src/workspace/features.rs
++++ b/src/workspace/features.rs
+@@ -893,7 +893,6 @@ unstable_cli_options!(
+     hint_msrv: bool = ("Enable passing `package.rust-version` to rustc for lints"),
+     host_config: bool = ("Enable the `[host]` section in the .cargo/config.toml file"),
+     json_target_spec: bool = ("Enable `.json` target spec files"),
+-    mem_stats: bool = ("Report peak memory usage per build unit in --timings output"),
+     minimal_versions: bool = ("Resolve minimal dependency versions instead of maximum"),
+     msrv_policy: bool = ("Enable rust-version aware policy within cargo"),
+     mtime_on_use: bool = ("Configure Cargo to update the mtime of used files"),
+@@ -1019,6 +1018,9 @@ const STABILIZED_MIN_PUBLISH_AGE: &str =
+ 
+ const STABILIZED_TRIM_PATHS: &str = "The `trim-paths` profile option is now always available.";
+ 
++const STABILIZED_MEM_STATS: &str =
++    "Peak memory usage per unit is now always reported in `--timings` output.";
++
+ fn deserialize_comma_separated_list<'de, D>(
+     deserializer: D,
+ ) -> Result<Option<Vec<String>>, D::Error>
+@@ -1402,6 +1404,7 @@ impl CliUnstable {
+             "cargo-lints" => stabilized_warn(k, "1.100", STABILIZED_CARGO_LINTS),
+             "min-publish-age" => stabilized_warn(k, "1.100", STABILIZED_MIN_PUBLISH_AGE),
+             "trim-paths" => stabilized_warn(k, "1.101", STABILIZED_TRIM_PATHS),
++            "mem-stats" => stabilized_warn(k, "1.103", STABILIZED_MEM_STATS),
+ 
+             // Unstable features
+             // Sorted alphabetically:
+@@ -1440,7 +1443,6 @@ impl CliUnstable {
+             "json-target-spec" => self.json_target_spec = parse_empty(k, v)?,
+             "hint-msrv" => self.hint_msrv = parse_empty(k, v)?,
+             "next-lockfile-bump" => self.next_lockfile_bump = parse_empty(k, v)?,
+-            "mem-stats" => self.mem_stats = parse_empty(k, v)?,
+             "minimal-versions" => self.minimal_versions = parse_empty(k, v)?,
+             "msrv-policy" => self.msrv_policy = parse_empty(k, v)?,
+             // can also be set in .cargo/config or with and ENV

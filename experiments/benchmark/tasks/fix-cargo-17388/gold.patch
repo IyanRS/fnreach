@@ -1,0 +1,309 @@
+diff --git a/doc/book/src/commands/cargo-install.md b/doc/book/src/commands/cargo-install.md
+index c2cbbd3c3..dd72b3b70 100644
+--- a/doc/book/src/commands/cargo-install.md
++++ b/doc/book/src/commands/cargo-install.md
+@@ -60,19 +60,14 @@ continuous integration systems.
+ 
+ ### Dealing with the Lockfile
+ 
+-By default, the `Cargo.lock` file that is included with the package will be
+-ignored. This means that Cargo will recompute which versions of dependencies
+-to use, possibly using newer versions that have been released since the
+-package was published. The `--locked` flag can be used to force Cargo to use
+-the packaged `Cargo.lock` file if it is available. This may be useful for
+-ensuring reproducible builds, to use the exact same set of dependencies that
+-were available when the package was published. It may also be useful if a
+-newer version of a dependency is published that no longer builds on your
+-system, or has other problems. The downside to using `--locked` is that you
+-will not receive any fixes or updates to any dependency. Note that Cargo did
+-not start publishing `Cargo.lock` files until version 1.37, which means
+-packages published with prior versions will not have a `Cargo.lock` file
+-available.
++By default, Cargo uses the `Cargo.lock` file included with the package if it is
++available. This ensures that the installed executable uses the dependency versions
++selected when the package was published. If no lockfile is available, including for
++packages published with versions of Cargo before 1.37, Cargo resolves the dependencies
++normally.
++
++The `--locked` flag does not currently change dependency resolution for `cargo install`.
++If no `Cargo.lock` is available, using `--locked` emits a warning.
+ 
+ ### Configuration Discovery
+ 
+diff --git a/doc/man/cargo-install.md b/doc/man/cargo-install.md
+index 8116b6e9b..81cdb435e 100644
+--- a/doc/man/cargo-install.md
++++ b/doc/man/cargo-install.md
+@@ -58,19 +58,14 @@ continuous integration systems.
+ 
+ ### Dealing with the Lockfile
+ 
+-By default, the `Cargo.lock` file that is included with the package will be
+-ignored. This means that Cargo will recompute which versions of dependencies
+-to use, possibly using newer versions that have been released since the
+-package was published. The `--locked` flag can be used to force Cargo to use
+-the packaged `Cargo.lock` file if it is available. This may be useful for
+-ensuring reproducible builds, to use the exact same set of dependencies that
+-were available when the package was published. It may also be useful if a
+-newer version of a dependency is published that no longer builds on your
+-system, or has other problems. The downside to using `--locked` is that you
+-will not receive any fixes or updates to any dependency. Note that Cargo did
+-not start publishing `Cargo.lock` files until version 1.37, which means
+-packages published with prior versions will not have a `Cargo.lock` file
+-available.
++By default, Cargo uses the `Cargo.lock` file included with the package if it is
++available. This ensures that the installed executable uses the dependency versions
++selected when the package was published. If no lockfile is available, including for
++packages published with versions of Cargo before 1.37, Cargo resolves the dependencies
++normally.
++
++The `--locked` flag does not currently change dependency resolution for `cargo install`.
++If no `Cargo.lock` is available, using `--locked` emits a warning.
+ 
+ ### Configuration Discovery
+ 
+diff --git a/doc/man/generated_txt/cargo-install.txt b/doc/man/generated_txt/cargo-install.txt
+index e02443389..5c890c9d3 100644
+--- a/doc/man/generated_txt/cargo-install.txt
++++ b/doc/man/generated_txt/cargo-install.txt
+@@ -68,19 +68,15 @@ DESCRIPTION
+        artifacts on continuous integration systems.
+ 
+    Dealing with the Lockfile
+-       By default, the Cargo.lock file that is included with the package will
+-       be ignored. This means that Cargo will recompute which versions of
+-       dependencies to use, possibly using newer versions that have been
+-       released since the package was published. The --locked flag can be used
+-       to force Cargo to use the packaged Cargo.lock file if it is available.
+-       This may be useful for ensuring reproducible builds, to use the exact
+-       same set of dependencies that were available when the package was
+-       published. It may also be useful if a newer version of a dependency is
+-       published that no longer builds on your system, or has other problems.
+-       The downside to using --locked is that you will not receive any fixes or
+-       updates to any dependency. Note that Cargo did not start publishing
+-       Cargo.lock files until version 1.37, which means packages published with
+-       prior versions will not have a Cargo.lock file available.
++       By default, Cargo uses the Cargo.lock file included with the package if
++       it is available. This ensures that the installed executable uses the
++       dependency versions selected when the package was published. If no
++       lockfile is available, including for packages published with versions of
++       Cargo before 1.37, Cargo resolves the dependencies normally.
++
++       The --locked flag does not currently change dependency resolution for
++       cargo install. If no Cargo.lock is available, using --locked emits a
++       warning.
+ 
+    Configuration Discovery
+        This command operates on system or user level, not project level. This
+diff --git a/etc/man/cargo-install.1 b/etc/man/cargo-install.1
+index 9ce0d8875..f6f05307d 100644
+--- a/etc/man/cargo-install.1
++++ b/etc/man/cargo-install.1
+@@ -88,19 +88,14 @@ specified by setting the \fBCARGO_TARGET_DIR\fR environment variable to a
+ path. In particular, this can be useful for caching build artifacts on
+ continuous integration systems.
+ .SS "Dealing with the Lockfile"
+-By default, the \fBCargo.lock\fR file that is included with the package will be
+-ignored. This means that Cargo will recompute which versions of dependencies
+-to use, possibly using newer versions that have been released since the
+-package was published. The \fB\-\-locked\fR flag can be used to force Cargo to use
+-the packaged \fBCargo.lock\fR file if it is available. This may be useful for
+-ensuring reproducible builds, to use the exact same set of dependencies that
+-were available when the package was published. It may also be useful if a
+-newer version of a dependency is published that no longer builds on your
+-system, or has other problems. The downside to using \fB\-\-locked\fR is that you
+-will not receive any fixes or updates to any dependency. Note that Cargo did
+-not start publishing \fBCargo.lock\fR files until version 1.37, which means
+-packages published with prior versions will not have a \fBCargo.lock\fR file
+-available.
++By default, Cargo uses the \fBCargo.lock\fR file included with the package if it is
++available. This ensures that the installed executable uses the dependency versions
++selected when the package was published. If no lockfile is available, including for
++packages published with versions of Cargo before 1.37, Cargo resolves the dependencies
++normally.
++.sp
++The \fB\-\-locked\fR flag does not currently change dependency resolution for \fBcargo install\fR\&.
++If no \fBCargo.lock\fR is available, using \fB\-\-locked\fR emits a warning.
+ .SS "Configuration Discovery"
+ This command operates on system or user level, not project level.
+ This means that the local \fIconfiguration discovery\fR <https://doc.rust\-lang.org/cargo/reference/config.html#hierarchical\-structure> is ignored.
+diff --git a/src/ops/cargo_compile/mod.rs b/src/ops/cargo_compile/mod.rs
+index 084804d37..bf55ba185 100644
+--- a/src/ops/cargo_compile/mod.rs
++++ b/src/ops/cargo_compile/mod.rs
+@@ -669,15 +669,7 @@ pub fn create_bcx<'a, 'gctx>(
+                 let version = &unit.pkg.version();
+                 writeln!(&mut message, "  {name}@{version} requires rustc {msrv}").unwrap();
+             }
+-            if ws.is_ephemeral() {
+-                if ws.ignore_lock() {
+-                    writeln!(
+-                        &mut message,
+-                        "Try re-running `cargo install` with `--locked`"
+-                    )
+-                    .unwrap();
+-                }
+-            } else if !local_incompatible {
++            if !ws.is_ephemeral() && !local_incompatible {
+                 writeln!(
+                     &mut message,
+                     "Either upgrade rustc or select compatible dependency versions with
+diff --git a/src/ops/cargo_install.rs b/src/ops/cargo_install.rs
+index 7be6b9828..e1d38ffde 100644
+--- a/src/ops/cargo_install.rs
++++ b/src/ops/cargo_install.rs
+@@ -640,7 +640,7 @@ impl<'gctx> InstallablePackage<'gctx> {
+     }
+ 
+     fn check_yanked_install(&self) -> CargoResult<()> {
+-        if self.ws.ignore_lock() || !self.ws.root().join("Cargo.lock").exists() {
++        if !self.ws.root().join("Cargo.lock").exists() {
+             return Ok(());
+         }
+         // It would be best if `source` could be passed in here to avoid a
+@@ -648,12 +648,7 @@ impl<'gctx> InstallablePackage<'gctx> {
+         // wouldn't be available for `compile_with_exec`.
+         let dry_run = false;
+         let (pkg_set, resolve) = ops::resolve_ws(&self.ws, dry_run)?;
+-        ops::check_yanked(
+-            self.ws.gctx(),
+-            &pkg_set,
+-            &resolve,
+-            "consider running without --locked",
+-        )
++        ops::check_yanked(self.ws.gctx(), &pkg_set, &resolve, None)
+     }
+ }
+ 
+@@ -931,7 +926,6 @@ fn make_ws_rustc_target<'gctx>(
+         ws
+     };
+     ws.set_resolve_feature_unification(FeatureUnification::Selected);
+-    ws.set_ignore_lock(gctx.lock_update_allowed());
+     ws.set_requested_lockfile_path(None);
+     ws.set_require_optional_deps(false);
+ 
+diff --git a/src/ops/cargo_package/mod.rs b/src/ops/cargo_package/mod.rs
+index ed47e1e8a..cba10c607 100644
+--- a/src/ops/cargo_package/mod.rs
++++ b/src/ops/cargo_package/mod.rs
+@@ -37,7 +37,7 @@ use anyhow::{Context as _, bail};
+ use cargo_util::paths;
+ use cargo_util_schemas::index::{IndexPackage, RegistryDependency};
+ use cargo_util_schemas::messages;
+-use cargo_util_terminal::report::Level;
++use cargo_util_terminal::report::{Group, Level};
+ use cargo_util_terminal::{Shell, Verbosity};
+ use flate2::{Compression, GzBuilder};
+ use futures::TryStreamExt;
+@@ -794,7 +794,7 @@ fn build_lock(
+         gctx,
+         &pkg_set,
+         &new_resolve,
+-        "consider updating to a version that is not yanked",
++        Some("consider updating to a version that is not yanked"),
+     )?;
+ 
+     ops::resolve_to_string(&tmp_ws, &mut new_resolve)
+@@ -1034,7 +1034,7 @@ pub fn check_yanked(
+     gctx: &GlobalContext,
+     pkg_set: &PackageSet<'_>,
+     resolve: &Resolve,
+-    hint: &str,
++    hint: Option<&str>,
+ ) -> CargoResult<()> {
+     // Checking the yanked status involves taking a look at the registry and
+     // maybe updating files, so be sure to lock it here.
+@@ -1064,15 +1064,16 @@ pub fn check_yanked(
+                 .await?;
+ 
+             if yanked {
+-                gctx.shell().print_report(
+-                    &[Level::WARNING
+-                        .secondary_title(format!(
+-                            "package `{pkg_id}` in Cargo.lock is yanked in registry `{}`",
+-                            pkg_id.source_id().display_registry_name(),
+-                        ))
+-                        .element(Level::HELP.message(hint))],
+-                    false,
+-                )?;
++                let mut warning = Group::with_title(Level::WARNING.secondary_title(format!(
++                    "package `{pkg_id}` in Cargo.lock is yanked in registry `{}`",
++                    pkg_id.source_id().display_registry_name()
++                )));
++
++                if let Some(hint) = hint {
++                    warning = warning.element(Level::HELP.message(hint));
++                }
++
++                gctx.shell().print_report(&[warning], false)?;
+             }
+             CargoResult::Ok(())
+         })
+diff --git a/src/ops/resolve.rs b/src/ops/resolve.rs
+index 5eee9c290..466cba170 100644
+--- a/src/ops/resolve.rs
++++ b/src/ops/resolve.rs
+@@ -175,22 +175,7 @@ pub fn resolve_ws_with_opts<'gctx>(
+         .collect();
+     let specs = &specs[..];
+     let mut registry = ws.package_registry()?;
+-    let (resolve, resolved_with_overrides) = if ws.ignore_lock() {
+-        let add_patches = true;
+-        let resolve = None;
+-        let resolved_with_overrides = resolve_with_previous(
+-            &mut registry,
+-            ws,
+-            cli_features,
+-            has_dev_units,
+-            resolve.as_ref(),
+-            None,
+-            specs,
+-            add_patches,
+-        )?;
+-        ops::print_lockfile_changes(ws, None, &resolved_with_overrides, &mut registry)?;
+-        (resolve, resolved_with_overrides)
+-    } else if ws.require_optional_deps() {
++    let (resolve, resolved_with_overrides) = if ws.require_optional_deps() {
+         // First, resolve the root_package's *listed* dependencies, as well as
+         // downloading and updating all remotes and such.
+         let resolve = resolve_with_registry(ws, &mut registry, dry_run)?;
+diff --git a/src/workspace/workspace.rs b/src/workspace/workspace.rs
+index 976dad96f..10f44b03b 100644
+--- a/src/workspace/workspace.rs
++++ b/src/workspace/workspace.rs
+@@ -111,10 +111,6 @@ pub struct Workspace<'gctx> {
+     /// `packages` up above, used in the `load` method down below.
+     loaded_packages: RefCell<HashMap<PathBuf, Package>>,
+ 
+-    /// If `true`, then the resolver will ignore any existing `Cargo.lock`
+-    /// file. This is set for `cargo install` without `--locked`.
+-    ignore_lock: bool,
+-
+     /// Requested path of the lockfile (i.e. passed as the cli flag)
+     requested_lockfile_path: Option<PathBuf>,
+ 
+@@ -262,7 +258,6 @@ impl<'gctx> Workspace<'gctx> {
+             is_ephemeral: false,
+             require_optional_deps: true,
+             loaded_packages: RefCell::new(HashMap::default()),
+-            ignore_lock: false,
+             requested_lockfile_path: None,
+             resolve_behavior: ResolveBehavior::V1,
+             resolve_honors_rust_version: false,
+@@ -706,15 +701,6 @@ impl<'gctx> Workspace<'gctx> {
+         self
+     }
+ 
+-    pub fn ignore_lock(&self) -> bool {
+-        self.ignore_lock
+-    }
+-
+-    pub fn set_ignore_lock(&mut self, ignore_lock: bool) -> &mut Workspace<'gctx> {
+-        self.ignore_lock = ignore_lock;
+-        self
+-    }
+-
+     /// Returns the directory where the lockfile is in.
+     pub fn lock_root(&self) -> Filesystem {
+         if let Some(requested) = self.requested_lockfile_path.as_ref() {

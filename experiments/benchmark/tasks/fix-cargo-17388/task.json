@@ -1,0 +1,37 @@
+{
+  "id": "fix-cargo-17388",
+  "repo": "rust-lang/cargo",
+  "project": "Cargo, the Rust package manager",
+  "commit": "7941be6fb416b4cd9666aef7b858dfea25587a8c",
+  "parent": "fa45a177bd4ca038a9290643bac3b08c41953a28",
+  "date": "2026-09-11",
+  "title": "fix(install): use packaged lockfile by default",
+  "pr": 17388,
+  "issue": 7169,
+  "src_files": [
+    "src/ops/cargo_compile/mod.rs",
+    "src/ops/cargo_install.rs",
+    "src/ops/cargo_package/mod.rs",
+    "src/ops/resolve.rs",
+    "src/workspace/workspace.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/directory.rs",
+    "tests/testsuite/https.rs",
+    "tests/testsuite/install.rs",
+    "tests/testsuite/min_publish_age.rs",
+    "tests/testsuite/publish_lockfile.rs",
+    "tests/testsuite/required_features.rs",
+    "tests/testsuite/rust_version.rs"
+  ],
+  "other_files": [
+    "doc/book/src/commands/cargo-install.md",
+    "doc/man/cargo-install.md",
+    "doc/man/generated_txt/cargo-install.txt",
+    "etc/man/cargo-install.1"
+  ],
+  "stratum": "multi",
+  "test_bin": "testsuite",
+  "scip": "scip-cargo-fa45a177bd/index.scip",
+  "status": "candidate"
+}

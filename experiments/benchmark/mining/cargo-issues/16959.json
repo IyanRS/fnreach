@@ -1,0 +1,11 @@
+{
+ "number": 16959,
+ "title": "Tracking Issue for inherit-default-features",
+ "body": "### Summary\n\nRFC: [#3945](https://github.com/rust-lang/rfcs/pull/3945)\nOriginal issue: #12162\nImplementation: TODO\nDocumentation: TODO\n\nThis allows setting a dependency with `default-features = false` when inheriting from a workspace where default-features is not disabled.\n\n\n\n### Unresolved Issues\n\n_No response_\n\n### Future Extensions\n\n_No response_\n\n### About tracking issues\n\nTracking issues are used to record the overall progress of implementation.\nThey are also used as hubs connecting to other relevant issues, e.g., bugs or open design questions.\nA tracking issue is however *not* meant for large scale discussion, questions, or bug reports about a feature.\nInstead, open a dedicated issue for the specific matter and add the relevant feature gate label.\n",
+ "labels": [
+  "A-features",
+  "C-tracking-issue",
+  "A-workspace-inheritance"
+ ],
+ "is_pr": false
+}

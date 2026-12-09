@@ -1,0 +1,15 @@
+{
+ "number": 17577,
+ "title": "Tracking Issue for `-Zmem-stats`",
+ "body": "### Summary\n\nOriginal issue: https://github.com/rust-lang/cargo/issues/17520\nImplementation: https://github.com/rust-lang/cargo/pull/17531\nDocumentation: https://doc.rust-lang.org/nightly/cargo/reference/unstable.html#my-feature\n\nTrack \"peak memory usage per unit\" metric in Cargo timing report, showing the peak resident set size of each build unit\u2019s process.\n\n\n\n\n### Unresolved Issues\n\n* [x] HTML UI polish (merge the table into main unit table; give a table column sort feature) https://github.com/rust-lang/cargo/pull/17631\n* [ ] `cargo report timings` and `-Zbuild-analysis` integration\n\n### Future Extensions\n\n* More per-unit metrics like CPU and disk space usage\n\n### About tracking issues\n\nTracking issues are used to record the overall progress of implementation.\nThey are also used as hubs connecting to other relevant issues, e.g., bugs or open design questions.\nA tracking issue is however *not* meant for large scale discussion, questions, or bug reports about a feature.\nInstead, open a dedicated issue for the specific matter and add the relevant feature gate label.\n",
+ "labels": [
+  "T-cargo",
+  "C-tracking-issue",
+  "finished-final-comment-period",
+  "disposition-merge",
+  "S-waiting-on-review",
+  "A-timings",
+  "to-announce"
+ ],
+ "is_pr": false
+}

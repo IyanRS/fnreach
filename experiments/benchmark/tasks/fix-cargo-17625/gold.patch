@@ -1,0 +1,17 @@
+diff --git a/src/diagnostics/rules/unused_dependencies.rs b/src/diagnostics/rules/unused_dependencies.rs
+index 3ee550a93..d933048dc 100644
+--- a/src/diagnostics/rules/unused_dependencies.rs
++++ b/src/diagnostics/rules/unused_dependencies.rs
+@@ -316,11 +316,10 @@ fn lint_package_build_results(
+                     && let Some(contents) = contents
+                     && let Some(span) = get_key_value_span(document, &toml_path)
+                 {
+-                    let span = span.key.start..span.value.end;
+                     primary = primary.element(
+                         Snippet::source(contents)
+                             .path(&manifest_path)
+-                            .annotation(AnnotationKind::Primary.span(span)),
++                            .annotation(AnnotationKind::Primary.span(span.key)),
+                     );
+                 } else {
+                     primary = primary.element(Origin::path(&manifest_path));
