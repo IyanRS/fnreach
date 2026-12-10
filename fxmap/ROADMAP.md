@@ -162,8 +162,8 @@ have ideas worth taking.
    is data flow, out of fxmap's reach. The runs found `for e in WalkDir::new(..)` linked to
    every `next` of walkdir (fixed: a dependency's builder methods keep the type, and a type's
    `IntoIterator` gives its `next`). Asked for: functions of the workspace's other crates
-   (`cargo_util::paths::remove_dir_all`) as nodes, and answers under a flag's value
-   (`dry_run = true`). Left to do:
+   (`cargo_util::paths::remove_dir_all`) as nodes (done for `callers`), and answers under a
+   flag's value (done: `--assume dry_run=true`). Left to do:
    - Dependencies have no index, so their method calls on values of unknown type are holes.
      Index the dependencies a question reaches, or type more receivers from syntax.
    - Calls that std makes into the crate's trait impls (`Display` in `format!`, `Ord` in a sort,

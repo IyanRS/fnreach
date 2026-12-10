@@ -127,7 +127,7 @@ fn run() -> Result<ExitCode, String> {
         for a in rest {
             if skip {
                 skip = false;
-            } else if ["--from", "--depth", "--effect", "--repo", "--crate", "--limit", "--out", "--fail-on"].contains(&a.as_str()) {
+            } else if ["--from", "--depth", "--effect", "--repo", "--crate", "--limit", "--out", "--fail-on", "--assume"].contains(&a.as_str()) {
                 skip = true;
             } else if !a.starts_with('-') {
                 v.push(a);
@@ -161,7 +161,28 @@ fn run() -> Result<ExitCode, String> {
     let t0 = std::time::Instant::now();
     let timing = std::env::var_os("FXMAP_TIMING").is_some();
     let lap = |what: &str| if timing { eprintln!("fxmap: timing: {what} at {:.2}s", t0.elapsed().as_secs_f64()) };
-    let mut k = parse::load_crate(&root)?;
+    // `--assume NAME=true|false` (repeatable): read the crate as if those conditions had that value.
+    let mut assume = vec![];
+    for (i, a) in rest.iter().enumerate() {
+        if a == "--assume" {
+            let v = rest.get(i + 1).ok_or("--assume needs NAME=true or NAME=false")?;
+            let (n, b) = v.split_once('=').ok_or("--assume needs NAME=true or NAME=false")?;
+            let b: bool = b.parse().map_err(|_| format!("--assume {v}: the value is true or false"))?;
+            assume.push((n.trim().to_string(), b));
+        }
+    }
+    *parse::ASSUME.lock().unwrap() = assume.clone();
+    let k = parse::load_crate(&root);
+    parse::ASSUME.lock().unwrap().clear();
+    let mut k = k?;
+    if !assume.is_empty() {
+        let what: Vec<String> = assume.iter().map(|(n, b)| format!("{n} = {b}")).collect();
+        eprintln!(
+            "fxmap: assuming {} in this crate's code: {} `if`s decided, the branches they rule out are left out (dependencies are read as they are)",
+            what.join(", "),
+            parse::SKIPPED.load(std::sync::atomic::Ordering::Relaxed)
+        );
+    }
     lap("crate parsed");
     let mut index = match &scip_path {
         Some(p) => Some(scip::Index::load(p)?),

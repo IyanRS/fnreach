@@ -1277,13 +1277,20 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         let (on_true, on_false) = self.cond_guard(&e.cond);
         let n = self.guard.len();
         let text = cond_text(&e.cond);
+        // `--assume NAME=VALUE`: a branch the assumed values rule out is not read.
+        let decided = assumed(&e.cond);
+        if decided.is_some() {
+            SKIPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         self.guard.extend(on_true);
         self.cond.push(format!("if {text}"));
-        self.visit_block(&e.then_branch);
+        if decided != Some(false) {
+            self.visit_block(&e.then_branch);
+        }
         self.cond.pop();
         self.guard.truncate(n);
         self.env = saved;
-        if let Some((_, el)) = &e.else_branch {
+        if let (Some((_, el)), false) = (&e.else_branch, decided == Some(true)) {
             self.guard.extend(on_false);
             // `else if`: its own condition is pushed inside.
             let chained = matches!(&**el, syn::Expr::If(_));
@@ -1655,4 +1662,37 @@ fn is_cfg_test(attrs: &[syn::Attribute]) -> bool {
 
 fn is_test(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|a| a.path().is_ident("test"))
+}
+
+/// `--assume NAME=VALUE`: while the crate is read, a condition that tests a variable, a field
+/// or a method without arguments named NAME (`dry_run`, `self.dry_run`, `opts.dry_run()`) has
+/// that value, and the branch it rules out is left out. Dependencies are read without it.
+pub static ASSUME: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
+/// How many `if`s the assumed values decided.
+pub static SKIPPED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The value of `cond` under `ASSUME`, if it decides it.
+fn assumed(cond: &syn::Expr) -> Option<bool> {
+    let named = |n: &str| ASSUME.lock().ok()?.iter().find(|(a, _)| a == n).map(|(_, v)| *v);
+    match cond {
+        syn::Expr::Path(p) => named(&p.path.get_ident()?.to_string()),
+        syn::Expr::Field(f) => match &f.member {
+            syn::Member::Named(i) => named(&i.to_string()),
+            _ => None,
+        },
+        syn::Expr::MethodCall(m) if m.args.is_empty() => named(&m.method.to_string()),
+        syn::Expr::Unary(u) if matches!(u.op, syn::UnOp::Not(_)) => assumed(&u.expr).map(|v| !v),
+        syn::Expr::Paren(p) => assumed(&p.expr),
+        syn::Expr::Binary(b) if matches!(b.op, syn::BinOp::And(_)) => match (assumed(&b.left), assumed(&b.right)) {
+            (Some(false), _) | (_, Some(false)) => Some(false),
+            (Some(true), Some(true)) => Some(true),
+            _ => None,
+        },
+        syn::Expr::Binary(b) if matches!(b.op, syn::BinOp::Or(_)) => match (assumed(&b.left), assumed(&b.right)) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (Some(false), Some(false)) => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
 }
