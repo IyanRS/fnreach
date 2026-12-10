@@ -197,6 +197,9 @@ pub struct Func {
     /// Method call (line, column of the name) -> the method call its receiver is the result
     /// of (`self.stderr()` in `self.stderr().write_all(..)`): name, line, column.
     pub recv_call: BTreeMap<(usize, usize), (String, usize, usize)>,
+    /// Calls whose error returns from the function (`validate(..)?`, `f(..).map_err(..)?`):
+    /// the name called and its line. What runs after one has passed it.
+    pub tried: Vec<(String, usize)>,
     /// The variables and fields this function returns (its tail, the tails of its branches,
     /// its `return`s): name, line, column; `.name` for what a method call returns, `?` for a
     /// value that is neither.

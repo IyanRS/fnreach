@@ -322,6 +322,21 @@ struct Entry {
     line: usize,
 }
 
+/// The calls earlier in `id` whose error returns from it (`?`), nearest first: the checks a
+/// call at `line` runs after, if it is in the same branch (`validate_inside_dst(..)?`).
+fn passed(k: &Crate, id: &str, line: usize) -> String {
+    let Some(f) = k.fns.get(id) else { return String::new() };
+    let mut before: Vec<&(String, usize)> = f.tried.iter().filter(|(_, l)| *l < line && *l >= f.line).collect();
+    if before.is_empty() {
+        return String::new();
+    }
+    before.sort_by_key(|(_, l)| std::cmp::Reverse(*l));
+    let n = before.len();
+    let shown: Vec<String> = before.iter().take(3).map(|(c, l)| format!("`{c}(..)?` at {l}")).collect();
+    let more = if n > 3 { format!(" and {} more", n - 3) } else { String::new() };
+    format!("   [after {}{more}, if on its path]", shown.join(", "))
+}
+
 /// Every call in function `id` that leads to effect `e`, with the chain from each: certain
 /// ones first, then ones under no condition, then shorter ones. `chains`: work out each
 /// chain (else `text` is empty).
@@ -600,7 +615,7 @@ fn show_effect(k: &Crate, id: &str, e: &str) -> Result<String, String> {
             all.len()
         ));
         for x in all.iter().take(ENTRIES_SHOWN) {
-            out.push_str(&format!("  - {}{}\n", if x.sure { "" } else { "maybe: " }, x.text));
+            out.push_str(&format!("  - {}{}{}\n", if x.sure { "" } else { "maybe: " }, x.text, passed(k, id, x.line)));
         }
         if all.len() > ENTRIES_SHOWN {
             out.push_str(&format!("  ({} more)\n", all.len() - ENTRIES_SHOWN));

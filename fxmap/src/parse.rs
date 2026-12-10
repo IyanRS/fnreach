@@ -450,6 +450,7 @@ impl Func {
             recv_direct: b.recv_direct,
             implicit: b.implicit,
             recv_call: b.recv_call,
+            tried: b.tried,
             rets: b.rets,
             recv_rtys: b.recv_rtys,
             ret: None,
@@ -768,6 +769,7 @@ struct Body {
     recv_direct: BTreeSet<(usize, usize)>,
     implicit: BTreeSet<(usize, usize)>,
     recv_call: BTreeMap<(usize, usize), (String, usize, usize)>,
+    tried: Vec<(String, usize)>,
     rets: Vec<(String, usize, usize)>,
     direct: Vec<(String, String, usize)>,
     guards: BTreeMap<(usize, usize), Guard>,
@@ -1271,6 +1273,40 @@ impl<'ast> Visit<'ast> for BodyVisitor {
             self.at(at.line, at.column);
         }
         visit::visit_expr_call(self, e);
+    }
+
+    fn visit_expr_try(&mut self, t: &'ast syn::ExprTry) {
+        // The call whose error `?` returns: through `.map_err(..)`, `.context(..)` and the like.
+        let mut e = &*t.expr;
+        loop {
+            match e {
+                syn::Expr::MethodCall(m)
+                    if matches!(m.method.to_string().as_str(), "map_err" | "context" | "with_context" | "ok_or" | "ok_or_else" | "into") =>
+                {
+                    e = &m.receiver
+                }
+                syn::Expr::Paren(p) => e = &p.expr,
+                syn::Expr::Await(a) => e = &a.base,
+                _ => break,
+            }
+        }
+        let called = match e {
+            syn::Expr::Call(c) => match &*c.func {
+                // `Type::new`, not a bare `new`.
+                syn::Expr::Path(p) => p.path.segments.last().map(|s| {
+                    let n = p.path.segments.len();
+                    let name = if n > 1 { format!("{}::{}", p.path.segments[n - 2].ident, s.ident) } else { s.ident.to_string() };
+                    (name, s.ident.span().start().line)
+                }),
+                _ => None,
+            },
+            syn::Expr::MethodCall(m) => Some((m.method.to_string(), m.method.span().start().line)),
+            _ => None,
+        };
+        if let Some(c) = called {
+            self.body.tried.push(c);
+        }
+        visit::visit_expr_try(self, t);
     }
 
     fn visit_expr_return(&mut self, r: &'ast syn::ExprReturn) {
