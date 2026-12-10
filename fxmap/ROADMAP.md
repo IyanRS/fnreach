@@ -222,6 +222,17 @@ have ideas worth taking.
    have no effect class (a `sysconfig` effect, or count them as `env`?); a `net?` from the
    connector that only runs per request (fxmap cannot tell build from later use); and
    `reqwest::blocking::Client::new`, a re-exported path, was not found (now resolved).
+- clap_builder 4.6.7, "can `get_matches_from` exit or print in a service, what instead, what
+   does parsing read", Haiku: plain 109.0k tokens, 17 calls; fxmap 100.5k, 18 calls, same
+   answers. Found: `Error::print --effect env` was a proof of "no env" although anstream reads
+   NO_COLOR, CLICOLOR, TERM, CI: the methods of a dependency's re-exported type
+   (`pub use auto::AutoStream`) were missing from its summary, so the call counted as doing
+   nothing (fixed; the same gap hid most of cargo's process spawning without an index). Also
+   fixed: `process?` for `unwrap_or_else(|e| e.exit())` (now certain), a locked clap_lex
+   version not downloaded (a compatible one is read), and two `#[cfg]` definitions of one
+   function are named as such. Asked for: exit codes (`exit(self.exit_code())`), and which
+   places are behind a non-default feature (`wrap_help`) or `debug_assertions`; fxmap keeps
+   all of the crate's own features on, so they are listed but not marked.
 
 ## What the literature agrees with
 
