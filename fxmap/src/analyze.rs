@@ -2339,8 +2339,12 @@ impl<'a> Guess<'a> {
         typed: bool,
     ) -> (Vec<String>, (Option<String>, Option<String>), bool, bool) {
         if let (true, Some(ty)) = (on_self, &f.self_ty) {
-            if let Some(own) = self.by_type.get(&(ty.clone(), m.to_string())).filter(|v| !v.is_empty()) {
-                return (own.clone(), (None, None), false, true);
+            if self.by_type.get(&(ty.clone(), m.to_string())).is_some_and(|v| !v.is_empty()) {
+                // Of the types with that name, this impl's own (a struct `Parser` and a trait
+                // `Parser` elsewhere both have a `parse`).
+                let path = self.r.resolve(&f.module, Some(ty), &["Self".to_string()]);
+                let own = self.methods_of(&path, m).unwrap_or_default();
+                return (own, (None, None), false, true);
             }
         }
         if typed && self.on {
