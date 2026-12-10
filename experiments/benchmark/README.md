@@ -140,14 +140,27 @@ Studio:
 ```
 lms server start
 lms get qwen/qwen3.5-9b@q4_k_m --gguf -y
-lms load qwen/qwen3.5-9b --context-length 65536 --identifier qwen3.5-9b -y
+# the language model alone, without the vision projector next to it (see "Which 9B" below)
+mkdir <models>/qwen-text/Qwen3.5-9B-GGUF-text
+mklink /H <models>\qwen-text\Qwen3.5-9B-GGUF-text\Qwen3.5-9B-Q4_K_M.gguf <models>\lmstudio-community\Qwen3.5-9B-GGUF\Qwen3.5-9B-Q4_K_M.gguf
+lms load qwen3.5-9b-text --context-length 65536 --identifier qwen3.5-9b -y
 python -m bench run --out q-local --model local:qwen3.5-9b --arms A,B --ids q-cargo-net --samples 3
 ```
 
 - **Which 9B.** Until 2026-12-10 the model loaded as `qwen3.5-9b` was a community fine-tune,
   `Qwen3.5-9B-Uncensored-HauhauCS-Aggressive` (Q4_K_M): every `runs/*-qwen35-9b-*` folder up to
-  `loc-qwen35-9b-c64k`. From then on it is Qwen's own `qwen/qwen3.5-9b` (Q4_K_M, with its vision
-  part, about 10 GB at a 64k context on an 8 GB GPU), in folders named `*-qwen35-9b-official-*`.
+  `loc-qwen35-9b-c64k`. From then on it is Qwen's official weights (`Qwen/Qwen3.5-9B`,
+  Apache-2.0) as LM Studio's catalog quantizes them: `lmstudio-community/Qwen3.5-9B-GGUF`,
+  `Qwen3.5-9B-Q4_K_M.gguf`, SHA-256 `cd76ec205963b3b33350093e6904d9de16c4e666fd104e1f632d25c7f15f2a13`
+  (checked against Hugging Face). Qwen publishes no GGUF of its own. Runs are in folders named
+  `*-qwen35-9b-official-*`.
+- **Text only.** The download also has the vision projector (`mmproj-Qwen3.5-9B-BF16.gguf`,
+  0.9 GB), which LM Studio loads with any model file in the same folder. It is used only for
+  images, so text output is the same without it, and leaving it out takes LM Studio's estimate
+  at a 64k context from 10.0 to 8.8 GiB on the 8 GB GPU. A hard link to the language model in a
+  folder of its own loads it alone, and the server lists it as `llm` with `tool_use` only. One
+  run made with the projector loaded is kept apart in
+  `runs/loc-qwen35-9b-official-c64k/with-vision/`.
 - **Tokens and cost.** Tokens are counted from the server's `usage`, and the cost is 0.
   `context_tokens` in each result is the loaded context length, when the server reports it
   (LM Studio does).
