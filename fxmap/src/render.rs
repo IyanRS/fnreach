@@ -235,9 +235,11 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
         let mut cache = BTreeMap::new();
         let sites = call_sites(k, id, &mut cache);
         if sites.is_empty() {
-            out.push_str("called by: - (no caller in this crate)\n");
+            out.push_str("called by: - (no caller in this crate; its binaries, tests and the other crates of the workspace are not read)\n");
         } else {
-            out.push_str(&format!("called by {} function{}, at (how callers use it):\n", sites.len(), if sites.len() == 1 { "" } else { "s" }));
+            let n_fns = sites.iter().map(|(g, _, _)| &g.id).collect::<BTreeSet<_>>().len();
+            let at = if n_fns == sites.len() { String::new() } else { format!(" in {} places", sites.len()) };
+            out.push_str(&format!("called by {n_fns} function{}{at}, at (how callers use it):\n", if n_fns == 1 { "" } else { "s" }));
             let n = if o.full { sites.len() } else { sites.len().min(LIST_CAP) };
             for (g, line, code) in &sites[..n] {
                 out.push_str(&format!("  {}:{line}  {}  `{code}`\n", k.rel(&g.file), g.id.trim_start_matches("crate::")));
@@ -425,7 +427,15 @@ fn call_sites<'a>(
     id: &str,
     cache: &mut BTreeMap<std::path::PathBuf, Vec<String>>,
 ) -> Vec<(&'a Func, usize, String)> {
-    let mut v: Vec<(&Func, usize)> = k.fns.values().filter_map(|g| g.callees.get(id).map(|&l| (g, l))).collect();
+    // Every line a caller calls it from, not only the first.
+    let mut v: Vec<(&Func, usize)> = k
+        .fns
+        .values()
+        .flat_map(|g| {
+            let lines: BTreeSet<usize> = g.calls.iter().filter(|(t, _, _)| t == id).map(|(_, l, _)| *l).collect();
+            lines.into_iter().map(move |l| (g, l))
+        })
+        .collect();
     v.sort_by(|a, b| (k.rel(&a.0.file), a.1).cmp(&(k.rel(&b.0.file), b.1)));
     v.into_iter().map(|(g, l)| (g, l, line_text(cache, &g.file, l))).collect()
 }

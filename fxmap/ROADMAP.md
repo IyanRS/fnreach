@@ -132,7 +132,21 @@ have ideas worth taking.
    same day*: `process` is starting, ending or waiting on one; local names are not functions;
    summaries keep up to 8 distinct places per effect; a value returned by the crate's function
    is one of the types that function names. `LazyCell::try_borrow_with` runs its closure now,
-   so `prepare_target`'s chain is the `rustc --crate-type` call. Left to do:
+   so `prepare_target`'s chain is the `rustc --crate-type` call.
+   A new task (`cargo vendor`: how it works, where a symlink check would go, whether it can
+   use the network or start a process with everything cached), with a prompt that asks for a
+   short feedback list rather than an audit, plain tools against fxmap, one run each:
+
+   | Model | plain tokens, calls | fxmap tokens, calls |
+   |---|---|---|
+   | Opus | 134.9k, 50 | 125.5k, 31 |
+   | Sonnet | 148.3k, 39 | 122.6k, 22 |
+   | Haiku | 128.9k, 29 | 122.6k, 20 |
+
+   Every fxmap run named gix-path's `git config` spawn under `list_files`; of the plain runs
+   only Opus found it, and Haiku's said listing files starts no process. The runs asked for
+   the conditions on the way (fixed: nested `if`s), noted a local `git_clone` counted as `net`,
+   and found `callers` showing one call line per caller (fixed). Left to do:
    - Dependencies have no index, so their method calls on values of unknown type are holes.
      Index the dependencies a question reaches, or type more receivers from syntax.
    - Calls that std makes into the crate's trait impls (`Display` in `format!`, `Ord` in a sort,

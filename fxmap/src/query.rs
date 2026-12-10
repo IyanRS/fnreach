@@ -188,7 +188,10 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
                 return;
             }
             let ind = "  ".repeat(d);
-            let mut l = format!("{ind}<- {c}  (call at {}){}", site(k, c, line), hop_note(hop));
+            // The caller's other calls of it, by line.
+            let more: BTreeSet<usize> = k.fns[c].calls.iter().filter(|(t, l, _)| t == id && *l != line).map(|(_, l, _)| *l).collect();
+            let more: String = more.iter().map(|l| format!(", {l}")).collect();
+            let mut l = format!("{ind}<- {c}  (call at {}{more}){}", site(k, c, line), hop_note(hop));
             let n_up = rev.get(c).map_or(0, |v| v.iter().filter(|e| !skip.contains(e.0)).count());
             let expand = d + 1 < depth;
             let again = seen.contains(c);
