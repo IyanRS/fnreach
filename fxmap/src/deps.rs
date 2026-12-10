@@ -66,7 +66,8 @@ fn features(root: &Path, warnings: &mut Vec<String>) -> Features {
         return out;
     }
     // Cached by the lockfile, and checked against every workspace manifest it was made from.
-    let lock = root.ancestors().map(|d| d.join("Cargo.lock")).find(|p| p.exists());
+    // A crate without a lockfile (one copied from the registry): by its manifest.
+    let lock = root.ancestors().map(|d| d.join("Cargo.lock")).find(|p| p.exists()).or_else(|| Some(root.join("Cargo.toml")).filter(|p| p.exists()));
     let file_hash = |p: &Path| std::fs::read(p).ok().map(|b| crate::hash::hash_str(&String::from_utf8_lossy(&b)));
     let cache = cache_dir().zip(lock.as_deref().and_then(file_hash)).map(|(c, h)| {
         c.join(format!("features-{}.json", crate::hash::hash_str(&format!("{SUMMARY_VERSION}|{}|{h}", root.display()))))
@@ -98,9 +99,16 @@ fn features(root: &Path, warnings: &mut Vec<String>) -> Features {
         Ok(o) => {
             let err = String::from_utf8_lossy(&o.stderr);
             warnings.push(format!(
-                "deps: `cargo metadata` failed, so code behind disabled features is summarized too: {}",
+                "deps: `cargo metadata` failed, so code behind disabled features is summarized too (said once: until the manifest changes, later runs do the same without saying it): {}",
                 err.lines().find(|l| l.starts_with("error")).unwrap_or(err.trim())
             ));
+            // Kept as a summary with no features, so that later runs neither run cargo again
+            // nor repeat the warning.
+            if let (Some(f), Some(m)) = (&cache, root.join("Cargo.toml").to_str()) {
+                let manifests = serde_json::json!({ m: file_hash(&root.join("Cargo.toml")).unwrap_or_default() });
+                let _ = std::fs::create_dir_all(f.parent().unwrap());
+                let _ = std::fs::write(f, serde_json::json!({"manifests": manifests, "features": [], "failed": true}).to_string());
+            }
             None
         }
         Err(e) => {
@@ -633,7 +641,8 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
     if let Some(c) = &cache {
         prune_cache(c);
     }
-    if made > 0 {
+    // Nothing to say when every summary came from the cache.
+    if made > cached {
         warnings.push(format!(
             "deps: summarized {made} registry crates in {:.1}s ({cached} from the cache{})",
             t0.elapsed().as_secs_f64(),
