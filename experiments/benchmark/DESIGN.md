@@ -484,6 +484,23 @@ touches, but not the workspace's other crates.
   6 already marked valid (16632, 16807, 16927, 17071, 17135, 17208), whose results are
   replaced by the rerun's.
 
+**Tests broken by the harness, 2026-12-10, after 5 candidates of that rerun.** Two more harness
+fixes. About 380 of cargo's tests failed in every state, so they were in neither F2P nor P2P:
+- **Symlinks.** The `in` folders of cargo's snapshot tests (`cargo_add`, `cargo_init`,
+  `cargo_remove`, `cargo_info`, `cargo_new` and others; 123 links) are symlinks. Extracted on
+  Windows they kept git's `/`, which Windows cannot resolve. Checkouts now rewrite them with `\`.
+- **Colors.** The harness set `CARGO_TERM_COLOR=never`. cargo's test support removes every
+  `CARGO_*` variable it inherits, which also removed the `always` the snapshot tests set. It is
+  no longer set for cargo; agents get the same environment as grading.
+- With both, those modules go from about 380 failures to 8. The 8 compare an OS error message,
+  which this Windows gives in Spanish; they stay out of F2P and P2P.
+- **Scratch folders.** cargo's tests build their projects under `<target>/tmp`, which the shared
+  target dir kept between candidates. It is now emptied before each candidate. This is a
+  precaution: 17469 passed 1 of its 17 touched tests in the gold state in validation, but 17
+  of 17 when rerun in another target dir, and the cause was not found. A candidate dropped for
+  no F2P test now keeps its test output in `validate.log`.
+- **Rerun.** Validation restarted again from the start, same order: all 40 candidates.
+
 ### Fixed in advance
 
 - **Task pool.** `python -m bench.cargo_prs list --since 2026-06-01 --until 2026-12-07` on cargo

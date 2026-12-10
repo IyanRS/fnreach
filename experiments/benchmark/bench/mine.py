@@ -273,6 +273,10 @@ def validate_cargo(tid: str, worker: int = 0, log=print) -> dict:
     t0 = time.time()
     make_workspace(task["parent"], ws, "cargo")
     kill_agent_processes()
+    # cargo's tests make their projects under <target>/tmp, numbered per run; another task's
+    # leftovers there must not decide whether this one's tests pass.
+    if (target / "tmp").exists():
+        rmtree(target / "tmp")
     base = run_code([CARGO, "test", "--test", CARGO_SUITE, "--no-run", "--quiet"], cwd=ws,
                     env=cargo_env(target), timeout=3600)
     if base.returncode != 0:
@@ -300,7 +304,7 @@ def validate_cargo(tid: str, worker: int = 0, log=print) -> dict:
         runs.append(g)
         if flt and not any(in_mods(t) and before.results.get(t) != "ok" for t in g.passed()):
             task["n_f2p"] = 0
-            return _finish(d, task, "invalid", "no fail-to-pass test", t0)
+            return _finish(d, task, "invalid", "no fail-to-pass test", t0, log_tail=g.log_tail)
     g2, g1 = runs
     stable = {t for t in g1.passed() if not in_mods(t)} | (g1.passed() & g2.passed())
     flaky = sorted(t for t in g1.passed() ^ g2.passed() if in_mods(t))

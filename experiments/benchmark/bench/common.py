@@ -139,7 +139,10 @@ def cargo_env(target_dir: Path) -> dict:
             env["CARGO_HOME"] = AGENT_CARGO_HOME
     env["CARGO_TARGET_DIR"] = str(target_dir)
     env["CARGO_NET_OFFLINE"] = "true"
-    env["CARGO_TERM_COLOR"] = "never"
+    # cargo's own tests drop every CARGO_* variable they inherit, so a CARGO_TERM_COLOR here
+    # would also remove the `always` its snapshot tests set: about 380 of them failed.
+    if "cargo" not in target_dir.name:
+        env["CARGO_TERM_COLOR"] = "never"
     env.pop("RUSTFLAGS", None)
     # Load limit (BENCH_JOBS, default 2): parallel compiler jobs and test threads. The dev PC
     # crashed twice under sustained full load, so builds and tests stay well below its 8 cores.
@@ -170,12 +173,30 @@ def make_workspace(commit: str, dest: Path, repo: str = "just") -> Path:
                 os.utime(os.path.join(root, f), (now, now))
             except OSError:   # a dangling symlink
                 pass
+    if os.name == "nt":
+        fix_symlinks(dest)
     if RUN_AS and not WIN_AGENT:   # the "data" filter drops group write; the agent's group needs it
         sh(["chmod", "-R", "g+rwX", str(dest)])
     for a in (["init", "-q"], ["add", "-A"],
               ["-c", "user.name=bench", "-c", "user.email=bench@localhost", "commit", "-q", "-m", "base"]):
         git(*a, cwd=dest)
     return dest
+
+
+def fix_symlinks(dest: Path) -> None:
+    """tarfile keeps a symlink's target as git stores it, with `/`. Windows cannot resolve such a
+    link (canonicalize fails), so cargo's snapshot tests, whose `in` folders are links, all failed."""
+    for root, dirs, files in os.walk(dest):
+        for name in dirs + files:
+            p = os.path.join(root, name)
+            if not os.path.islink(p):
+                continue
+            target = os.readlink(p)
+            if "/" not in target:
+                continue
+            is_dir = os.path.isdir(os.path.join(root, target))
+            (os.rmdir if os.path.isdir(p) else os.unlink)(p)
+            os.symlink(target.replace("/", "\\"), p, target_is_directory=is_dir)
 
 
 def make_index(repo: str, commit: str, name: str) -> Path:
