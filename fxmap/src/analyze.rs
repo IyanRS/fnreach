@@ -315,6 +315,8 @@ pub fn alias_entries(k: &Crate, prefix: &str) -> Vec<(String, Vec<(String, Strin
     let mut out = vec![];
     for (mpath, m) in &k.modules {
         for (name, (params, d)) in &m.aliases {
+            let params: Vec<String> = params.iter().map(|p| p.split('=').next().unwrap_or(p).to_string()).collect();
+            let params = &params;
             let Some(target) = type_text(&r, mpath, d, params, prefix) else { continue };
             let Some(rest) = format!("{mpath}::{name}").strip_prefix("crate::").map(str::to_string) else { continue };
             out.push((format!("type {prefix}{rest}"), vec![(params.join(","), target, false)]));
@@ -1973,9 +1975,23 @@ impl<'a> Guess<'a> {
                     args.iter().map(|a| a.as_ref().and_then(|a| self.decl_in(a, module, self_ty, sub, depth + 1))).collect();
                 // `type Lints = BTreeMap<String, Lint>`: what it stands for.
                 if let Some((params, m, target)) = self.aliases.get(&path) {
-                    let sub: Vec<(String, Option<Ty>)> =
-                        params.iter().cloned().zip(args.into_iter().chain(std::iter::repeat(None))).collect();
                     let st = if m.is_empty() { None } else { self_ty };
+                    // A missing argument is the parameter's default, read in the alias's module.
+                    let sub: Vec<(String, Option<Ty>)> = params
+                        .iter()
+                        .zip(args.into_iter().map(Some).chain(std::iter::repeat(None)))
+                        .map(|(p, a)| {
+                            let (name, def) = p.split_once('=').map(|(n, d)| (n, Some(d))).unwrap_or((p.as_str(), None));
+                            let t = match (a, def) {
+                                (Some(a), _) => a,
+                                (None, Some(d)) if !m.is_empty() => {
+                                    crate::parse::dty_str(d).and_then(|d| self.decl_in(&d, m, st, &[], depth + 1))
+                                }
+                                _ => None,
+                            };
+                            (name.to_string(), t)
+                        })
+                        .collect();
                     return self.decl_in(target, m, st, &sub, depth + 1);
                 }
                 // Guards and pointers: methods are called on what they point to.
@@ -2085,6 +2101,8 @@ impl<'a> Guess<'a> {
             RTy::Wrap(name, b) => Ty::wrap(name, self.ty(f, b, depth + 1)),
             RTy::Part(b, i) => match self.ty(f, b, depth + 1)? {
                 Ty::P { path, args } if path == TUPLE => args.get(*i).cloned().flatten(),
+                // A `Result`'s error type.
+                Ty::P { path, args } if *i == 1 && last_seg(&path).ends_with("Result") => args.get(1).cloned().flatten(),
                 _ => None,
             },
             RTy::Elem(b) => self.elem_of(self.ty(f, b, depth + 1)?, depth),

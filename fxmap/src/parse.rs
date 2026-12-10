@@ -212,7 +212,15 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
             syn::Item::Type(s) => {
                 m.types.push(ty_item("type", &s.ident, &s.vis));
                 if let Some(d) = dty(&s.ty, &Generics::new()) {
-                    let params = s.generics.type_params().map(|p| p.ident.to_string()).collect();
+                    // A parameter with a default is `E=Error` (`type Result<T, E = Error>`).
+                    let params = s
+                        .generics
+                        .type_params()
+                        .map(|p| match &p.default {
+                            Some(t) => format!("{}={}", p.ident, t.to_token_stream()),
+                            None => p.ident.to_string(),
+                        })
+                        .collect();
                     m.aliases.insert(s.ident.to_string(), (params, d));
                 }
             }
@@ -1409,6 +1417,9 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         self.visit_expr(&e.receiver);
         let elem = if ELEM_CLOSURE_METHODS.contains(&e.method.to_string().as_str()) {
             self.rty(&e.receiver).map(|t| RTy::Elem(Box::new(t)))
+        } else if matches!(e.method.to_string().as_str(), "unwrap_or_else" | "map_err" | "or_else" | "inspect_err") {
+            // A `Result`'s error (an `Option`'s closures here take nothing).
+            self.rty(&e.receiver).map(|t| RTy::Part(Box::new(t), 1))
         } else {
             None
         };
