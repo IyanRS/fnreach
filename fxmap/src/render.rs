@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
 
-use crate::check::{fmt_set, witness, witness_hops, witness_steps, Issue, Severity};
+use crate::check::{call_note, fmt_set, witness, witness_hops, witness_steps, Issue, Severity};
 use crate::model::*;
 use crate::spec::{parse_iface, IfaceItem, Spec};
 
@@ -283,12 +283,79 @@ fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<Stri
     for e in effects.keys() {
         let label = if unsure.contains(e) { format!("{e}?") } else { e.clone() };
         let w = if full { witness(k, id, e) } else { short_witness(&witness_hops(k, id, e)) };
-        out.push_str(&format!("  {label:<10} {w}\n"));
+        let n = entries(k, id, e, false).len();
+        let more = if n > 1 { format!("   (+{} other call{} lead to it)", n - 1, if n == 2 { "" } else { "s" }) } else { String::new() };
+        out.push_str(&format!("  {label:<10} {w}{more}\n"));
     }
     if !unsure.is_empty() {
         out.push_str(&format!("  ({})\n", if full { UNSURE_NOTE } else { UNSURE_SHORT }));
     }
 }
+
+/// One place in a function where a call leads to an effect.
+struct Entry {
+    text: String,
+    sure: bool,
+    under: bool,
+    hops: usize,
+    line: usize,
+}
+
+/// Every call in function `id` that leads to effect `e`, with the chain from each: certain
+/// ones first, then ones under no condition, then shorter ones. `chains`: work out each
+/// chain (else `text` is empty).
+fn entries(k: &Crate, id: &str, e: &str, chains: bool) -> Vec<Entry> {
+    let Some(f) = k.fns.get(id) else { return vec![] };
+    let file = k.rel(&f.file);
+    let mut out: Vec<Entry> = vec![];
+    let mut seen: BTreeSet<(String, usize)> = BTreeSet::new();
+    for (t, line, hop) in &f.calls {
+        let Some(g) = k.fns.get(t) else { continue };
+        if !g.effects.contains_key(e) || !seen.insert((t.clone(), *line)) {
+            continue;
+        }
+        let note = call_note(k, id, *line, t);
+        let how = match hop {
+            Hop::Call => "",
+            Hop::OneOf(_) => " (one of several possible targets)",
+            Hop::Name(_) => " (linked by name only)",
+            Hop::Drop => " (if the value is dropped)",
+        };
+        let sure = *hop == Hop::Call && !g.unsure.contains(e) && !note.contains("(a closure");
+        let hops = if chains { witness_hops(k, t, e) } else { vec![] };
+        let text = if chains { format!("{file}:{line}: {t}{how}{note} -> {}", short_witness(&hops)) } else { String::new() };
+        out.push(Entry { text, sure, under: note.contains("(under "), hops: hops.len() + 1, line: *line });
+    }
+    for (fx, path, line, unsure, chain) in &f.ext_sites {
+        if fx != e || !seen.insert((path.clone(), *line)) {
+            continue;
+        }
+        let note = call_note(k, id, *line, "");
+        out.push(Entry {
+            text: format!(
+                "{file}:{line}: {path}{}{note}{}",
+                if *unsure { " (possible only)" } else { "" },
+                if chain.is_empty() { String::new() } else { format!(" -> {chain}") }
+            ),
+            sure: !unsure,
+            under: !note.is_empty(),
+            hops: 0,
+            line: *line,
+        });
+    }
+    for (fx, source, line) in &f.direct {
+        if fx != e || !seen.insert((source.clone(), *line)) {
+            continue;
+        }
+        let note = call_note(k, id, *line, "");
+        out.push(Entry { text: format!("{file}:{line}: {source}{note}"), sure: true, under: !note.is_empty(), hops: 0, line: *line });
+    }
+    out.sort_by_key(|x| (!x.sure, x.under, x.hops, x.line));
+    out
+}
+
+/// Entries listed under `--effect`.
+const ENTRIES_SHOWN: usize = 15;
 
 /// The first hop (the next node to look at) and the hops from the last located one on
 /// (where the effect happens), with a count of what is left out between them.
@@ -472,7 +539,8 @@ fn show_effect(k: &Crate, id: &str, e: &str) -> Result<String, String> {
     } else {
         format!(
             "{id}: not certain, `{e}` is possible but unproven. fxmap's only paths to it go through calls that \
-             can run one of several functions, or through a drop, and fxmap cannot tell which one runs. \
+             can run one of several functions, calls linked by method name only, or a drop, and fxmap \
+             cannot tell which one runs. \
              The chain (each call with its site):\n"
         )
     };
@@ -482,10 +550,25 @@ fn show_effect(k: &Crate, id: &str, e: &str) -> Result<String, String> {
             None => out.push_str(&format!("  {:>2}. {h}\n", i + 1)),
         }
     }
+    let all = entries(k, id, e, true);
+    if all.len() > 1 {
+        out.push_str(&format!(
+            "Every call in `{id}` that leads to `{e}` ({}; certain ones first, then those under no condition, then shorter chains):\n",
+            all.len()
+        ));
+        for x in all.iter().take(ENTRIES_SHOWN) {
+            out.push_str(&format!("  - {}{}\n", if x.sure { "" } else { "maybe: " }, x.text));
+        }
+        if all.len() > ENTRIES_SHOWN {
+            out.push_str(&format!("  ({} more)\n", all.len() - ENTRIES_SHOWN));
+        }
+    }
     if sure {
         out.push_str("To check it, read just the call sites above.\n");
     } else if let Some((i, (h, site))) =
-        steps.iter().enumerate().find(|(_, (h, _))| h.contains("possible targets)") || h.contains("(if the value is dropped"))
+        steps.iter().enumerate().find(|(_, (h, _))| {
+            h.contains("possible targets)") || h.contains("(if the value is dropped") || h.contains("(linked by name only")
+        })
     {
         // Name the step that makes it uncertain: that is the one call worth reading.
         let callee = h.split(" (").next().unwrap_or(h);
@@ -537,7 +620,7 @@ fn receiver_hint(k: &Crate, id: &str, steps: &[(String, Option<String>)], i: usi
     // The possible targets of the uncertain call, and those whose type the declarations name.
     let (Some(f), Some(line)) = (k.fns.get(&caller_of(i)), line_of(i)) else { return out };
     let targets: Vec<&String> =
-        f.calls.iter().filter(|(_, l, h)| *l == line && matches!(h, Hop::OneOf(_))).map(|(t, _, _)| t).collect();
+        f.calls.iter().filter(|(_, l, h)| *l == line && matches!(h, Hop::OneOf(_) | Hop::Name(_))).map(|(t, _, _)| t).collect();
     let words: BTreeSet<&str> = decls.iter().flat_map(|d| d.split(|c: char| !(c.is_alphanumeric() || c == '_'))).collect();
     let named: Vec<&String> = targets
         .iter()
@@ -583,7 +666,7 @@ fn no_effect(k: &Crate, id: &str, e: &str, have: &[&str]) -> String {
             continue;
         }
         let Some(func) = k.fns.get(f) else { continue };
-        dynamic += func.calls.iter().filter(|(_, _, h)| matches!(h, Hop::OneOf(_))).count();
+        dynamic += func.calls.iter().filter(|(_, _, h)| matches!(h, Hop::OneOf(_) | Hop::Name(_))).count();
         todo.extend(func.callees.keys().map(String::as_str));
     }
     format!(

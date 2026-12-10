@@ -385,6 +385,7 @@ impl Func {
             ret_types: vec![],
             bool_params: vec![],
             guards: b.guards,
+            conds: b.conds,
             const_args: b.const_args,
             fn_calls: b.fn_calls,
             closures: b.closures.into_iter().map(|(i, l, c)| (i.to_string(), l, c)).collect(),
@@ -395,6 +396,7 @@ impl Func {
             effects: BTreeMap::new(),
             unsure: BTreeSet::new(),
             recv_types: BTreeMap::new(),
+            ext_sites: vec![],
         }
     }
 }
@@ -553,7 +555,7 @@ fn dty(t: &syn::Type, g: &Generics) -> Option<DTy> {
 
 /// Methods that call a closure with an element of their receiver: `v.iter().map(|x| ..)`,
 /// `opt.map(|x| ..)`.
-const ELEM_CLOSURE_METHODS: &[&str] = &[
+pub(crate) const ELEM_CLOSURE_METHODS: &[&str] = &[
     "map", "filter", "for_each", "filter_map", "flat_map", "any", "all", "find", "find_map", "position", "inspect",
     "take_while", "skip_while", "map_while", "max_by_key", "min_by_key", "partition", "retain", "sort_by_key",
     "sort_unstable_by_key", "try_for_each", "is_some_and", "is_ok_and", "map_or", "map_or_else", "and_then",
@@ -593,6 +595,7 @@ struct Body {
     recv_heads: BTreeMap<(usize, usize), (String, usize, usize)>,
     direct: Vec<(String, String, usize)>,
     guards: BTreeMap<(usize, usize), Guard>,
+    conds: BTreeMap<(usize, usize), String>,
     const_args: BTreeMap<(usize, usize), (Vec<(usize, bool)>, bool)>,
     fn_calls: Vec<(RTy, usize, usize)>,
     /// Closures written directly in this body: (index in `BodyVisitor::closures`, line, column).
@@ -623,6 +626,19 @@ struct BodyVisitor {
     bool_params: Vec<String>,
     /// The `bool` parameter values the code being visited runs under.
     guard: Guard,
+    /// The conditions (branches, arms, loops) the code being visited runs under, innermost last.
+    cond: Vec<String>,
+}
+
+/// The source text of `x` on one line, shortened to about 60 characters.
+fn cond_text(x: &impl ToTokens) -> String {
+    let t = x.span().source_text().unwrap_or_else(|| x.to_token_stream().to_string());
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    if t.chars().count() > 60 {
+        format!("{}..", t.chars().take(58).collect::<String>().trim_end())
+    } else {
+        t
+    }
 }
 
 /// The closure `e` is, through wrappers that keep it as it is (`Box::new(|..| ..)`,
@@ -657,12 +673,14 @@ impl BodyVisitor {
         let (line, col) = closure_at(c);
         let saved_env = self.env.clone();
         let outer = std::mem::take(&mut self.body);
+        let outer_cond = std::mem::take(&mut self.cond);
         for p in &c.inputs {
             self.visit_pat(p);
         }
         bind(self);
         self.visit_expr(&c.body);
         let body = std::mem::replace(&mut self.body, outer);
+        self.cond = outer_cond;
         self.env = saved_env;
         let i = self.closures.len();
         self.closures.push(ClosureBody {
@@ -701,6 +719,16 @@ impl BodyVisitor {
             }
             syn::Pat::Reference(r) => self.bind(&r.pat, t),
             syn::Pat::Paren(pp) => self.bind(&pp.pat, t),
+            // `let NamedTempFile { path, .. } = self`: `path` is that field of the value.
+            syn::Pat::Struct(ps) if ps.qself.is_none() => {
+                for f in &ps.fields {
+                    let name = match &f.member {
+                        syn::Member::Named(n) => n.to_string(),
+                        syn::Member::Unnamed(i) => i.index.to_string(),
+                    };
+                    self.bind(&f.pat, RTy::Field(Box::new(t.clone()), name));
+                }
+            }
             _ => {}
         }
     }
@@ -748,6 +776,9 @@ impl BodyVisitor {
     fn at(&mut self, line: usize, col: usize) {
         if !self.guard.is_empty() {
             self.body.guards.insert((line, col), self.guard.clone());
+        }
+        if let Some(c) = self.cond.last() {
+            self.body.conds.insert((line, col), c.clone());
         }
     }
 
@@ -828,7 +859,9 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         if let Some(t) = elem {
             self.bind(&e.pat, t);
         }
+        self.cond.push(format!("for {} in {}", cond_text(&e.pat), cond_text(&e.expr)));
         self.visit_block(&e.body);
+        self.cond.pop();
         self.env = saved;
     }
 
@@ -853,11 +886,17 @@ impl<'ast> Visit<'ast> for BodyVisitor {
             self.visit_pat(&arm.pat);
             if let (Some(n), Some(t)) = (unwrapped_ident(&arm.pat), &held) {
                 self.env.insert(n, Some(t.clone()));
+            } else if let (syn::Pat::Struct(_), Some(t)) = (&arm.pat, self.rty(&e.expr)) {
+                self.bind(&arm.pat, t);
             }
+            let mut c = format!("match {}: {}", cond_text(&e.expr), cond_text(&arm.pat));
             if let Some((_, g)) = &arm.guard {
                 self.visit_expr(g);
+                c = format!("{c} if {}", cond_text(g));
             }
+            self.cond.push(c);
             self.visit_expr(&arm.body);
+            self.cond.pop();
             self.env = saved;
         }
     }
@@ -875,7 +914,13 @@ impl<'ast> Visit<'ast> for BodyVisitor {
 
     fn visit_expr_while(&mut self, e: &'ast syn::ExprWhile) {
         let saved = self.env.clone();
-        visit::visit_expr_while(self, e);
+        for a in &e.attrs {
+            self.visit_attribute(a);
+        }
+        self.visit_expr(&e.cond);
+        self.cond.push(format!("while {}", cond_text(&e.cond)));
+        self.visit_block(&e.body);
+        self.cond.pop();
         self.env = saved;
     }
 
@@ -914,6 +959,8 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         self.visit_pat(&l.pat);
         if let Some(n) = name {
             self.env.insert(n, declared.or(inferred));
+        } else if let (syn::Pat::Struct(_) | syn::Pat::Tuple(_), Some(t)) = (&l.pat, inferred) {
+            self.bind(&l.pat, t);
         }
     }
 
@@ -997,13 +1044,24 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         self.visit_expr(&e.cond);
         let (on_true, on_false) = self.cond_guard(&e.cond);
         let n = self.guard.len();
+        let text = cond_text(&e.cond);
         self.guard.extend(on_true);
+        self.cond.push(format!("if {text}"));
         self.visit_block(&e.then_branch);
+        self.cond.pop();
         self.guard.truncate(n);
         self.env = saved;
         if let Some((_, el)) = &e.else_branch {
             self.guard.extend(on_false);
+            // `else if`: its own condition is pushed inside.
+            let chained = matches!(&**el, syn::Expr::If(_));
+            if !chained {
+                self.cond.push(format!("else of if {text}"));
+            }
             self.visit_expr(el);
+            if !chained {
+                self.cond.pop();
+            }
             self.guard.truncate(n);
         }
     }

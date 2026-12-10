@@ -37,6 +37,9 @@ pub struct Index {
     /// For files that changed since the index was made: the hunks of `git diff -U0` from the
     /// indexed version to the analyzed one, so a line is looked up where it was when indexed.
     line_map: HashMap<usize, Vec<Hunk>>,
+    /// Which index file this is (its path, size and time), for caches of what was made with
+    /// it. None once lines are mapped (`set_line_map`): then lookups depend on more than the file.
+    pub ident: Option<String>,
 }
 
 /// One hunk of `git diff -U0`: (old start, old length, new start, new length).
@@ -45,7 +48,10 @@ pub type Hunk = (usize, usize, usize, usize);
 impl Index {
     pub fn load(path: &Path) -> Result<Index, String> {
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Index::decode(&bytes).map_err(|e| format!("{}: not a SCIP index: {e}", path.display()))
+        let mut ix = Index::decode(&bytes).map_err(|e| format!("{}: not a SCIP index: {e}", path.display()))?;
+        let made = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        ix.ident = Some(crate::hash::hash_str(&format!("{}|{}|{made:?}", std::path::absolute(path).unwrap_or_default().display(), bytes.len())));
+        Ok(ix)
     }
 
     fn decode(bytes: &[u8]) -> Result<Index, String> {
@@ -187,6 +193,9 @@ impl Index {
             if let Some(f) = self.file_index(rel) {
                 self.line_map.insert(f, h.clone());
             }
+        }
+        if !self.line_map.is_empty() {
+            self.ident = None;
         }
     }
 

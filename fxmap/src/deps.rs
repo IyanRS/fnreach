@@ -7,7 +7,8 @@
 //! are resolved by name. Binding crates (`*-sys`, `windows*`, `libc`, ...) and proc macros are
 //! skipped: the effect rules name what matters in those. A registry crate's sources never change
 //! for a version, so its summary is cached under a key made of its version, the effect rules and
-//! its own dependencies' keys.
+//! its own dependencies' keys. A path dependency's summary is cached under its sources' hash,
+//! its features, the index file, the rules and the keys of what it depends on.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -29,16 +30,25 @@ pub fn load(
     index: Option<&scip::Index>,
     warnings: &mut Vec<String>,
 ) -> Extern {
-    let mut done = BTreeSet::new();
+    let mut done = BTreeMap::new();
     let mut ext = Extern::new();
+    let t0 = std::time::Instant::now();
+    let timing = std::env::var_os("FXMAP_TIMING").is_some();
+    let lap = |what: &str| if timing { eprintln!("fxmap: timing:   deps: {what} after {:.2}s", t0.elapsed().as_secs_f64()) };
     let feats = features(&abs(lock_root), warnings);
+    lap("features");
     // Registry crates first: path dependencies (such as `cargo-util`) call into them too.
-    if std::env::var_os("FXMAP_NO_REGISTRY").is_none() {
-        load_registry(&abs(lock_root), rules, &feats, &mut ext, warnings);
-    }
+    let registry = if std::env::var_os("FXMAP_NO_REGISTRY").is_none() {
+        load_registry(&abs(lock_root), rules, &feats, &mut ext, warnings)
+    } else {
+        String::new()
+    };
+    lap("registry");
     let index_root = abs(index_root);
+    let base = Base { index_root: &index_root, rules, index, feats: &feats, registry };
     for dir in path_deps(&abs(root), warnings) {
-        load_dep(&dir, &index_root, rules, index, &feats, &mut done, &mut ext, warnings);
+        load_dep(&dir, &base, &mut done, &mut ext, warnings);
+        lap(&format!("path dependency {}", dir.display()));
     }
     ext
 }
@@ -146,48 +156,123 @@ fn dep_features<'a>(dir: &Path, feats: &'a Features) -> Option<&'a BTreeSet<Stri
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn load_dep(
-    dir: &Path,
-    index_root: &Path,
-    rules: &BTreeMap<String, String>,
-    index: Option<&scip::Index>,
-    feats: &Features,
-    done: &mut BTreeSet<PathBuf>,
-    ext: &mut Extern,
-    warnings: &mut Vec<String>,
-) {
-    if !done.insert(dir.to_path_buf()) {
-        return;
+/// What every path dependency is analyzed with.
+struct Base<'a> {
+    index_root: &'a Path,
+    rules: &'a BTreeMap<String, String>,
+    index: Option<&'a scip::Index>,
+    feats: &'a Features,
+    /// A key for the registry summaries loaded (empty if none were).
+    registry: String,
+}
+
+/// Summarize the path dependency in `dir` (its own path dependencies first) into `ext`, and
+/// return its cache key. `done` holds the key of each one summarized so far. A summary is
+/// cached under a key made of its sources, its features, the rules, the index and the keys of
+/// what it depends on, so it is made again only when one of those changes.
+fn load_dep(dir: &Path, base: &Base, done: &mut BTreeMap<PathBuf, String>, ext: &mut Extern, warnings: &mut Vec<String>) -> String {
+    if let Some(key) = done.get(dir) {
+        return key.clone();
     }
+    // Against cycles: a dependency met again while its own are loaded has no key yet.
+    done.insert(dir.to_path_buf(), String::new());
     // Its own dependencies first, so calls from it into them are summarized too.
+    let mut dep_keys = vec![];
     for d in path_deps(dir, warnings) {
-        load_dep(&d, index_root, rules, index, feats, done, ext, warnings);
+        dep_keys.push(load_dep(&d, base, done, ext, warnings));
     }
-    let Some(name) = lib_name(dir) else { return };
-    let enabled = dep_features(dir, feats);
+    let Some(name) = lib_name(dir) else { return String::new() };
+    let enabled = dep_features(dir, base.feats);
+    let fkey = enabled.map(|f| f.iter().cloned().collect::<Vec<_>>().join(",")).unwrap_or_else(|| "*".into());
+    let file = base.index.map_or(Some("none".to_string()), |ix| ix.ident.clone()).zip(cache_dir()).map(|(ix, c)| {
+        let key = crate::hash::hash_str(&format!(
+            "{}|{}|{}|{fkey}|{ix}|{}|{}|{}",
+            rules_key(base.rules),
+            dir.display(),
+            base.index_root.display(),
+            base.registry,
+            dep_keys.join(","),
+            source_hash(dir)
+        ));
+        (c.join(format!("{name}-path-{key}.json")), key)
+    });
+    let key = file.as_ref().map(|(_, k)| k.clone()).unwrap_or_default();
+    done.insert(dir.to_path_buf(), key.clone());
+    if let Some(fx) = file.as_ref().and_then(|(f, _)| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str::<Extern>(&t).ok()) {
+        // Used now: `prune_cache` keeps it.
+        if let Some((f, _)) = &file {
+            let _ = std::fs::File::options().write(true).open(f).and_then(|h| h.set_modified(std::time::SystemTime::now()));
+        }
+        ext.extend(fx);
+        return key;
+    }
     let mut k = match parse::load_crate_with(dir, enabled) {
         Ok(k) => k,
         Err(e) => {
             warnings.push(format!("deps: {name} not read: {e}"));
-            return;
+            return key;
         }
     };
     // Show and match its files relative to where the index was made.
-    k.root = index_root.to_path_buf();
-    analyze::analyze(&mut k, rules, index, ext);
+    k.root = base.index_root.to_path_buf();
+    analyze::analyze(&mut k, base.rules, base.index, ext);
     let prefix = format!("{name}::");
+    let mut fx = Extern::new();
     for (id, f) in k.fns.iter().filter(|(_, f)| f.owner.is_none()) {
         let Some(rest) = id.strip_prefix("crate::") else { continue };
-        let fx = f
+        let v = f
             .effects
             .keys()
             .map(|e| (e.clone(), witness(&k, id, e).replace("crate::", &prefix), f.unsure.contains(e)))
             .collect();
-        ext.insert(format!("{prefix}{rest}"), fx);
+        fx.insert(format!("{prefix}{rest}"), v);
     }
-    ext.extend(analyze::alias_entries(&k, &prefix));
-    ext.insert(format!("crate {name}"), vec![]);
+    fx.extend(analyze::alias_entries(&k, &prefix));
+    fx.insert(format!("crate {name}"), vec![]);
+    if let Some((f, _)) = &file {
+        let _ = std::fs::create_dir_all(f.parent().unwrap());
+        let _ = std::fs::write(f, serde_json::to_string(&fx).unwrap_or_default());
+    }
+    ext.extend(fx);
+    key
+}
+
+/// A hash of the Rust sources and manifest of the package in `dir` (not of nested packages
+/// or build output).
+fn source_hash(dir: &Path) -> String {
+    let mut files: Vec<PathBuf> = vec![dir.join("Cargo.toml")];
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().to_string();
+            if p.is_dir() {
+                if name != "target" && !name.starts_with('.') && !p.join("Cargo.toml").exists() {
+                    todo.push(p);
+                }
+            } else if name.ends_with(".rs") {
+                files.push(p);
+            }
+        }
+    }
+    files.sort();
+    let mut all = String::new();
+    for f in &files {
+        let text = std::fs::read(f).map(|b| crate::hash::hash_str(&String::from_utf8_lossy(&b))).unwrap_or_default();
+        all.push_str(&format!("{}={text};", f.strip_prefix(dir).unwrap_or(f).display()));
+    }
+    crate::hash::hash_str(&all)
+}
+
+/// What every summary depends on besides its crate: fxmap's version and the effect rules.
+fn rules_key(rules: &BTreeMap<String, String>) -> String {
+    format!(
+        "{SUMMARY_VERSION}|{}|{}|{}",
+        env!("CARGO_PKG_VERSION"),
+        // The built-in rules too: a new one (an FFI boundary) changes every summary above it.
+        crate::analyze::RULES.iter().map(|(a, b)| format!("{a}={b}")).collect::<Vec<_>>().join(";"),
+        rules.iter().map(|(a, b)| format!("{a}={b}")).collect::<Vec<_>>().join(";")
+    )
 }
 
 /// The directories of every path dependency of the crate at `root`, transitively.
@@ -282,7 +367,7 @@ fn read_toml(p: &Path) -> Option<toml::Value> {
 }
 
 /// Bumped when what a summary holds or how it is made changes, so old cache files are not used.
-const SUMMARY_VERSION: &str = "9";
+const SUMMARY_VERSION: &str = "12";
 
 struct LockPkg {
     name: String,
@@ -303,10 +388,10 @@ fn skipped(name: &str) -> bool {
 }
 
 /// Summaries of the registry crates the crate at `root` depends on, transitively, into `ext`.
-fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features, ext: &mut Extern, warnings: &mut Vec<String>) {
-    let Some(lock_path) = root.ancestors().map(|d| d.join("Cargo.lock")).find(|p| p.exists()) else { return };
-    let Some(lock) = read_toml(&lock_path) else { return };
-    let Some(pkgs) = lock.get("package").and_then(|p| p.as_array()) else { return };
+fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features, ext: &mut Extern, warnings: &mut Vec<String>) -> String {
+    let Some(lock_path) = root.ancestors().map(|d| d.join("Cargo.lock")).find(|p| p.exists()) else { return String::new() };
+    let Some(lock) = read_toml(&lock_path) else { return String::new() };
+    let Some(pkgs) = lock.get("package").and_then(|p| p.as_array()) else { return String::new() };
     let pkgs: Vec<LockPkg> = pkgs
         .iter()
         .filter_map(|p| {
@@ -339,21 +424,15 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
     let Some(root_name) = read_toml(&root.join("Cargo.toml"))
         .and_then(|t| Some(t.get("package")?.get("name")?.as_str()?.to_string()))
     else {
-        return;
+        return String::new();
     };
-    let Some(start) = by_name.get(root_name.as_str()).and_then(|c| c.iter().copied().find(|&i| !pkgs[i].registry)) else { return };
+    let Some(start) = by_name.get(root_name.as_str()).and_then(|c| c.iter().copied().find(|&i| !pkgs[i].registry)) else { return String::new() };
     let srcs = registry_src_dirs();
     if srcs.is_empty() {
-        return;
+        return String::new();
     }
     let cache = cache_dir();
-    let rules_key = format!(
-        "{SUMMARY_VERSION}|{}|{}|{}",
-        env!("CARGO_PKG_VERSION"),
-        // The built-in rules too: a new one (an FFI boundary) changes every summary above it.
-        crate::analyze::RULES.iter().map(|(a, b)| format!("{a}={b}")).collect::<Vec<_>>().join(";"),
-        rules.iter().map(|(a, b)| format!("{a}={b}")).collect::<Vec<_>>().join(";")
-    );
+    let rules_key = rules_key(rules);
     let t0 = std::time::Instant::now();
     let mut keys: BTreeMap<usize, String> = BTreeMap::new();
     let (mut made, mut cached) = (0, 0);
@@ -457,6 +536,7 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
             cache.as_ref().map(|c| format!(", {}", c.display())).unwrap_or_default()
         ));
     }
+    crate::hash::hash_str(&keys.values().cloned().collect::<Vec<_>>().join(","))
 }
 
 /// Summaries no run has used for this long are deleted.

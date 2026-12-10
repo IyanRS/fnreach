@@ -71,6 +71,44 @@ have ideas worth taking.
    forwarded through a parameter before they are stored (`fn spawn(f: F) -> Job {
    Job::new(Work::new(f)) }`), and function pointers.
 
+7. **Fine-tune a small model to use fxmap** (idea, 2026-12-10; not planned soon). Models are
+   trained on grep and read, and on fxmap only through a prompt; telling the 9B when to trust
+   fxmap (arm T) already doubled its fully right answers. A fine-tune would show whether fxmap's
+   gap to grep is unfamiliarity or the information itself. To be fair it needs:
+   - **A control fine-tune**: the same tasks, amount of data and training, with grep and read
+     only. Compare base, fine-tuned without fxmap, and fine-tuned with it; otherwise it measures
+     "fine-tuning on Rust navigation helps".
+   - **Other code bases** for training (tokio, ripgrep, serde, ..), never cargo or the
+     benchmark's tasks.
+   - **Examples where fxmap is wrong or incomplete** (macros, function pointers, name-matched
+     calls) and the right move is to read the code, so the model does not learn blind trust.
+   - Data: successful runs of a stronger model with fxmap (a few thousand, for a LoRA of a 9B),
+     and effect questions generated from fxmap's analysis checked against a SCIP index.
+     Trimmed transcripts keep training memory down.
+   - **Cheaper steps first**: two or three worked examples in the prompt, and fxmap as a tool
+     the model calls with a question rather than notes on every read and grep. If they close
+     most of the gap, a fine-tune adds little.
+   - **When**: after the fix-task results. Worth it if fxmap helps a strong model on real bugs
+     but small models can't use it; not if it doesn't help even the strong model.
+
+8. **What a first-hand test asked for** (2026-12-10). Claude studied two parts of cargo
+   (`cargo metadata`'s output, and fingerprint freshness) twice, with grep and read and then with
+   fxmap. Answers matched; fxmap found a 17-step network chain through a worker thread and gave a
+   trustworthy "no net" over 820 functions, but cost more time. *Done the same day*:
+   - Conditions in chains: each call shows the innermost `if`/`else`/`match` arm/loop it runs
+     under (by line, so a line with calls under different conditions names none).
+   - Every entry point: `--effect` lists every call in the function that leads to the effect,
+     certain and unconditional ones first; `show` counts them.
+   - Labels: `set_times`, `set_len`, `set_permissions`, links count as `fs.write`; `FileTimes`,
+     `Metadata`, `Permissions` and `FileType` as nothing. A struct pattern (`let NamedTempFile {
+     path, .. } = self`) gives its names the fields' types, so tempfile's `path.close()` is
+     `TempPath::close`, not `TempDir::close`. Method calls linked by name only say so, and their
+     effects are possible ones.
+   - Closures stored or handed to another function are labelled as running later.
+   - Speed: path dependencies' summaries are cached (on cargo, 7 s to 0.2 s warm). The index is
+     not the cost (0.6 s); parsing (2-3 s) and the analysis (3-5 s) are what is left.
+   Left to do: conditions by column rather than line; `&&`/`?` early exits as conditions.
+
 ## What the literature agrees with
 
 - Agents ignore tools they have: in CodeCompass (arXiv 2602.20048) the graph tool was used in

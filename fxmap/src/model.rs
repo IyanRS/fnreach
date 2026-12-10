@@ -32,13 +32,21 @@ pub enum Reason {
 pub enum Hop {
     /// A call with one target.
     Call,
-    /// A call that can run any of `n` functions (a trait method, or a name match).
+    /// A call that can run any of `n` functions (a trait method, a generic).
     OneOf(usize),
+    /// A method call on a value of unknown type, linked to the `n` methods of this crate
+    /// with that name. The call may be to none of them (a method of a type from elsewhere),
+    /// so effects through it are never certain.
+    Name(usize),
     /// A `Drop` impl of a value this function gets from a call and may drop.
     Drop,
 }
 
 pub type EffectMap = BTreeMap<String, Reason>;
+
+/// A call into another crate with an effect: (effect, path called, line, possible only, the
+/// chain inside that crate, if its summary has one).
+pub type ExtSite = (String, String, usize, bool, String);
 
 /// Values of `bool` parameters under which code runs.
 pub type Guard = Vec<(String, bool)>;
@@ -168,6 +176,9 @@ pub struct Func {
     /// Calls and paths (by line and column, as in `refs`/`method_calls`) that are only reached
     /// when `bool` parameters have given values: `if create { .. }` gives `[("create", true)]`.
     pub guards: BTreeMap<(usize, usize), Guard>,
+    /// Calls and paths (by line and column) inside a branch, an arm or a loop: the innermost
+    /// condition they run under, as written (`if !opt.no_deps`, `match kind: Kind::Lib`).
+    pub conds: BTreeMap<(usize, usize), String>,
     /// Calls (by line and column of the name) with literal `true`/`false` arguments:
     /// (argument position, value), and whether it is a path call `T::f(x, ..)`, where a
     /// receiver would be the first argument.
@@ -194,6 +205,9 @@ pub struct Func {
     /// From a SCIP index: call line -> (method, receiver's root, its declared type), for
     /// telling which of several targets a call can run.
     pub recv_types: BTreeMap<usize, Vec<(String, String, String)>>,
+    /// Every call into another crate that has an effect. `effects` keeps one witness per
+    /// effect; this keeps them all.
+    pub ext_sites: Vec<ExtSite>,
 }
 
 pub struct Crate {

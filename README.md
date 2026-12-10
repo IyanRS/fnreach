@@ -86,7 +86,7 @@ On the small demo crate in this repository:
 cargo build --release
 $fx = ".\target\release\fxmap.exe"
 & $fx --root demo/notes show crate::cli::run                 # effects with their chains, callers with call sites, sibling fns
-& $fx --root demo/notes show crate::cli::run --effect fs.write   # yes/no, with one whole call chain
+& $fx --root demo/notes show crate::cli::run --effect fs.write   # yes/no, one whole call chain, then every call that leads to it
 & $fx --root demo/notes callers storage::append              # who calls it, then every transitive caller
 & $fx --root demo/notes path crate::cli crate::storage       # a shortest call chain, with call sites
 & $fx --root demo/notes in src/storage.rs                    # the functions in a file, one line each
@@ -145,7 +145,20 @@ from cargo's source cache (`~/.cargo/registry/src`), bottom-up. The summaries ar
 crate version (`%LOCALAPPDATA%\fxmap\deps` or `~/.cache/fxmap/deps`). The first run on cargo's
 365 dependencies takes about 30 s, and later runs about 0.3 s more than without them. Binding
 crates (`*-sys`) are not read; built-in rules mark the C functions that move data (curl,
-libgit2).
+libgit2). Path dependencies (the workspace's own crates, such as `cargo-util`) are cached too,
+keyed by their sources, features, the index file and what they depend on, so an edit to one
+remakes its summary and those above it. On cargo this takes the 11 path dependencies from
+about 7 s to 0.2 s on a warm run.
+
+**Conditions, entry points, name links.** A call inside an `if`, an `else`, a `match` arm, a
+`while` or a `for` carries the innermost condition, as written, wherever it shows in a chain:
+`build_resolve_graph (under `else of if opt.no_deps`)`. Calls are known by line in a chain, so
+a line with calls under different conditions names none. `--effect` lists, after the chain,
+every call in the function that leads to the effect, each with its own chain: certain ones
+first, then those under no condition, then shorter ones; `show` counts them (`+3 other calls
+lead to it`). A method call on a value whose type fxmap cannot tell is linked to the crate's
+methods of that name; such a link says `linked by name only`, and effects through it are only
+possible (`?`).
 
 Each dependency is read with the features it is built with: code behind `#[cfg(feature = "..")]`
 for a feature that is off is left out (items, impl members, statements, `match` arms), and of
@@ -170,6 +183,7 @@ Switches:
 - `FXMAP_NO_REGISTRY=1` turns the dependency summaries off.
 - `FXMAP_NO_FEATURES=1` reads dependencies' code behind every feature.
 - `FXMAP_CACHE_DIR` moves their cache.
+- `FXMAP_TIMING=1` prints how long each stage takes (parsing, index, each dependency, analysis).
 - `FXMAP_NO_EFFECTS=1` gives a call graph without effects (the benchmark's baseline).
 
 **With Claude Code.** [fxmap/hooks/claude_read.py](fxmap/hooks/claude_read.py) is a PostToolUse
@@ -186,9 +200,9 @@ Each function is shown once per session. Install instructions are at the top of 
 | Call graph and effect fixpoint | `analyze.rs` | Paths resolve through `use`, `self`/`super`/`Self` and globs; method calls by the receiver's written type, by name, or exactly with a SCIP index |
 | Exact resolution | `scip.rs` | rust-analyzer's index: calls, trait implementations, declared types of receivers |
 | Dependencies | `deps.rs` | Workspace path crates are analysed with the same index; registry crates are summarized from source and cached |
-| Possible effects | `analyze.rs`, `render.rs` | An effect is `?` when every chain to it goes through a call with several possible targets, or a `Drop` |
+| Possible effects | `analyze.rs`, `render.rs` | An effect is `?` when every chain to it goes through a call with several possible targets, a method linked by name only, or a `Drop` |
 | Graph queries | `query.rs` | `callers` and `path` over the same call edges |
-| Output for agents | `render.rs` | Effects with a short chain (first call, where it happens), `--effect` for the whole chain with every call site |
+| Output for agents | `render.rs` | Effects with a short chain (first call, where it happens), `--effect` for the whole chain with every call site and condition, and every other call that leads to the effect |
 
 ### Method calls without an index
 
@@ -254,6 +268,12 @@ are possible ones (`process?`). On cargo, `Job::run` used to have no effects; it
 `process?`, `fs.write?`, `fs.read?` and four more, through 29 closures. 7 functions gain effects
 and none lose one.
 
+In a chain, the step from a function to a closure it makes says where the closure goes when
+that is not a call that runs it at once (`map`, `unwrap_or_else`, ..): `(a closure stored here:
+it runs when it is called later, not here)`, `(a closure stored in a `Work` value ..)`, or
+`(a closure passed to `Work::new`: it runs when and if `Work::new` calls it)`. The function still
+keeps the closure's effects; under `--effect` such a call is listed as `maybe`.
+
 ### Limits
 
 - Calls through closures stored and called later are followed only within the crate and
@@ -263,7 +283,7 @@ and none lose one.
   possible effects.
 - A SCIP index is a snapshot for one target and has to be remade after edits. Without one,
   method calls whose receiver's type is not written down are matched by name, and the graph
-  has false edges.
+  has false edges (marked `linked by name only`; their effects are possible ones).
 - Dependencies have no index, so calls between crates resolve by name and path.
 - Effects are a fixed vocabulary of rules (`analyze.rs` and `fxmap.toml`). A function the rules
   do not know about has no effect.

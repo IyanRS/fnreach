@@ -170,6 +170,57 @@ pub fn witness_hops(k: &Crate, node: &str, effect: &str) -> Vec<String> {
     witness_steps(k, node, effect).into_iter().map(|(h, _)| h).collect()
 }
 
+/// What to know about the call of `callee` at `line` of `caller` beyond that it is made: the
+/// innermost condition it runs under, and, for a closure, that it may run later and elsewhere.
+pub fn call_note(k: &Crate, caller: &str, line: usize, callee: &str) -> String {
+    let mut out = String::new();
+    let Some(f) = k.fns.get(caller) else { return out };
+    if let Some(g) = k.fns.get(callee).filter(|g| g.owner.is_some() && g.line == line) {
+        // The closure is made here; when its body runs depends on where it goes.
+        match &g.sink {
+            Some(Sink::Struct(segs)) => out.push_str(&format!(
+                " (a closure stored in a `{}` value: it runs when that value calls it, not here)",
+                segs.join("::")
+            )),
+            Some(Sink::Assign(_)) => out.push_str(" (a closure stored here: it runs when it is called later, not here)"),
+            Some(Sink::Call { at, .. }) => {
+                let name = f
+                    .method_calls
+                    .iter()
+                    .find(|(_, l, c, _)| (*l, *c) == *at)
+                    .map(|(m, _, _, _)| m.clone())
+                    .or_else(|| f.refs.iter().find(|(_, l, c)| (*l, *c) == *at).map(|(s, _, _)| s.join("::")));
+                let now = name.as_deref().is_some_and(|n| {
+                    let last = n.rsplit("::").next().unwrap_or(n);
+                    crate::parse::ELEM_CLOSURE_METHODS.contains(&last)
+                        || IMMEDIATE_CLOSURE_FNS.contains(&last)
+                });
+                if let (Some(n), false) = (name, now) {
+                    out.push_str(&format!(" (a closure passed to `{n}`: it runs when and if `{n}` calls it)"));
+                }
+            }
+            None => {}
+        }
+    }
+    // Calls are known by line here: where a line has calls under different conditions, none
+    // is named.
+    let on_line: std::collections::BTreeSet<&String> = f.conds.range((line, 0)..(line + 1, 0)).map(|(_, c)| c).collect();
+    if let (Some(c), 1) = (on_line.first(), on_line.len()) {
+        out.push_str(&format!(" (under `{c}`)"));
+    }
+    out
+}
+
+/// Functions and methods that call the closure they are given before they return.
+const IMMEDIATE_CLOSURE_FNS: &[&str] = &[
+    "unwrap_or_else", "or_else", "map_err", "ok_or_else", "get_or_insert_with", "or_insert_with", "then",
+    "with", "with_context", "context", "scope", "catch_unwind", "try_with", "unwrap_or_else_default",
+    "get_or_init", "get_or_try_init", "map_or_else", "fold", "try_fold", "reduce", "for_each", "retain_mut",
+    "extract_if", "dedup_by_key", "sort_by_cached_key", "is_none_or", "zip_with", "chunk_by", "split",
+    "splitn", "rsplit", "trim_matches", "trim_start_matches", "trim_end_matches", "matches", "replace",
+    "in_scope", "with_borrow", "with_borrow_mut", "with_subscriber",
+];
+
 /// The hops of `witness`, each with the call site that leads to it (`file:line` in the
 /// previous hop's function), where there is one.
 pub fn witness_steps(k: &Crate, node: &str, effect: &str) -> Vec<(String, Option<String>)> {
@@ -183,17 +234,23 @@ pub fn witness_steps(k: &Crate, node: &str, effect: &str) -> Vec<(String, Option
                 cur = node;
             }
             Some(Reason::Via { callee, hop, line }) => {
-                let h = match hop {
+                let mut h = match hop {
                     Hop::Call => callee.clone(),
                     Hop::OneOf(n) => format!("{callee} (one of {n} possible targets)"),
+                    Hop::Name(n) => format!(
+                        "{callee} (linked by name only: the type `.{}()` is called on is not known{})",
+                        callee.rsplit("::").next().unwrap_or(&callee),
+                        if n > 1 { format!("; one of {n} methods of that name") } else { String::new() }
+                    ),
                     Hop::Drop => format!("{callee} (if the value is dropped here)"),
                 };
+                h.push_str(&call_note(k, &cur, line, &callee));
                 hops.push((h, site(&cur, line)));
                 cur = callee;
             }
             Some(Reason::Extern { path, line, chain }) => {
                 let file = k.fns.get(&cur).map(|f| k.rel(&f.file)).unwrap_or_default();
-                hops.push((format!("{path} at {file}:{line}"), None));
+                hops.push((format!("{path} at {file}:{line}{}", call_note(k, &cur, line, "")), None));
                 if !chain.is_empty() {
                     hops.push((chain, None));
                 }
@@ -201,7 +258,7 @@ pub fn witness_steps(k: &Crate, node: &str, effect: &str) -> Vec<(String, Option
             }
             Some(Reason::Direct { source, line }) => {
                 let file = k.fns.get(&cur).map(|f| k.rel(&f.file)).unwrap_or_default();
-                hops.push((format!("{source} at {file}:{line}"), None));
+                hops.push((format!("{source} at {file}:{line}{}", call_note(k, &cur, line, "")), None));
                 break;
             }
             None => break,

@@ -158,11 +158,16 @@ fn run() -> Result<ExitCode, String> {
         return Ok(ExitCode::SUCCESS);
     }
 
+    let t0 = std::time::Instant::now();
+    let timing = std::env::var_os("FXMAP_TIMING").is_some();
+    let lap = |what: &str| if timing { eprintln!("fxmap: timing: {what} at {:.2}s", t0.elapsed().as_secs_f64()) };
     let mut k = parse::load_crate(&root)?;
+    lap("crate parsed");
     let mut index = match &scip_path {
         Some(p) => Some(scip::Index::load(p)?),
         None => None,
     };
+    lap("index loaded");
     // `changes` compares against REV; its index is taken to be of REV unless said otherwise.
     let base = (cmd == "changes").then(|| positional.first().map(|s| s.to_string()).unwrap_or_else(|| "HEAD".into()));
     let index_rev = scip_rev.clone().or_else(|| base.clone());
@@ -183,8 +188,11 @@ fn run() -> Result<ExitCode, String> {
             eprintln!("fxmap: warning: {newer} source files changed after {} was made; it may be stale", p.display());
         }
     }
+    lap("index checked");
     let ext = deps::load(&root, &root, &root, &spec.effect_rules, index.as_ref(), &mut k.warnings);
+    lap("dependencies loaded");
     analyze::analyze(&mut k, &spec.effect_rules, index.as_ref(), &ext);
+    lap("analysed");
     for w in k.warnings.iter().filter(|w| w.starts_with("scip:") || w.starts_with("deps:")) {
         eprintln!("fxmap: warning: {w}");
     }
