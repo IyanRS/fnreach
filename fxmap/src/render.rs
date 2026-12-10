@@ -77,6 +77,31 @@ fn eff_field(m: &EffectMap, unsure: &BTreeSet<String>) -> String {
     if no_effects() { String::new() } else { format!("  effects={}", effects_str(m, unsure)) }
 }
 
+/// The `#[cfg(..)]`s a function is under, its own and its modules': ` [cfg(windows)]`, or "".
+pub(crate) fn cfg_note(k: &Crate, f: &Func) -> String {
+    let mut cs: Vec<&str> = vec![];
+    let mut m = k.modules.get(&f.module);
+    while let Some(md) = m {
+        if !md.cfg.is_empty() {
+            cs.insert(0, md.cfg.as_str());
+        }
+        m = md.parent.as_ref().and_then(|p| k.modules.get(p));
+    }
+    if !f.cfg.is_empty() {
+        cs.push(f.cfg.as_str());
+    }
+    if cs.is_empty() { String::new() } else { format!(" [{}]", cs.join(", ")) }
+}
+
+/// Like `eff_field`, for a list: an empty set with effects not ruled out is no clean bill.
+fn eff_field_unk(m: &EffectMap, unsure: &BTreeSet<String>, unknown: &EffectMap) -> String {
+    let n = unknown.keys().filter(|e| !e.contains('@')).count();
+    if no_effects() || !m.is_empty() || n == 0 {
+        return eff_field(m, unsure);
+    }
+    format!("  effects={{}} (+{n} not ruled out)")
+}
+
 fn effects_str(m: &EffectMap, unsure: &BTreeSet<String>) -> String {
     fmt_set(&m.keys().map(|e| if unsure.contains(e) { format!("{e}?") } else { e.clone() }).collect::<Vec<_>>())
 }
@@ -94,6 +119,8 @@ pub struct ShowOpts {
 }
 
 const LIST_CAP: usize = 8;
+/// Place lines `show` prints under its effects, over all of them.
+const PLACES_SHOWN: usize = 36;
 
 const UNSURE_NOTE: &str = "? = unproven, not a yes and not a no: its only paths go through a call that can run one of several functions (trait objects, generics), or a Drop that may run. `fxmap show FN --effect NAME` names that call; the type it is made on decides.";
 
@@ -115,6 +142,9 @@ fn module(k: &Crate, spec: &Spec, issues: &[Issue], bn: &ByNode, id: &str, d: us
     let m = &k.modules[id];
     let pad = "  ".repeat(d);
     let mut label = if id == "crate" { "crate".to_string() } else { format!("mod {}", last_seg(id)) };
+    if !m.cfg.is_empty() {
+        label.push_str(&format!(" [{}]", m.cfg));
+    }
     let not: Vec<&str> = k.unread.iter().filter(|(m, _)| m == id).map(|(_, f)| f.as_str()).collect();
     if !not.is_empty() {
         label.push_str(&format!(" [one platform's file read; not read: {}]", not.join(", ")));
@@ -153,7 +183,7 @@ fn module(k: &Crate, spec: &Spec, issues: &[Issue], bn: &ByNode, id: &str, d: us
             hidden += 1;
             continue;
         }
-        out.push_str(&format!("{pad2}{}{}{}\n", f.display, eff_field(&f.effects, &f.unsure), markers(bn.get(f.id.as_str()))));
+        out.push_str(&format!("{pad2}{}{}{}\n", f.display, eff_field_unk(&f.effects, &f.unsure, &f.unknown), markers(bn.get(f.id.as_str()))));
     }
     if hidden > 0 {
         out.push_str(&format!("{pad2}... {hidden} private fn(s) (show with --all)\n"));
@@ -202,7 +232,7 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
             out.push_str(&format!("contract: effects <= {}\n", fmt_set(e)));
         }
         effect_lines(k, id, &m.effects, &m.unsure, o.full, &mut out);
-        unknown_line(&m.unknown, &mut out);
+        unknown_line(k, id, &m.unknown, &mut out);
         if !m.errors.is_empty() {
             out.push_str(&format!("errors:   {}\n", fmt_set(&m.errors.iter().collect::<Vec<_>>())));
         }
@@ -224,12 +254,16 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
         if f.todo {
             out.push_str("body:      todo!()\n");
         }
+        let c = cfg_note(k, f);
+        if !c.is_empty() {
+            out.push_str(&format!("cfg:       only in builds with{c}\n"));
+        }
         // A function of a module that has another file per platform: say which one this is.
         if let Some((m, _)) = k.unread.iter().find(|(m, _)| f.module == *m || f.module.starts_with(&format!("{m}::"))) {
             out.push_str(&format!("platform:  one platform's code (`{m}` has a file per `#[cfg]`); not read: {}\n", k.unread.iter().filter(|(x, _)| x == m).map(|(_, f)| f.as_str()).collect::<Vec<_>>().join(", ")));
         }
         effect_lines(k, id, &f.effects, &f.unsure, o.full, &mut out);
-        unknown_line(&f.unknown, &mut out);
+        unknown_line(k, id, &f.unknown, &mut out);
         if !f.errors.is_empty() {
             out.push_str(&format!("errors:    {}\n", fmt_set(&f.errors.iter().collect::<Vec<_>>())));
         }
@@ -304,8 +338,13 @@ fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<Stri
     } else if full {
         out.push_str("effects (derived, with witness):\n");
     } else {
-        out.push_str("effects (first call .. where it happens; --effect NAME for the whole chain):\n");
+        out.push_str("effects (first call .. where it happens, then its other places; --effect NAME for the chains):\n");
     }
+    // What a reader asks of `fs`, `env`, `net` and the like is the list of places; `panic` and
+    // `unsafe` have too many to be one.
+    let listed = |e: &str| !full && e != "panic" && e != "unsafe";
+    let n_listed = effects.keys().filter(|e| listed(e)).count().max(1);
+    let cap = (PLACES_SHOWN / n_listed).clamp(4, 12);
     for e in effects.keys() {
         let label = if unsure.contains(e) { format!("{e}?") } else { e.clone() };
         let w = if full { witness(k, id, e) } else { short_witness(&witness_hops(k, id, e)) };
@@ -321,6 +360,17 @@ fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<Stri
         }
         let more = if notes.is_empty() { String::new() } else { format!("   ({})", notes.join("; ")) };
         out.push_str(&format!("  {label:<10} {w}{more}\n"));
+        if listed(e) && places > 1 {
+            // The first line's place is one of them; the way to each is in `--effect`.
+            let ps = sinks(k, id, e);
+            let rest: Vec<&str> = ps.iter().map(|p| p.split("  (via ").next().unwrap_or(p)).filter(|p| !w.ends_with(p.trim_start_matches("maybe: "))).collect();
+            for p in rest.iter().take(cap) {
+                out.push_str(&format!("               {p}\n"));
+            }
+            if rest.len() > cap {
+                out.push_str(&format!("               ({} more: --effect {e} --full)\n", rest.len() - cap));
+            }
+        }
     }
     if !unsure.is_empty() {
         out.push_str(&format!("  ({})\n", if full { UNSURE_NOTE } else { UNSURE_SHORT }));
@@ -576,10 +626,11 @@ pub fn in_file(k: &Crate, path: &str, range: Option<(usize, usize)>) -> Result<S
         unsure |= !f.unsure.is_empty();
         let n = callers.get(f.id.as_str()).copied().unwrap_or(0);
         out.push_str(&format!(
-            "  l.{:<5} {}{}  callers={n} callees={}\n",
+            "  l.{:<5} {}{}{}  callers={n} callees={}\n",
             f.line,
             f.id,
-            eff_field(&f.effects, &f.unsure),
+            cfg_note(k, f),
+            eff_field_unk(&f.effects, &f.unsure, &f.unknown),
             f.callees.len()
         ));
         for (g, line, code) in outside_sites(k, f, &want, range, &mut cache) {
@@ -602,7 +653,26 @@ fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, Strin
     } else {
         return Err(format!("no node `{id}`"));
     };
-    let have: Vec<&str> = effects.keys().map(String::as_str).collect();
+    // With its `?`: an effect that is only possible is not one it "has".
+    let have_owned: Vec<String> = effects.keys().map(|e| if unsure.contains(e) { format!("{e}?") } else { e.clone() }).collect();
+    let have: Vec<&str> = have_owned.iter().map(String::as_str).collect();
+    // `fs` is file-system access of a kind fxmap cannot tell; asked of a function that reads
+    // or writes, the question is about those.
+    if e == "fs" && !effects.contains_key("fs") {
+        let unknown = k.unknown_of(id);
+        let kinds: Vec<&str> =
+            ["fs.read", "fs.write"].into_iter().filter(|c| effects.contains_key(*c) || unknown.is_some_and(|u| u.contains_key(*c))).collect();
+        if !kinds.is_empty() && !unknown.is_some_and(|u| u.contains_key("fs")) {
+            let mut out = format!(
+                "`fs` alone is file-system access that is neither a read nor a write (a seek, a sync): none here. The reads and writes are `fs.read` and `fs.write`:\n\n"
+            );
+            for c in kinds {
+                out.push_str(&show_effect(k, id, c, full)?);
+                out.push('\n');
+            }
+            return Ok(out);
+        }
+    }
     // A name fxmap has no effect of (`fs.remove`): not a "no".
     let mut names: BTreeSet<&str> = crate::analyze::RULES.iter().map(|(_, e)| *e).filter(|e| !e.is_empty()).collect();
     names.extend(k.fns.values().flat_map(|f| f.effects.keys().map(String::as_str)));
@@ -1036,16 +1106,96 @@ fn receiver_hint(k: &Crate, id: &str, steps: &[(String, Option<String>)], i: usi
 }
 
 /// `unknown:` in `show`: effects neither proven nor ruled out.
-fn unknown_line(u: &EffectMap, out: &mut String) {
+fn unknown_line(k: &Crate, id: &str, u: &EffectMap, out: &mut String) {
     // `e@P`: waits on a call of `P` that nothing makes (`Hole::via`).
     let keys: Vec<&String> = u.keys().filter(|e| !e.contains('@')).collect();
     if no_effects() || keys.is_empty() {
         return;
     }
-    out.push_str(&format!(
-        "unknown:   {} (not ruled out: a reachable call fxmap cannot follow could do it; --effect NAME names the calls)\n",
-        fmt_set(&keys)
-    ));
+    // Effects that hinge on the same few calls: those are named here, so the reader can rule
+    // them out without another command.
+    let mut groups: BTreeMap<Vec<String>, Vec<&String>> = BTreeMap::new();
+    for e in &keys {
+        groups.entry(reachable_holes(k, id, &[*e])).or_default().push(*e);
+    }
+    out.push_str("unknown (not ruled out: a reachable call fxmap cannot follow could do it; if the calls named cannot, it is a no):
+");
+    let mut many: Vec<&String> = vec![];
+    let mut n_many = BTreeSet::new();
+    for (holes, es) in &groups {
+        if holes.is_empty() || holes.len() > 3 {
+            many.extend(es);
+            n_many.extend(holes);
+            continue;
+        }
+        out.push_str(&format!("  {}  only through:
+", fmt_set(es)));
+        for h in holes {
+            out.push_str(&format!("               {h}
+"));
+        }
+    }
+    if !many.is_empty() {
+        many.sort();
+        let n = if n_many.is_empty() { String::new() } else { format!("through {} calls; ", n_many.len()) };
+        out.push_str(&format!("  {}  ({n}--effect NAME names them)
+", fmt_set(&many)));
+    }
+}
+
+/// The calls reachable from `id` that fxmap cannot follow and that keep one of the effects
+/// `keys` from being ruled out, each once.
+fn reachable_holes(k: &Crate, id: &str, keys: &[&String]) -> Vec<String> {
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut todo: Vec<&str> =
+        if k.fns.contains_key(id) { vec![id] } else { k.fns.values().filter(|f| k.is_descendant(&f.module, id)).map(|f| f.id.as_str()).collect() };
+    let mut found: BTreeSet<String> = BTreeSet::new();
+    while let Some(f) = todo.pop() {
+        if !seen.insert(f) {
+            continue;
+        }
+        let Some(func) = k.fns.get(f) else { continue };
+        if !keys.iter().any(|e| func.unknown.contains_key(*e)) {
+            continue;
+        }
+        let at = |l: usize| format!("{}:{l}", k.rel(&func.file));
+        for h in func.holes.iter().filter(|h| h.via.is_empty() && keys.iter().any(|e| h.fx.contains(*e))) {
+            found.insert(format!("{}  in {}: {}", at(h.line), f.trim_start_matches("crate::"), h.what));
+        }
+        for e in keys {
+            if let Some(Reason::Extern { path, line, .. }) = func.unknown.get(*e) {
+                found.insert(format!("{}  in {}: `{path}`, whose own answer is unknown", at(*line), f.trim_start_matches("crate::")));
+            }
+        }
+        todo.extend(func.callees.keys().map(String::as_str));
+    }
+    merge_sites(found.into_iter().collect())
+}
+
+/// `FILE:LINE  in FN: WHAT` lines: those that differ only in the line become one, with the
+/// lines listed (`src/stack.rs:146,191,214  in ..`).
+fn merge_sites(v: Vec<String>) -> Vec<String> {
+    let mut order: Vec<(String, String)> = vec![];
+    let mut lines: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+    for s in v {
+        let split = s.split_once("  in ").and_then(|(at, rest)| at.rsplit_once(':').map(|(file, line)| (file.to_string(), line.to_string(), rest.to_string())));
+        let Some((file, line, rest)) = split else {
+            order.push((s, String::new()));
+            continue;
+        };
+        let key = (file, rest);
+        if !lines.contains_key(&key) {
+            order.push(key.clone());
+        }
+        lines.entry(key).or_default().push(line);
+    }
+    order
+        .into_iter()
+        .map(|key| match lines.get(&key) {
+            Some(ls) => format!("{}:{}  in {}", key.0, ls.join(","), key.1),
+            None => key.0,
+        })
+        .collect()
 }
 
 /// The answer when `id` has no chain to `e` but calls fxmap cannot follow could lead to it:
@@ -1087,6 +1237,7 @@ fn unknown_effect(k: &Crate, id: &str, e: &str) -> String {
     }
     found.sort();
     found.dedup();
+    let found = merge_sites(found);
     out.push_str(&format!("Reachable calls fxmap cannot follow that could do `{e}` ({}):\n", found.len()));
     for x in found.iter().take(ENTRIES_SHOWN) {
         out.push_str(&format!("  - {x}\n"));

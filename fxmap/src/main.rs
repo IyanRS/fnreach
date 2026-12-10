@@ -36,10 +36,11 @@ usage: fxmap [--root DIR] [--scip FILE] <command> [args]
 commands:
   tree [--from MOD] [--depth N] [--all] [--json]
                      zoomable summary tree (pub items only unless --all)
-  show NODE [--full] [--effect NAME]
-                     one node in detail: effects (first hop and where each happens),
-                     callers and callees (at most 8), issues. --full: whole witness
-                     chains and every caller and callee; --effect: one effect's chain
+  show NODE.. [--full] [--effect NAME]
+                     nodes in detail (several in one run): each effect with every
+                     place it happens, what is not ruled out and the calls that
+                     hinges on, callers and callees (at most 8). --effect: the call
+                     chain to one effect, with the code at each step; --full: all
   in FILE [A B]      the functions defined in FILE (lines A to B), one line each:
                      effects, number of callers and callees
   in [FILE] --json   the same for every function (or FILE's), with spans, as JSON
@@ -293,19 +294,36 @@ fn run() -> Result<ExitCode, String> {
             }
         }
         "show" => {
-            let name = positional.first().ok_or("show needs a NODE")?;
-            let id = match query::find_node(&k, name) {
-                Ok(id) => id,
-                Err(e) => match query::find_ext(&ext, name) {
-                    Some(p) => {
-                        print!("{}", render::show_ext(&ext, &p, opt("--effect").as_deref()));
-                        return Ok(ExitCode::SUCCESS);
+            if positional.is_empty() {
+                return Err("show needs a NODE".into());
+            }
+            // Several nodes in one run: the crate is read once, and one answer serves.
+            let many = positional.len() > 1;
+            let mut failed = None;
+            for (i, name) in positional.iter().enumerate() {
+                if i > 0 {
+                    println!();
+                }
+                let id = match query::find_node(&k, name) {
+                    Ok(id) => id,
+                    Err(e) => {
+                        match query::find_ext(&ext, name) {
+                            Some(p) => print!("{}", render::show_ext(&ext, &p, opt("--effect").as_deref())),
+                            None if many => {
+                                println!("`{name}`: {e}");
+                                failed = Some(e);
+                            }
+                            None => return Err(e),
+                        }
+                        continue;
                     }
-                    None => return Err(e),
-                },
-            };
-            let o = render::ShowOpts { full: flag("--full"), effect: opt("--effect") };
-            print!("{}", render::show(&k, &spec, &issues, &id, &o)?);
+                };
+                let o = render::ShowOpts { full: flag("--full"), effect: opt("--effect") };
+                print!("{}", render::show(&k, &spec, &issues, &id, &o)?);
+            }
+            if failed.is_some() {
+                return Ok(ExitCode::FAILURE);
+            }
         }
         "in" if flag("--json") => {
             print!("{}", render::in_json(&k, positional.first().map(|s| s.as_str())));

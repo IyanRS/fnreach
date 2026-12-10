@@ -139,6 +139,13 @@ pub struct Module {
     /// `type T<A, B> = U;` here: T -> its type parameters and U (with the parameters as
     /// one-segment paths).
     pub aliases: BTreeMap<String, (Vec<String>, DTy)>,
+    /// The other paths a name is imported as, each under its `cfg` (`#[cfg(unix)] use unix as
+    /// sys; #[cfg(windows)] use windows as sys;`): `uses` has the last one written.
+    pub uses_alt: BTreeMap<String, Vec<Segs>>,
+    /// The `#[cfg(..)]`s on the module, as written: "" for none.
+    pub cfg: String,
+    /// The traits declared here -> the names of their methods, with or without a body.
+    pub trait_fns: BTreeMap<String, BTreeSet<String>>,
     pub parent: Option<String>,
     pub file: PathBuf,
     pub inline: bool,
@@ -242,6 +249,11 @@ pub struct Func {
     /// Functions named as a field's value in a struct literal (`VTable { drop: object_drop::<E> }`):
     /// (the struct's path, the function's path).
     pub struct_fns: Vec<(Segs, Segs)>,
+    /// Calls of a local value that is neither a parameter nor a closure written here
+    /// (`Some(write) => write(data)`): its name and the line.
+    pub value_calls: Vec<(String, usize)>,
+    /// The `#[cfg(..)]`s on the function and its `impl`, as written: "" for none.
+    pub cfg: String,
     /// Closures written directly in this body: (id, line, column). Each is a function of its
     /// own (see `owner`); this body is linked to it, since it runs it or hands it on.
     pub closures: Vec<(String, usize, usize)>,

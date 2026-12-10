@@ -95,6 +95,9 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
         owns: BTreeMap::new(),
         derefs: BTreeMap::new(),
         aliases: BTreeMap::new(),
+        uses_alt: BTreeMap::new(),
+        trait_fns: BTreeMap::new(),
+        cfg: cfg_label(attrs),
         effects: BTreeMap::new(),
         unsure: BTreeSet::new(),
         unknown: BTreeMap::new(),
@@ -137,7 +140,18 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
                 m.children.push(child);
                 subs.push(im);
             }
-            syn::Item::Use(u) => flatten_use(&u.tree, vec![], &mut m.uses, &mut m.globs),
+            syn::Item::Use(u) => {
+                let mut uses = BTreeMap::new();
+                flatten_use(&u.tree, vec![], &mut uses, &mut m.globs);
+                for (name, segs) in uses {
+                    // The same name once per `cfg`: all of them are kept.
+                    if let Some(old) = m.uses.insert(name.clone(), segs.clone()) {
+                        if old != segs {
+                            m.uses_alt.entry(name).or_default().push(old);
+                        }
+                    }
+                }
+            }
             syn::Item::Fn(f) => {
                 if is_test(&f.attrs) || is_cfg_test(&f.attrs) {
                     count_test_lines(k, &cx.file, item);
@@ -172,7 +186,12 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
                         if is_test(&f.attrs) {
                             continue;
                         }
-                        let func = make_fn(&path, Some(&ty), tr.as_deref(), Some(&imp.generics), &f.attrs, &f.vis, &f.sig, &f.block, &cx.file);
+                        let mut func = make_fn(&path, Some(&ty), tr.as_deref(), Some(&imp.generics), &f.attrs, &f.vis, &f.sig, &f.block, &cx.file);
+                        let on_impl = cfg_label(&imp.attrs);
+                        if !on_impl.is_empty() {
+                            func.0.display = format!("{}  [impl under {on_impl}]", func.0.display);
+                            func.0.cfg = if func.0.cfg.is_empty() { on_impl } else { format!("{on_impl}, {}", func.0.cfg) };
+                        }
                         add_fn(k, &mut m, func);
                         local_structs(&f.block, &mut m);
                     }
@@ -182,6 +201,10 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
             syn::Item::Enum(s) => m.types.push(ty_item("enum", &s.ident, &s.vis)),
             syn::Item::Trait(s) => {
                 m.types.push(ty_item("trait", &s.ident, &s.vis));
+                m.trait_fns.insert(
+                    s.ident.to_string(),
+                    s.items.iter().filter_map(|ti| if let syn::TraitItem::Fn(f) = ti { Some(f.sig.ident.to_string()) } else { None }).collect(),
+                );
                 if is_cfg_test(&s.attrs) {
                     continue;
                 }
@@ -357,6 +380,7 @@ fn make_fn(
         if let syn::FnArg::Typed(pt) = a {
             if let syn::Pat::Ident(pi) = &*pt.pat {
                 v.env.insert(pi.ident.to_string(), dty(&pt.ty, &generics).map(RTy::Decl));
+                v.given.insert(pi.ident.to_string());
             }
         }
     }
@@ -391,6 +415,10 @@ fn make_fn(
     } else if is_pub {
         display = format!("pub {display}");
     }
+    // Which build has it: shown wherever the signature is.
+    if !cfg_label(attrs).is_empty() {
+        display = format!("{display}  [{}]", cfg_label(attrs));
+    }
     let f = Func {
         id: format!("{module}::{name}"),
         module: module.to_string(),
@@ -404,6 +432,7 @@ fn make_fn(
         sig_norm: sig.to_token_stream().to_string(),
         display,
         doc: doc_of(attrs),
+        cfg: cfg_label(attrs),
         // Line endings inside string literals don't count: a CRLF checkout (git's autocrlf) and
         // the LF blob it came from have the same body.
         body_hash: hash_str(&block.to_token_stream().to_string().replace("\r\n", "\n")),
@@ -419,6 +448,77 @@ fn make_fn(
         ..Func::from_body(v.body)
     };
     (f, v.closures)
+}
+
+/// The `#[cfg(..)]` attributes among `attrs`, as written: `cfg(unix)`, or "" for none.
+fn cfg_label(attrs: &[syn::Attribute]) -> String {
+    attrs
+        .iter()
+        .filter(|a| a.path().is_ident("cfg"))
+        .map(|a| a.meta.to_token_stream().to_string().split_whitespace().collect::<String>().replace(',', ", ").replace("=", " = "))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The mode setters between `OpenOptions::new()` (or `File::options()`) and the `open` they
+/// end in, with where each is: None for any other receiver. `write(false)` is "off".
+fn open_modes(mut e: &syn::Expr) -> Option<Vec<(String, (usize, usize))>> {
+    let mut out = vec![];
+    loop {
+        match e {
+            syn::Expr::MethodCall(m) => {
+                let off = matches!(m.args.first(), Some(syn::Expr::Lit(l)) if matches!(&l.lit, syn::Lit::Bool(b) if !b.value));
+                let at = m.method.span().start();
+                out.push((if off { "off".to_string() } else { m.method.to_string() }, (at.line, at.column)));
+                e = &m.receiver;
+            }
+            syn::Expr::Call(c) => {
+                let syn::Expr::Path(p) = &*c.func else { return None };
+                let segs = path_segs(&p.path);
+                let n = segs.len();
+                let ok = n >= 2 && matches!((segs[n - 2].as_str(), segs[n - 1].as_str()), ("OpenOptions", "new") | ("File", "options"));
+                return ok.then_some(out);
+            }
+            syn::Expr::Paren(p) => e = &p.expr,
+            syn::Expr::Reference(r) => e = &r.expr,
+            _ => return None,
+        }
+    }
+}
+
+/// Is the value a function or method call returned (through `?`, a field of it, an element)?
+/// With no field of `self` on the way: those are traced where they are assigned.
+fn from_call(t: &RTy) -> bool {
+    match t {
+        RTy::Ret(_) | RTy::MRet(..) => !has_field(t),
+        RTy::Elem(b) | RTy::Unwrap(b) | RTy::Part(b, _) | RTy::Wrap(_, b) => from_call(b),
+        _ => false,
+    }
+}
+
+fn has_field(t: &RTy) -> bool {
+    match t {
+        RTy::Field(..) => true,
+        RTy::Elem(b) | RTy::Unwrap(b) | RTy::Part(b, _) | RTy::MRet(b, _) | RTy::Wrap(_, b) => has_field(b),
+        _ => false,
+    }
+}
+
+/// An array, a range or a `vec![..]` written in place (`for x in [a, b]`, `for i in 0..n`).
+fn plain_iter(e: &syn::Expr) -> bool {
+    match e {
+        syn::Expr::Array(_) | syn::Expr::Repeat(_) | syn::Expr::Range(_) => true,
+        syn::Expr::Reference(r) => plain_iter(&r.expr),
+        syn::Expr::Paren(p) => plain_iter(&p.expr),
+        syn::Expr::Group(g) => plain_iter(&g.expr),
+        syn::Expr::Macro(m) => m.mac.path.is_ident("vec"),
+        // `(0..n).rev()`, `[a, b].iter()`, `[a, b].into_iter().enumerate()`.
+        syn::Expr::MethodCall(m) => {
+            matches!(m.method.to_string().as_str(), "rev" | "iter" | "iter_mut" | "into_iter" | "enumerate" | "step_by" | "skip" | "take" | "copied" | "cloned")
+                && plain_iter(&m.receiver)
+        }
+        _ => false,
+    }
 }
 
 /// The initializer of a `static` as a function of its own, named like the static: a use of
@@ -518,6 +618,8 @@ impl Func {
             const_args: b.const_args,
             fn_calls: b.fn_calls,
             struct_fns: b.struct_fns,
+            value_calls: b.value_calls,
+            cfg: String::new(),
             closures: b.closures.into_iter().map(|(i, l, c)| (i.to_string(), l, c)).collect(),
             owner: None,
             sink: None,
@@ -834,6 +936,7 @@ struct Body {
     const_args: BTreeMap<(usize, usize), (Vec<(usize, bool)>, bool)>,
     fn_calls: Vec<(RTy, usize, usize)>,
     struct_fns: Vec<(Segs, Segs)>,
+    value_calls: Vec<(String, usize)>,
     /// Closures written directly in this body: (index in `BodyVisitor::closures`, line, column).
     closures: Vec<(usize, usize, usize)>,
 }
@@ -854,6 +957,15 @@ struct BodyVisitor {
     env: BTreeMap<String, Option<RTy>>,
     /// `fn`s declared inside the body, with what they return.
     local_fns: BTreeMap<String, Option<DTy>>,
+    /// `use` items inside the body: name -> path (`use std::fs::remove_file;` in a function).
+    local_uses: BTreeMap<String, Segs>,
+    /// Parameters of the function and of the closures in it: values the caller gives.
+    given: BTreeSet<String>,
+    /// Variables bound to a closure written here (`let f = |x| ..;`).
+    closure_vars: BTreeSet<String>,
+    /// Method calls that are part of a call counted as a whole (the mode setters and the
+    /// `open` of an `OpenOptions` chain): by position.
+    skip: BTreeSet<(usize, usize)>,
     /// What is pushed into a variable made empty (`let mut v = Vec::new()`), by name: the
     /// first value pushed. Not scoped: the push is often in a loop's block.
     pushed: BTreeMap<String, RTy>,
@@ -919,6 +1031,9 @@ impl BodyVisitor {
         let outer_cond = std::mem::take(&mut self.cond);
         for p in &c.inputs {
             self.visit_pat(p);
+            if let Some(n) = ident_of(p) {
+                self.given.insert(n);
+            }
         }
         bind(self);
         self.visit_expr(&c.body);
@@ -1103,7 +1218,11 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         let saved = self.env.clone();
         // A `fn` declared in the block is callable anywhere in it (`fn open(..) -> io::Result<File>`).
         let saved_fns = self.local_fns.clone();
+        let saved_uses = self.local_uses.clone();
         for s in &b.stmts {
+            if let syn::Stmt::Item(syn::Item::Use(u)) = s {
+                flatten_use(&u.tree, vec![], &mut self.local_uses, &mut vec![]);
+            }
             if let syn::Stmt::Item(syn::Item::Fn(f)) = s {
                 let ret = match &f.sig.output {
                     syn::ReturnType::Type(_, t) => dty(t, &self.generics),
@@ -1119,6 +1238,7 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         };
         self.env = saved;
         self.local_fns = saved_fns;
+        self.local_uses = saved_uses;
     }
 
     // A `fn` inside a body is read as part of it: its parameters are typed from its signature,
@@ -1196,7 +1316,12 @@ impl<'ast> Visit<'ast> for BodyVisitor {
             self.body.recv_call.insert((at_for.line, at_for.column), c.clone());
             self.body.recv_call.insert((at_in.line, at_in.column), c);
         }
+        // A loop over an array, a range or a `vec![..]` written here runs std's iterator.
+        let plain = plain_iter(&e.expr);
         for (m, at) in [("into_iter", at_for), ("next", at_in)] {
+            if plain {
+                break;
+            }
             self.body.methods.push((m.to_string(), at.line, at.column, false));
             self.body.implicit.insert((at.line, at.column));
             self.at(at.line, at.column);
@@ -1308,6 +1433,9 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         }
         self.visit_pat(&l.pat);
         if let Some(n) = name {
+            if l.init.as_ref().is_some_and(|i| closure_arg(&i.expr).is_some()) {
+                self.closure_vars.insert(n.clone());
+            }
             self.env.insert(n, declared.or(inferred));
         } else if let (syn::Pat::Struct(_) | syn::Pat::Tuple(_), Some(t)) = (&l.pat, inferred) {
             self.bind(&l.pat, t);
@@ -1321,7 +1449,11 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         // on is not `fn config`).
         let local = e.path.get_ident().is_some_and(|i| self.env.contains_key(&i.to_string()));
         if e.qself.is_none() && !e.path.is_ident("self") && !local {
-            let segs = e.path.segments.iter().map(|s| s.ident.to_string()).collect();
+            let mut segs: Segs = e.path.segments.iter().map(|s| s.ident.to_string()).collect();
+            // `use std::fs::remove_file;` written in this body.
+            if let Some(full) = segs.first().and_then(|s| self.local_uses.get(s)) {
+                segs = full.iter().cloned().chain(segs.iter().skip(1).cloned()).collect();
+            }
             let at = e.path.segments.last().map_or(e.span().start(), |s| s.ident.span().start());
             self.body.refs.push((segs, at.line, at.column));
             self.at(at.line, at.column);
@@ -1366,6 +1498,20 @@ impl<'ast> Visit<'ast> for BodyVisitor {
                     }
                     self.body.methods.push((m.to_string(), at.line, at.column, false));
                     self.at(at.line, at.column);
+                }
+            }
+        }
+        // A call of a local value that is not the caller's (a parameter) and not a closure
+        // written here: what a call returned or a pattern took out of one.
+        if let syn::Expr::Path(p) = &*e.func {
+            if let Some(n) = p.path.get_ident().map(|i| i.to_string()) {
+                let local = self.env.contains_key(&n) && !self.given.contains(&n) && !self.closure_vars.contains(&n) && !self.local_fns.contains_key(&n);
+                let untraced = match self.rty(&e.func) {
+                    None => true,
+                    Some(t) => from_call(&t),
+                };
+                if local && untraced {
+                    self.body.value_calls.push((n, e.func.span().start().line));
                 }
             }
         }
@@ -1425,6 +1571,26 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         if let Some(a) = e.args.first() {
             self.body.args.push((e.method.to_string(), at.line, cond_text(a)));
         }
+        // `OpenOptions::new().create_new(true).write(true).open(p)`: one place, the `open`,
+        // with what the file is opened for. (Modes set in statements of their own are seen
+        // one by one: see `STD_BUILDERS`.)
+        if e.method == "open" {
+            if let Some(modes) = open_modes(&e.receiver) {
+                let write: Vec<&str> =
+                    modes.iter().map(|(m, _)| m.as_str()).filter(|m| matches!(*m, "write" | "append" | "create" | "create_new" | "truncate")).collect();
+                if !write.is_empty() {
+                    let arg = e.args.first().map(cond_text).unwrap_or_default();
+                    let what = format!("std::fs::OpenOptions::open({arg}) with {}", write.join(", "));
+                    if modes.iter().any(|(m, _)| m == "read") {
+                        self.body.direct.push(("fs.read".into(), what.clone(), at.line));
+                    }
+                    self.body.direct.push(("fs.write".into(), what, at.line));
+                    self.skip.insert((at.line, at.column));
+                    self.skip.extend(modes.iter().map(|(_, p)| *p));
+                }
+            }
+        }
+        let skipped = self.skip.contains(&(at.line, at.column));
         // `.unwrap()` and its like: each is a place the function can panic at, and a nearer
         // witness than any call.
         if matches!(e.method.to_string().as_str(), "unwrap" | "expect" | "unwrap_err" | "expect_err") {
@@ -1442,7 +1608,9 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         if let Some(t) = self.rty(&e.receiver) {
             self.body.recv_rtys.insert((at.line, at.column), t);
         }
-        self.body.methods.push((e.method.to_string(), at.line, at.column, on_self));
+        if !skipped {
+            self.body.methods.push((e.method.to_string(), at.line, at.column, on_self));
+        }
         if let Some(h) = recv_head(&e.receiver) {
             self.body.recv_heads.insert((at.line, at.column), h);
             if is_place(&e.receiver) {
@@ -1517,6 +1685,22 @@ impl<'ast> Visit<'ast> for BodyVisitor {
             }
             self.guard.truncate(n);
         }
+    }
+
+    // `#[cfg(unix)] sys::chown(..);`, `#[cfg(windows)] { .. }`: code of one platform.
+    fn visit_stmt(&mut self, s: &'ast syn::Stmt) {
+        let label = match s {
+            syn::Stmt::Local(l) => cfg_label(&l.attrs),
+            syn::Stmt::Expr(e, _) => cfg_label(expr_attrs(e)),
+            syn::Stmt::Macro(m) => cfg_label(&m.attrs),
+            syn::Stmt::Item(_) => String::new(),
+        };
+        if label.is_empty() {
+            return visit::visit_stmt(self, s);
+        }
+        self.cond.push(format!("#[{label}]"));
+        visit::visit_stmt(self, s);
+        self.cond.pop();
     }
 
     fn visit_expr_unsafe(&mut self, e: &'ast syn::ExprUnsafe) {

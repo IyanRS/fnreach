@@ -295,9 +295,14 @@ fn steps_in(k: &Crate, node: &str, effect: &str, unknown: bool) -> Vec<(String, 
                         let base = callee.split('#').next().unwrap_or(&callee);
                         let defs = k.fns.keys().filter(|id| *id == base || id.strip_prefix(base).is_some_and(|r| r.starts_with('#'))).count();
                         if defs == n {
-                            format!("{callee} (one of {n} definitions of it, possible targets: `#[cfg]` variants, which the build picks, or impls for different type parameters)")
+                            let c = k.fns.get(&callee).map(|g| crate::render::cfg_note(k, g)).unwrap_or_default();
+                            if c.is_empty() {
+                                format!("{callee} (one of {n} definitions of it, possible targets: `#[cfg]` variants, which the build picks, or impls for different type parameters)")
+                            } else {
+                                format!("{callee}{c} (one of {n} definitions of it: the build picks by `#[cfg]`)")
+                            }
                         } else {
-                            format!("{callee} (one of {n} possible targets)")
+format!("{callee}{} (one of {n} possible targets)", k.fns.get(&callee).map(|g| crate::render::cfg_note(k, g)).unwrap_or_default())
                         }
                     }
                     Hop::Name(n) => format!(

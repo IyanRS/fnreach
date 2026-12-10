@@ -461,7 +461,7 @@ fn read_toml(p: &Path) -> Option<toml::Value> {
 }
 
 /// Bumped when what a summary holds or how it is made changes, so old cache files are not used.
-const SUMMARY_VERSION: &str = "37";
+const SUMMARY_VERSION: &str = "38";
 
 /// The `Extern` key, while a dependency is analyzed, of the crates it depends on (directly or
 /// not): the code its calls can reach.
@@ -543,21 +543,29 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
         resolve: &dyn Fn(&str) -> Option<usize>,
         order: &mut Vec<usize>,
         visiting: &mut BTreeSet<usize>,
+        only: Option<&BTreeSet<String>>,
     ) {
         if !visiting.insert(i) {
             return;
         }
         for d in &pkgs[i].deps {
             if let Some(j) = resolve(d) {
+                if only.is_some_and(|o| !o.contains(&pkgs[j].name)) {
+                    continue;
+                }
                 if !(pkgs[j].registry && skipped(&pkgs[j].name)) {
-                    visit(j, pkgs, resolve, order, visiting);
+                    visit(j, pkgs, resolve, order, visiting, None);
                 }
             }
         }
         order.push(i);
     }
+    // The lockfile lists the crate's dev- and build-dependencies with the others; its library
+    // uses none of them, and a method call fxmap cannot type is guessed among the methods of
+    // the crates read (`.len()` would be tokio's, for a crate that only tests with it).
+    let normal = normal_deps(&root.join("Cargo.toml")).filter(|n| pkgs[start].deps.iter().filter_map(|d| resolve(d)).any(|j| n.contains(&pkgs[j].name)));
     let mut order = vec![];
-    visit(start, &pkgs, &resolve, &mut order, &mut visiting);
+    visit(start, &pkgs, &resolve, &mut order, &mut visiting, normal.as_ref());
     // Each crate's library name, and the ones of every crate it depends on, directly or not.
     let mut names: BTreeMap<usize, String> = BTreeMap::new();
     let mut below: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
@@ -670,6 +678,23 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
         }
     }
     crate::hash::hash_str(&keys.values().cloned().collect::<Vec<_>>().join(","))
+}
+
+/// The packages a manifest's `[dependencies]` name, for every target: not the dev- and
+/// build-dependencies. `None` when the manifest names none.
+fn normal_deps(manifest: &Path) -> Option<BTreeSet<String>> {
+    let t = read_toml(manifest)?;
+    let mut out = BTreeSet::new();
+    let mut add = |deps: Option<&toml::Value>| {
+        for (name, v) in deps.and_then(|d| d.as_table()).into_iter().flatten() {
+            out.insert(v.get("package").and_then(|p| p.as_str()).unwrap_or(name).to_string());
+        }
+    };
+    add(t.get("dependencies"));
+    for (_, target) in t.get("target").and_then(|x| x.as_table()).into_iter().flatten() {
+        add(target.get("dependencies"));
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 /// Summaries no run has used for this long are deleted.

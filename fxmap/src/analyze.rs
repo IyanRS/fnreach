@@ -374,6 +374,41 @@ pub(crate) const RULES: &[(&str, &str)] = &[
     // FFI boundaries of common binding crates (fxmap skips `*-sys` crates when it summarizes
     // dependencies): the C functions that transfer data.
     ("curl_sys::curl_easy_perform", "net"),
+    ("curl_sys::curl_easy_send", "net"),
+    ("curl_sys::curl_easy_recv", "net"),
+    ("curl_sys::curl_easy_upkeep", "net"),
+    ("curl_sys::curl_multi_wait", "net"),
+    ("curl_sys::curl_multi_poll", "net"),
+    ("curl_sys::curl_multi_socket", "net"),
+    ("curl_sys::curl_multi_socket_all", "net"),
+    // A panic carried across a boundary (a callback, a thread) and raised again.
+    ("std::panic::resume_unwind", "panic"),
+    ("std::panic::panic_any", "panic"),
+    // Windows: programs started through the shell or directly.
+    ("windows_sys::Win32::UI::Shell::ShellExecuteW", "process"),
+    ("windows_sys::Win32::UI::Shell::ShellExecuteA", "process"),
+    ("windows_sys::Win32::UI::Shell::ShellExecuteExW", "process"),
+    ("windows_sys::Win32::UI::Shell::ShellExecuteExA", "process"),
+    ("windows_sys::Win32::UI::Shell::SHOpenFolderAndSelectItems", "process"),
+    ("windows_sys::Win32::System::Threading::CreateProcessW", "process"),
+    ("windows_sys::Win32::System::Threading::CreateProcessA", "process"),
+    ("windows_sys::Win32::System::Threading::CreateProcessAsUserW", "process"),
+    ("windows_sys::Win32::System::Threading::WinExec", "process"),
+    ("windows::Win32::UI::Shell::ShellExecuteW", "process"),
+    ("windows::Win32::UI::Shell::ShellExecuteA", "process"),
+    ("windows::Win32::UI::Shell::ShellExecuteExW", "process"),
+    ("windows::Win32::UI::Shell::ShellExecuteExA", "process"),
+    ("windows::Win32::UI::Shell::SHOpenFolderAndSelectItems", "process"),
+    ("windows::Win32::System::Threading::CreateProcessW", "process"),
+    ("windows::Win32::System::Threading::CreateProcessA", "process"),
+    ("windows::Win32::System::Threading::CreateProcessAsUserW", "process"),
+    ("winapi::um::shellapi::ShellExecuteW", "process"),
+    ("winapi::um::shellapi::ShellExecuteA", "process"),
+    ("winapi::um::shellapi::ShellExecuteExW", "process"),
+    ("winapi::um::processthreadsapi::CreateProcessW", "process"),
+    ("winapi::um::processthreadsapi::CreateProcessA", "process"),
+    ("windows_sys::Win32::System::Threading::CreateThread", "thread"),
+    ("libc::pthread_create", "thread"),
     ("curl_sys::curl_multi_perform", "net"),
     ("curl_sys::curl_multi_socket_action", "net"),
     ("libgit2_sys::git_remote_connect", "net"),
@@ -467,6 +502,12 @@ const EXACT_RULES: &[(&str, &str)] = &[
     ("std::fs::OpenOptions::truncate", "fs.write"),
     ("std::fs::OpenOptions::open", "fs.read"),
     ("std::fs::File::options", ""),
+];
+
+/// Methods of `Result` and `Option`, which a call on "what `File::open` returned" may be.
+const WRAPPER_METHODS: &[&str] = &[
+    "ok", "err", "map", "map_err", "and_then", "or_else", "unwrap_or_else", "unwrap_or", "unwrap_or_default", "unwrap", "expect", "is_ok", "is_err",
+    "is_some", "is_none", "ok_or", "ok_or_else", "context", "with_context", "inspect_err", "transpose", "flatten",
 ];
 
 const PANIC_METHODS: &[&str] = &["unwrap", "expect", "unwrap_err", "expect_err"];
@@ -908,7 +949,16 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                         continue;
                     }
                     let p = r.resolve(&f.module, f.self_ty.as_deref(), segs);
-                    let targets = fn_targets(k, &r.callable(p.clone()), &by_type);
+                    let mut targets = fn_targets(k, &r.callable(p.clone()), &by_type);
+                    // A name imported once per `cfg` (`use unix as sys;`, `use windows as
+                    // sys;`): what the call is on each platform.
+                    for alt in r.alt_paths(&f.module, f.self_ty.as_deref(), segs) {
+                        for t in fn_targets(k, &r.callable(alt), &by_type) {
+                            if !targets.contains(&t) {
+                                targets.push(t);
+                            }
+                        }
+                    }
                     // With receiver types, the mode set on an `OpenOptions` is seen (see
                     // `STD_BUILDERS`): `OpenOptions::new()` alone writes nothing.
                     let builder = p.starts_with("std::fs::OpenOptions") || p == "std::fs::File::options" || p == "std::process::Command::new";
@@ -929,12 +979,31 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                 // Without an index, the same by method names: a loop over `v.iter().rev()` or
                 // `text.lines()` walks a std iterator, unless this crate has a method of the
                 // source's name (its own `fn iter`), whose result may be one of its iterators.
+                // Set when the adapters a loop walks start from a variable or a parameter
+                // (`lower.into_iter().chain(mixed)`): as a loop over that value itself.
+                let ends_local = std::cell::Cell::new(false);
                 let origin_by_name = |from: (usize, usize)| -> Option<Vec<String>> {
                     let mut from = from;
+                    let mut into: Option<&str> = None;
                     for _ in 0..8 {
-                        let (m, l, c) = f.recv_call.get(&from)?;
+                        let Some((m, l, c)) = f.recv_call.get(&from) else {
+                            if f.recv_direct.contains(&from) && f.recv_heads.get(&from).is_some_and(|(h, _, _)| h != "self") {
+                                ends_local.set(true);
+                                return None;
+                            }
+                            return into.and_then(|m| guess.by_name.get(m).filter(|v| !v.is_empty() && v.len() <= 40).cloned());
+                        };
                         if STD_ITER_ADAPTERS.contains(&m.as_str()) {
                             from = (*l, *c);
+                            into = None;
+                        } else if m == "into_iter" {
+                            from = (*l, *c);
+                            into = Some("into_iter");
+                        } else if m == "chain" || m == "zip" {
+                            // The other iterator may be this crate's: only if the function
+                            // names its type.
+                            ends_local.set(true);
+                            return None;
                         } else if STD_ITER_SOURCES.contains(&m.as_str()) {
                             return Some(guess.by_name.get(m.as_str()).cloned().unwrap_or_default());
                         } else {
@@ -1015,7 +1084,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                                 // Its value was made in this function or passed to it: one of this
                                 // crate's iterators only if the function names that type, or a
                                 // method it may call does (unless too many could be the one called).
-                                None if local => {
+                                None if local || ends_local.get() => {
                                     let mut gs: Vec<String> = vec![];
                                     let mut wide = false;
                                     for (mm, ..) in f.method_calls.iter().filter(|(mm, ..)| mm != "next" && mm != "into_iter") {
@@ -1169,6 +1238,18 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                         site(impls, *line, *col, &mut srcs, how);
                         continue;
                     }
+                    // A method of a trait of this crate that nothing in it implements: the
+                    // code that runs is the caller's.
+                    if let Some(t) = guess.open_trait(f, m, *line, *col) {
+                        holes.push(Hole {
+                            line: *line,
+                            what: format!("`.{m}()` on a `{t}`: nothing in this crate implements `{t}::{m}`, so it runs code from outside the crate"),
+                            name: None,
+                            fx: BTreeSet::new(),
+                            via: vec![],
+                        });
+                        continue;
+                    }
                     let (targets, (mut path, root), named, mut known) = guess.method_targets(f, m, *line, *col, *on_self, true);
                     // `p.is_file()` on a value whose type is not known: only a path has a method
                     // of that name, if this crate has none.
@@ -1176,8 +1257,18 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                         path = Some(format!("std::path::Path::{m}"));
                         known = true;
                     }
-                    if !known || (path.is_none() && root.is_none() && targets.is_empty() && !PURE_TRAIT_METHODS.contains(&m.as_str())) {
+                    if !known {
                         holes.push(Hole { line: *line, what: format!("`.{m}()` on a value whose type is not known"), name: Some(m.clone()), fx: BTreeSet::new(), via: vec![] });
+                    } else if path.is_none() && root.is_none() && targets.is_empty() && !PURE_TRAIT_METHODS.contains(&m.as_str()) {
+                        // Of a type from outside the crate (what a std or library call
+                        // returned): none of this crate's methods of that name.
+                        holes.push(Hole {
+                            line: *line,
+                            what: format!("`.{m}()` on a value of a type from outside this crate that fxmap could not name"),
+                            name: Some(format!("ext:{m}")),
+                            fx: BTreeSet::new(),
+                            via: vec![],
+                        });
                     }
                     let mut found = false;
                     if let Some(p) = path {
@@ -1286,6 +1377,15 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         // where it is written.)
         let traced: BTreeSet<(usize, usize)> = stored_calls.get(id).into_iter().flatten().map(|(_, l, c)| (*l, *c)).collect();
         let mut holes = holes;
+        for (n, line) in &k.fns[id].value_calls {
+            holes.push(Hole {
+                line: *line,
+                what: format!("a call of `{n}`, a function value (a closure or function pointer) that another call returned: fxmap could not trace it"),
+                name: None,
+                fx: BTreeSet::new(),
+                via: vec![],
+            });
+        }
         for (t, line, col) in &k.fns[id].fn_calls {
             if !traced.contains(&(*line, *col)) && field_root(t).is_some() {
                 holes.push(Hole {
@@ -1521,6 +1621,8 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
     let mut all_fx: BTreeSet<String> = exact_rules.iter().chain(&name_rules).map(|(_, e)| e.clone()).filter(|e| !e.is_empty()).collect();
     all_fx.extend(["panic".to_string(), "unsafe".to_string()]);
     let mut name_fx: HashMap<String, BTreeSet<String>> = HashMap::new();
+    // The same without this crate's methods: for a value of a type from outside it.
+    let mut ext_fx: HashMap<String, BTreeSet<String>> = HashMap::new();
     // Holes with a name are method calls: what methods of that name can do.
     for f in k.fns.values().filter(|f| f.self_ty.is_some()) {
         name_fx.entry(last_seg(&f.name).to_string()).or_default().extend(f.effects.keys().cloned());
@@ -1534,8 +1636,13 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
     // What they are shown to do, not what they might do through calls of their own that
     // fxmap cannot follow: else one unresolved `.get()` in a map makes every `.get()` anywhere
     // "anything" (see `NO_ASSUMES`).
+    let debug_name = std::env::var("FXMAP_DEBUG_NAME").ok();
     for (p, fx) in ext.iter().filter(|(p, _)| !p.contains(' ') && is_method(p) && in_scope(p)) {
+        if debug_name.as_deref() == Some(last_seg(p)) {
+            eprintln!("name_fx {p}: {:?}", fx.iter().map(|(e, _, _)| e.as_str()).collect::<Vec<_>>());
+        }
         name_fx.entry(last_seg(p).to_string()).or_default().extend(fx.iter().filter(|(e, _, _)| !e.starts_with('?')).map(|(e, _, _)| e.clone()));
+        ext_fx.entry(last_seg(p).to_string()).or_default().extend(fx.iter().filter(|(e, _, _)| !e.starts_with('?')).map(|(e, _, _)| e.clone()));
     }
     // Methods of std types with an effect (`Command::output`), but not the modes set on an
     // `OpenOptions`, which do nothing until it opens a file.
@@ -1544,6 +1651,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         let method = segs.len() >= 3 && segs[segs.len() - 2].starts_with(|c: char| c.is_ascii_uppercase());
         if method && !e.is_empty() && !p.starts_with("std::fs::OpenOptions") {
             name_fx.entry(segs[segs.len() - 1].to_string()).or_default().insert(e.clone());
+            ext_fx.entry(segs[segs.len() - 1].to_string()).or_default().insert(e.clone());
         }
     }
     for id in &ids {
@@ -1551,7 +1659,10 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         for h in k.fns.get_mut(id).unwrap().holes.iter_mut() {
             if h.fx.is_empty() {
                 h.fx = match &h.name {
-                    Some(n) => name_fx.get(n).cloned().unwrap_or_default(),
+                    Some(n) => match n.strip_prefix("ext:") {
+                        Some(m) => ext_fx.get(m).cloned().unwrap_or_default(),
+                        None => name_fx.get(n).cloned().unwrap_or_default(),
+                    },
                     None => all_fx.clone(),
                 };
             }
@@ -2102,6 +2213,34 @@ const STD_BUILDERS: &[(&str, &[&str])] = &[
 /// Std functions that return a type other than their own: `File::options()`.
 /// (Through its `Result` or `Option`, if it returns one.)
 const STD_RETURNS: &[(&str, &str)] = &[
+    // Methods: what they return, through the `io::Result` or `Option` around it.
+    ("std::fs::OpenOptions::open", "std::fs::File"),
+    ("std::fs::File::try_clone", "std::fs::File"),
+    ("std::fs::File::metadata", "std::fs::Metadata"),
+    ("std::fs::DirEntry::path", "std::path::PathBuf"),
+    ("std::fs::DirEntry::metadata", "std::fs::Metadata"),
+    ("std::path::Path::join", "std::path::PathBuf"),
+    ("std::path::Path::to_path_buf", "std::path::PathBuf"),
+    ("std::path::Path::with_extension", "std::path::PathBuf"),
+    ("std::path::Path::with_file_name", "std::path::PathBuf"),
+    ("std::path::Path::canonicalize", "std::path::PathBuf"),
+    ("std::path::Path::read_link", "std::path::PathBuf"),
+    ("std::path::Path::parent", "std::path::Path"),
+    ("std::path::Path::metadata", "std::fs::Metadata"),
+    ("std::path::Path::symlink_metadata", "std::fs::Metadata"),
+    ("std::path::Path::read_dir", "std::fs::ReadDir"),
+    ("std::path::PathBuf::join", "std::path::PathBuf"),
+    ("std::path::PathBuf::as_path", "std::path::Path"),
+    ("std::path::PathBuf::to_path_buf", "std::path::PathBuf"),
+    ("std::path::PathBuf::with_extension", "std::path::PathBuf"),
+    ("std::path::PathBuf::with_file_name", "std::path::PathBuf"),
+    ("std::path::PathBuf::canonicalize", "std::path::PathBuf"),
+    ("std::path::PathBuf::parent", "std::path::Path"),
+    ("std::path::PathBuf::metadata", "std::fs::Metadata"),
+    ("std::path::PathBuf::symlink_metadata", "std::fs::Metadata"),
+    ("std::path::PathBuf::read_dir", "std::fs::ReadDir"),
+    ("std::process::Command::spawn", "std::process::Child"),
+    ("std::net::TcpListener::accept", "std::net::TcpStream"),
     ("std::fs::File::options", "std::fs::OpenOptions"),
     ("std::fs::read_dir", "std::fs::ReadDir"),
     ("std::fs::metadata", "std::fs::Metadata"),
@@ -2462,6 +2601,13 @@ impl<'a> Guess<'a> {
         }
         match bt {
             Ty::Iter(t) => Some(*t),
+            // What a fallible std call gives is kept without its `Result` (`STD_RETURNS`):
+            // the `file` of `File::open(p).and_then(|file| ..)` is the file.
+            Ty::P { ref path, ref args }
+                if args.is_empty() && ["std::fs::File", "std::fs::Metadata", "std::process::Child", "std::net::TcpStream", "std::fs::DirEntry"].contains(&path.as_str()) =>
+            {
+                Some(bt)
+            }
             // `for entry in fs::read_dir(dir)?`: each is an `io::Result<DirEntry>`.
             Ty::P { ref path, .. } if path == "std::fs::ReadDir" => {
                 Ty::wrap("Result", Some(Ty::P { path: "std::fs::DirEntry".into(), args: vec![] }))
@@ -2551,6 +2697,10 @@ impl<'a> Guess<'a> {
                     _ if depth < 4 => self.method_ret(self.deref_of(last_seg(path))?, m, depth + 1),
                     _ => None,
                 }
+            }
+            Ty::P { path, args } if args.is_empty() && STD_RETURNS.iter().any(|(f, _)| f.strip_suffix(m).and_then(|p| p.strip_suffix("::")) == Some(path.as_str())) => {
+                let (_, t) = STD_RETURNS.iter().find(|(f, _)| f.strip_suffix(m).and_then(|p| p.strip_suffix("::")) == Some(path.as_str()))?;
+                Some(Ty::P { path: t.to_string(), args: vec![] })
             }
             // A dependency's method that returns its own type (a builder's setter).
             Ty::P { path, args } if args.is_empty() && self.outside(path) && self.self_ret.contains(&format!("{path}::{m}")) => Some(bt.clone()),
@@ -2695,6 +2845,25 @@ impl<'a> Guess<'a> {
             }
             _ => Recv::Unknown,
         }
+    }
+
+    /// The trait a method call's receiver is known by (`d: &mut dyn Delegate`, or `d: &mut D`
+    /// with `D: Delegate`), when the trait is this crate's, declares `m`, and no function of
+    /// the crate is that method: not an implementation, not a default body.
+    fn open_trait(&self, f: &Func, m: &str, line: usize, col: usize) -> Option<String> {
+        if !self.on {
+            return None;
+        }
+        let Some(Ty::Trait(path)) = self.ty(f, f.recv_rtys.get(&(line, col))?, 0) else { return None };
+        let short = last_seg(&path);
+        if !path.starts_with("crate::") || !self.k.modules.values().any(|md| md.trait_fns.get(short).is_some_and(|fs| fs.contains(m))) {
+            return None;
+        }
+        let implemented = self.by_name.get(m).into_iter().flatten().any(|id| {
+            let g = &self.k.fns[id];
+            g.trait_impl.as_deref().is_some_and(|t| last_seg(t.split('<').next().unwrap_or(t)) == short) || (g.trait_default && g.self_ty.as_deref() == Some(short))
+        });
+        (!implemented).then(|| short.to_string())
     }
 
     /// The crate functions a method call can run without an index, and for a method of a
@@ -2892,15 +3061,25 @@ fn eval_resolution(k: &Crate, x: &Exact, g: &Guess) {
 /// A resolved path names crate functions if it is a function id, or ends in
 /// `Type::method` for a crate type (impl blocks may live in another module).
 fn fn_targets(k: &Crate, p: &str, by_type: &BTreeMap<(String, String), Vec<String>>) -> Vec<String> {
+    // A function written once per `cfg` (`dup`, `dup#2`): each of them.
+    let with_variants = |id: String| -> Vec<String> {
+        let mut out = vec![id.clone()];
+        let mut n = 2;
+        while k.fns.contains_key(&format!("{id}#{n}")) {
+            out.push(format!("{id}#{n}"));
+            n += 1;
+        }
+        out
+    };
     if k.fns.contains_key(p) {
-        return vec![p.to_string()];
+        return with_variants(p.to_string());
     }
     let segs: Vec<&str> = p.split("::").collect();
     // `mod connect; pub use connect::connect;`: the path names the module, the call its function.
     if let Some(last) = segs.last() {
         let inner = format!("{p}::{last}");
         if k.fns.contains_key(&inner) {
-            return vec![inner];
+            return with_variants(inner);
         }
     }
     if segs.len() >= 2 && (segs[0] == "crate" || segs.len() == 2) {
@@ -2951,6 +3130,19 @@ impl<'a> Resolver<'a> {
             Some(a) => norm_std(self.canon(a, 0).join("::")),
             None => norm_std(segs.join("::")),
         }
+    }
+
+    /// What a path means under the other `cfg`s, when its first name is imported once per
+    /// `cfg` in `module` (`Module::uses_alt`).
+    fn alt_paths(&self, module: &str, self_ty: Option<&str>, segs: &[String]) -> Vec<String> {
+        let Some(alts) = segs.first().and_then(|s| self.k.modules.get(module)?.uses_alt.get(s)) else { return vec![] };
+        alts.iter()
+            .map(|a| {
+                let _ = self_ty;
+                let base = self.canon(self.absolutize(module, a), 0);
+                norm_std(self.canon(cat(base, &segs[1..]), 0).join("::"))
+            })
+            .collect()
     }
 
     /// A called path that names a module: the function of that name its parent imports, if
@@ -3070,6 +3262,13 @@ fn norm_std(p: String) -> String {
 }
 
 fn match_rule(rules: &[(String, String)], path: &str) -> Option<String> {
+    // `fs::read_dir(p).map_err(..)`, `File::open(p).ok()`: the call that made the value has
+    // the effect, and these are `Result`'s and `Option`'s.
+    if let Some((ty, m)) = path.rsplit_once("::") {
+        if path.starts_with("std::") && WRAPPER_METHODS.contains(&m) && last_seg(ty).starts_with(|c: char| c.is_ascii_uppercase()) {
+            return None;
+        }
+    }
     rules
         .iter()
         .filter(|(prefix, _)| path == prefix || path.starts_with(&format!("{prefix}::")))
