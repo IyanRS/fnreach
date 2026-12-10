@@ -532,6 +532,7 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
     let t0 = std::time::Instant::now();
     let mut keys: BTreeMap<usize, String> = BTreeMap::new();
     let (mut made, mut cached) = (0, 0);
+    let mut substituted: Vec<String> = vec![];
     let mut visiting = BTreeSet::new();
     // Post-order: a crate after the crates it depends on.
     fn visit(
@@ -570,7 +571,16 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
             names.insert(i, p.name.replace('-', "_"));
             continue;
         }
-        let Some(dir) = srcs.iter().map(|s| s.join(format!("{}-{}", p.name, p.version))).find(|d| d.join("Cargo.toml").exists()) else {
+        let exact = srcs.iter().map(|s| s.join(format!("{}-{}", p.name, p.version))).find(|d| d.join("Cargo.toml").exists());
+        // A lockfile shipped with a published crate may pin a version not downloaded here: the
+        // newest compatible one that is (same major, or same minor below 1.0) reads the same
+        // calls nearly always.
+        let near = || {
+            let (dir, v) = compatible(&srcs, &p.name, &p.version)?;
+            substituted.push(format!("{} {} for {}", p.name, v, p.version));
+            Some(dir)
+        };
+        let Some(dir) = exact.or_else(near) else {
             // Not downloaded (a dependency for another platform, such as `xattr` on Windows):
             // a call into it is an unknown, not nothing.
             ext.insert(format!("missing {}", p.name.replace('-', "_")), vec![]);
@@ -650,6 +660,12 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
             t0.elapsed().as_secs_f64(),
             cache.as_ref().map(|c| format!(", {}", c.display())).unwrap_or_default()
         ));
+        if !substituted.is_empty() {
+            warnings.push(format!(
+                "deps: the version the lockfile names is not downloaded, so a compatible one was read: {}",
+                substituted.join(", ")
+            ));
+        }
     }
     crate::hash::hash_str(&keys.values().cloned().collect::<Vec<_>>().join(","))
 }
@@ -659,6 +675,35 @@ const CACHE_KEEP: std::time::Duration = std::time::Duration::from_secs(30 * 24 *
 
 /// Delete summaries unused for `CACHE_KEEP` (a read refreshes a file's time), at most once a
 /// day. Old versions of a crate, and summaries made by older versions of fxmap, go this way.
+/// The newest version of `name` in the registry sources that is semver-compatible with
+/// `version`, and its directory.
+fn compatible(srcs: &[PathBuf], name: &str, version: &str) -> Option<(PathBuf, String)> {
+    let parse = |v: &str| -> Option<(u64, u64, u64)> {
+        let mut it = v.split(['.', '-', '+']);
+        Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?.parse().ok()?))
+    };
+    let want = parse(version)?;
+    let same = |v: (u64, u64, u64)| if want.0 == 0 { v.0 == 0 && v.1 == want.1 } else { v.0 == want.0 };
+    let pre = format!("{name}-");
+    let mut best: Option<((u64, u64, u64), PathBuf, String)> = None;
+    for s in srcs {
+        let Ok(rd) = std::fs::read_dir(s) else { continue };
+        for e in rd.flatten() {
+            let f = e.file_name().to_string_lossy().to_string();
+            let Some(v) = f.strip_prefix(&pre) else { continue };
+            // `clap_lex-1.1.0`, not `clap_lex_x-1.0` (a name continues with a letter).
+            if !v.starts_with(|c: char| c.is_ascii_digit()) || v.contains('-') {
+                continue;
+            }
+            let Some(t) = parse(v) else { continue };
+            if same(t) && best.as_ref().is_none_or(|b| t > b.0) && e.path().join("Cargo.toml").exists() {
+                best = Some((t, e.path(), v.to_string()));
+            }
+        }
+    }
+    best.map(|(_, d, v)| (d, v))
+}
+
 fn prune_cache(dir: &Path) {
     use std::time::{Duration, SystemTime};
     let now = SystemTime::now();
