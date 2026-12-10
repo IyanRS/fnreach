@@ -1242,6 +1242,28 @@ impl<'ast> Visit<'ast> for BodyVisitor {
                 self.sink(a, Sink::Call { at: (at.line, at.column), recv: None });
             }
         }
+        // `io::copy(&mut reader, &mut writer)` reads the one and writes the other: as calls of
+        // `read` and `write_all` on them (a `File`'s write is a write to the file).
+        if let syn::Expr::Path(p) = &*e.func {
+            let segs: Vec<String> = p.path.segments.iter().map(|s| s.ident.to_string()).collect();
+            if segs.ends_with(&["io".to_string(), "copy".to_string()]) && e.args.len() == 2 {
+                for (a, m) in e.args.iter().zip(["read", "write_all"]) {
+                    let mut a = a;
+                    while let syn::Expr::Reference(r) = a {
+                        a = &r.expr;
+                    }
+                    let at = a.span().start();
+                    if let Some(t) = self.rty(a) {
+                        self.body.recv_rtys.insert((at.line, at.column), t);
+                    }
+                    if let Some(h) = recv_head(a) {
+                        self.body.recv_heads.insert((at.line, at.column), h);
+                    }
+                    self.body.methods.push((m.to_string(), at.line, at.column, false));
+                    self.at(at.line, at.column);
+                }
+            }
+        }
         // A call of a value: a variable or a field holding a closure (`(self.work)(state)`).
         if let Some(t) = self.rty(&e.func) {
             let at = named.unwrap_or_else(|| e.func.span().start());

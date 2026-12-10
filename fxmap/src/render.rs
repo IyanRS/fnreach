@@ -296,7 +296,16 @@ fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<Stri
         let label = if unsure.contains(e) { format!("{e}?") } else { e.clone() };
         let w = if full { witness(k, id, e) } else { short_witness(&witness_hops(k, id, e)) };
         let n = entries(k, id, e, false).len();
-        let more = if n > 1 { format!("   (+{} other call{} lead to it)", n - 1, if n == 2 { "" } else { "s" }) } else { String::new() };
+        // Where it happens, deeper down: `unpack` calls `_unpack` once, which writes in 14 places.
+        let places = sinks(k, id, e).len();
+        let mut notes = vec![];
+        if n > 1 {
+            notes.push(format!("+{} other call{} lead to it", n - 1, if n == 2 { "" } else { "s" }));
+        }
+        if places > 1 {
+            notes.push(format!("{places} places in all"));
+        }
+        let more = if notes.is_empty() { String::new() } else { format!("   ({})", notes.join("; ")) };
         out.push_str(&format!("  {label:<10} {w}{more}\n"));
     }
     if !unsure.is_empty() {
