@@ -663,7 +663,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                     let targets = fn_targets(k, &r.callable(p.clone()), &by_type);
                     // With receiver types, the mode set on an `OpenOptions` is seen (see
                     // `STD_BUILDERS`): `OpenOptions::new()` alone writes nothing.
-                    let builder = p.starts_with("std::fs::OpenOptions") || p == "std::fs::File::options";
+                    let builder = p.starts_with("std::fs::OpenOptions") || p == "std::fs::File::options" || p == "std::process::Command::new";
                     let rules = if guess.on && builder { &exact_rules } else { rules };
                     if !targets.is_empty() {
                         site(targets, *line, *col, &mut srcs, How::Exact);
@@ -2009,7 +2009,10 @@ impl<'a> Guess<'a> {
                     return self.ret_of(&ts);
                 }
                 if !self.outside(&p) {
-                    return None;
+                    // A tuple struct of this crate made by its name (`ResetStderr(cmd)`).
+                    let (m, name) = p.rsplit_once("::")?;
+                    let is_struct = self.k.modules.get(m).is_some_and(|m| m.types.iter().any(|t| t.name == name && t.kind == "struct"));
+                    return is_struct.then(|| Ty::P { path: p.clone(), args: vec![] });
                 }
                 if let Some((_, t)) = STD_RETURNS.iter().find(|(f, _)| *f == p) {
                     return Some(Ty::P { path: t.to_string(), args: vec![] });

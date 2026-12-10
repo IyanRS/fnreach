@@ -120,6 +120,7 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
                 }
                 let func = make_fn(&path, None, None, None, &f.attrs, &f.vis, &f.sig, &f.block, &cx.file);
                 add_fn(k, &mut m, func);
+                local_structs(&f.block, &mut m);
             }
             syn::Item::Impl(imp) => {
                 if is_cfg_test(&imp.attrs) {
@@ -148,20 +149,11 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
                         }
                         let func = make_fn(&path, Some(&ty), tr.as_deref(), Some(&imp.generics), &f.attrs, &f.vis, &f.sig, &f.block, &cx.file);
                         add_fn(k, &mut m, func);
+                        local_structs(&f.block, &mut m);
                     }
                 }
             }
-            syn::Item::Struct(s) => {
-                m.types.push(ty_item("struct", &s.ident, &s.vis));
-                let mut g = Generics::new();
-                generics_of(&s.generics, &mut g);
-                for (i, fl) in s.fields.iter().enumerate() {
-                    let name = fl.ident.as_ref().map_or(i.to_string(), |n| n.to_string());
-                    if let Some(t) = dty(&fl.ty, &g) {
-                        m.fields.insert((s.ident.to_string(), name), t);
-                    }
-                }
-            }
+            syn::Item::Struct(s) => add_struct(s, &mut m),
             syn::Item::Enum(s) => m.types.push(ty_item("enum", &s.ident, &s.vis)),
             syn::Item::Trait(s) => {
                 m.types.push(ty_item("trait", &s.ident, &s.vis));
@@ -1833,4 +1825,31 @@ fn dotted(e: &syn::Expr) -> Option<String> {
         syn::Expr::Reference(r) => dotted(&r.expr),
         _ => None,
     }
+}
+
+/// A struct's name and the types of its fields, into its module.
+fn add_struct(s: &syn::ItemStruct, m: &mut Module) {
+    m.types.push(ty_item("struct", &s.ident, &s.vis));
+    let mut g = Generics::new();
+    generics_of(&s.generics, &mut g);
+    for (i, fl) in s.fields.iter().enumerate() {
+        let name = fl.ident.as_ref().map_or(i.to_string(), |n| n.to_string());
+        if let Some(t) = dty(&fl.ty, &g) {
+            m.fields.insert((s.ident.to_string(), name), t);
+        }
+    }
+}
+
+/// Structs declared in a function's body (`struct ResetStderr<'a>(&'a mut Command);`): read as
+/// the module's, so `cmd.0` has a type.
+fn local_structs(b: &syn::Block, m: &mut Module) {
+    struct V<'m>(&'m mut Module);
+    impl<'ast> Visit<'ast> for V<'_> {
+        fn visit_item_struct(&mut self, s: &'ast syn::ItemStruct) {
+            if !self.0.types.iter().any(|t| t.name == s.ident.to_string()) {
+                add_struct(s, self.0);
+            }
+        }
+    }
+    V(m).visit_block(b);
 }
