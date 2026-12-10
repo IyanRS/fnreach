@@ -110,6 +110,16 @@ pub fn find_node(k: &Crate, name: &str) -> Result<String, String> {
     }
 }
 
+/// For a module declared once per platform: which file fxmap read and which it did not.
+pub fn unread_note(k: &Crate, module: &str) -> String {
+    let not: Vec<&str> = k.unread.iter().filter(|(m, _)| m == module).map(|(_, f)| f.as_str()).collect();
+    let read = k.fns.values().find(|f| f.module == module).map(|f| k.rel(&f.file)).unwrap_or_else(|| "the first".into());
+    format!(
+        "`{module}` is declared once per platform (`#[cfg]`): fxmap read {read} and not {}, so what this module does on the other platforms is in no answer",
+        not.join(", ")
+    )
+}
+
 /// A source file as fxmap names it (relative to the crate root), from that path or a unique
 /// end of it (`walk.rs` for `src/walk.rs`).
 pub fn file_of(k: &Crate, path: &str) -> Result<String, String> {
@@ -120,6 +130,9 @@ pub fn file_of(k: &Crate, path: &str) -> Result<String, String> {
     }
     let end = format!("/{want}");
     let hits: Vec<&String> = files.iter().filter(|f| f.ends_with(&end)).collect();
+    if let Some((m, file)) = k.unread.iter().find(|(_, f)| *f == want || f.ends_with(&end)) {
+        return Err(format!("{file} is not read. {}", unread_note(k, m)));
+    }
     match hits.len() {
         1 => Ok(hits[0].clone()),
         0 => Err(format!("no file `{want}` among the files fxmap read (paths are relative to the crate root: `src/lib.rs`)")),

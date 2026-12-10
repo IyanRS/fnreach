@@ -114,7 +114,11 @@ pub fn tree(k: &Crate, spec: &Spec, issues: &[Issue], o: &TreeOpts) -> Result<St
 fn module(k: &Crate, spec: &Spec, issues: &[Issue], bn: &ByNode, id: &str, d: usize, o: &TreeOpts, out: &mut String) {
     let m = &k.modules[id];
     let pad = "  ".repeat(d);
-    let label = if id == "crate" { "crate".to_string() } else { format!("mod {}", last_seg(id)) };
+    let mut label = if id == "crate" { "crate".to_string() } else { format!("mod {}", last_seg(id)) };
+    let not: Vec<&str> = k.unread.iter().filter(|(m, _)| m == id).map(|(_, f)| f.as_str()).collect();
+    if !not.is_empty() {
+        label.push_str(&format!(" [one platform's file read; not read: {}]", not.join(", ")));
+    }
     let errors = if m.errors.is_empty() { String::new() } else { format!(" errors={}", fmt_set(&m.errors.iter().collect::<Vec<_>>())) };
     out.push_str(&format!(
         "{pad}{label}{}{errors}{}{}\n",
@@ -217,7 +221,13 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
         if !f.doc.is_empty() {
             out.push_str(&format!("doc:       {}\n", f.doc));
         }
-        out.push_str(&format!("body:      {}\n", if f.todo { "todo!()" } else { "implemented" }));
+        if f.todo {
+            out.push_str("body:      todo!()\n");
+        }
+        // A function of a module that has another file per platform: say which one this is.
+        if let Some((m, _)) = k.unread.iter().find(|(m, _)| f.module == *m || f.module.starts_with(&format!("{m}::"))) {
+            out.push_str(&format!("platform:  one platform's code (`{m}` has a file per `#[cfg]`); not read: {}\n", k.unread.iter().filter(|(x, _)| x == m).map(|(_, f)| f.as_str()).collect::<Vec<_>>().join(", ")));
+        }
         effect_lines(k, id, &f.effects, &f.unsure, o.full, &mut out);
         unknown_line(&f.unknown, &mut out);
         if !f.errors.is_empty() {
@@ -947,6 +957,15 @@ fn names_read(k: &Crate, id: &str, e: &str, shown: usize) -> String {
 /// is `f`'s first parameter (`cargo_env_var_os(key)`), what `f`'s callers pass for it, through
 /// up to three such functions: `(key: "TARGET", "OUT_DIR", .. at 14 calls)`.
 pub(crate) fn arg_note(k: &Crate, f: &crate::model::Func, line: usize, p: &str) -> String {
+    // What std reads for these is in no argument.
+    match p {
+        "std::env::temp_dir" => return " (TMPDIR; on Windows TMP, TEMP, USERPROFILE)".into(),
+        "std::env::home_dir" => return " (HOME; on Windows USERPROFILE)".into(),
+        "std::env::current_dir" => return " (the working directory, no variable)".into(),
+        "std::env::current_exe" => return " (the program's own path, no variable)".into(),
+        "std::env::args" | "std::env::args_os" => return " (the command line, no variable)".into(),
+        _ => {}
+    }
     let Some(a) = arg_at(f, line, p) else { return String::new() };
     if !from_param(k, f, line, &a) {
         return format!("({a})");

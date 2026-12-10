@@ -37,6 +37,23 @@ pub(crate) const RULES: &[(&str, &str)] = &[
     ("std::fs::File::set_times", "fs.write"),
     ("std::fs::File::set_modified", "fs.write"),
     // Asking the file system about a path.
+    // A `PathBuf` is asked through the `Path` it derefs to.
+    ("std::path::PathBuf::exists", "fs.read"),
+    ("std::path::PathBuf::try_exists", "fs.read"),
+    ("std::path::PathBuf::is_file", "fs.read"),
+    ("std::path::PathBuf::is_dir", "fs.read"),
+    ("std::path::PathBuf::is_symlink", "fs.read"),
+    ("std::path::PathBuf::metadata", "fs.read"),
+    ("std::path::PathBuf::symlink_metadata", "fs.read"),
+    ("std::path::PathBuf::read_dir", "fs.read"),
+    ("std::path::PathBuf::read_link", "fs.read"),
+    ("std::path::PathBuf::canonicalize", "fs.read"),
+    // A directory entry and what it says about the file; a `Metadata` already read asks nothing more.
+    ("std::fs::ReadDir", "fs.read"),
+    ("std::fs::DirEntry::metadata", "fs.read"),
+    ("std::fs::DirEntry::file_type", "fs.read"),
+    ("std::fs::DirEntry::path", ""),
+    ("std::fs::DirEntry::file_name", ""),
     ("std::path::Path::exists", "fs.read"),
     ("std::path::Path::try_exists", "fs.read"),
     ("std::path::Path::is_file", "fs.read"),
@@ -220,6 +237,97 @@ pub(crate) const RULES: &[(&str, &str)] = &[
     ("std::fs::File::as_handle", ""),
     ("std::fs::File::into_raw_handle", ""),
     ("std::fs", "fs"),
+    // Not `File`'s: `File::open(p).ok()` is `Result::ok`, and these do no I/O.
+    ("std::fs::File::ok", ""),
+    ("std::fs::File::err", ""),
+    ("std::fs::File::map", ""),
+    ("std::fs::File::map_err", ""),
+    ("std::fs::File::and_then", ""),
+    ("std::fs::File::or_else", ""),
+    ("std::fs::File::unwrap_or_else", ""),
+    ("std::fs::File::is_ok", ""),
+    ("std::fs::File::is_err", ""),
+    ("std::fs::File::as_ref", ""),
+    ("std::fs::File::as_mut", ""),
+    ("std::fs::File::take", ""),
+    ("std::fs::File::by_ref", ""),
+    ("std::fs::File::from", ""),
+    ("std::fs::File::from_raw_fd", ""),
+    ("std::fs::File::from_raw_handle", ""),
+    ("std::fs::File::into", ""),
+    ("std::fs::File::chain", ""),
+    ("std::fs::File::as_raw_handle", ""),
+    ("std::fs::File::into_raw_handle", ""),
+    // `DirBuilder::new().recursive(true)` makes nothing; `create` does.
+    ("std::fs::DirBuilder", ""),
+    ("std::fs::DirBuilder::create", "fs.write"),
+    // The Windows calls behind std::fs, for crates that make them directly.
+    ("windows_sys::Win32::Storage::FileSystem::MoveFileExW", "fs.write"),
+    ("windows_sys::Win32::Storage::FileSystem::MoveFileW", "fs.write"),
+    ("windows_sys::Win32::Storage::FileSystem::MoveFileExA", "fs.write"),
+    ("windows_sys::Win32::Storage::FileSystem::DeleteFileW", "fs.write"),
+    ("windows_sys::Win32::Storage::FileSystem::DeleteFileA", "fs.write"),
+    ("windows_sys::Win32::Storage::FileSystem::SetFileAttributesW", "fs.write"),
+    ("windows_sys::Win32::Storage::FileSystem::SetFileAttributesA", "fs.write"),
+    ("windows_sys::Win32::Storage::FileSystem::CreateDirectoryW", "fs.write"),
+    ("windows_sys::Win32::Storage::FileSystem::RemoveDirectoryW", "fs.write"),
+    ("windows_sys::Win32::Storage::FileSystem::CopyFileW", "fs.write"),
+    ("windows_sys::Win32::Storage::FileSystem::CopyFileExW", "fs.write"),
+    ("windows_sys::Win32::Storage::FileSystem::ReplaceFileW", "fs.write"),
+    ("windows_sys::Win32::Storage::FileSystem::SetFileInformationByHandle", "fs.write"),
+    ("windows_sys::Win32::Storage::FileSystem::WriteFile", "fs.write"),
+    ("windows_sys::Win32::Storage::FileSystem::SetEndOfFile", "fs.write"),
+    ("windows_sys::Win32::Storage::FileSystem::CreateHardLinkW", "fs.write"),
+    ("windows_sys::Win32::Storage::FileSystem::CreateSymbolicLinkW", "fs.write"),
+    ("windows_sys::Win32::Storage::FileSystem::SetFileTime", "fs.write"),
+    ("windows_sys::Win32::Storage::FileSystem::FlushFileBuffers", "fs.write"),
+    ("windows_sys::Win32::Storage::FileSystem::GetFileAttributesW", "fs.read"),
+    ("windows_sys::Win32::Storage::FileSystem::GetFileAttributesA", "fs.read"),
+    ("windows_sys::Win32::Storage::FileSystem::GetFileAttributesExW", "fs.read"),
+    ("windows_sys::Win32::Storage::FileSystem::ReadFile", "fs.read"),
+    ("windows_sys::Win32::Storage::FileSystem::FindFirstFileW", "fs.read"),
+    ("windows_sys::Win32::Storage::FileSystem::FindNextFileW", "fs.read"),
+    ("windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle", "fs.read"),
+    ("windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandleEx", "fs.read"),
+    ("windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW", "fs.read"),
+    ("windows_sys::Win32::Storage::FileSystem::GetFileSizeEx", "fs.read"),
+    ("windows_sys::Win32::Storage::FileSystem::GetFileType", "fs.read"),
+    ("windows_sys::Win32::Storage::FileSystem::CreateFileW", "fs"),
+    ("windows_sys::Win32::Storage::FileSystem::CreateFileA", "fs"),
+    ("windows_sys::Win32::Storage::FileSystem::ReOpenFile", "fs"),
+    ("windows::Win32::Storage::FileSystem::MoveFileExW", "fs.write"),
+    ("windows::Win32::Storage::FileSystem::MoveFileW", "fs.write"),
+    ("windows::Win32::Storage::FileSystem::MoveFileExA", "fs.write"),
+    ("windows::Win32::Storage::FileSystem::DeleteFileW", "fs.write"),
+    ("windows::Win32::Storage::FileSystem::DeleteFileA", "fs.write"),
+    ("windows::Win32::Storage::FileSystem::SetFileAttributesW", "fs.write"),
+    ("windows::Win32::Storage::FileSystem::SetFileAttributesA", "fs.write"),
+    ("windows::Win32::Storage::FileSystem::CreateDirectoryW", "fs.write"),
+    ("windows::Win32::Storage::FileSystem::RemoveDirectoryW", "fs.write"),
+    ("windows::Win32::Storage::FileSystem::CopyFileW", "fs.write"),
+    ("windows::Win32::Storage::FileSystem::CopyFileExW", "fs.write"),
+    ("windows::Win32::Storage::FileSystem::ReplaceFileW", "fs.write"),
+    ("windows::Win32::Storage::FileSystem::SetFileInformationByHandle", "fs.write"),
+    ("windows::Win32::Storage::FileSystem::WriteFile", "fs.write"),
+    ("windows::Win32::Storage::FileSystem::SetEndOfFile", "fs.write"),
+    ("windows::Win32::Storage::FileSystem::CreateHardLinkW", "fs.write"),
+    ("windows::Win32::Storage::FileSystem::CreateSymbolicLinkW", "fs.write"),
+    ("windows::Win32::Storage::FileSystem::SetFileTime", "fs.write"),
+    ("windows::Win32::Storage::FileSystem::FlushFileBuffers", "fs.write"),
+    ("windows::Win32::Storage::FileSystem::GetFileAttributesW", "fs.read"),
+    ("windows::Win32::Storage::FileSystem::GetFileAttributesA", "fs.read"),
+    ("windows::Win32::Storage::FileSystem::GetFileAttributesExW", "fs.read"),
+    ("windows::Win32::Storage::FileSystem::ReadFile", "fs.read"),
+    ("windows::Win32::Storage::FileSystem::FindFirstFileW", "fs.read"),
+    ("windows::Win32::Storage::FileSystem::FindNextFileW", "fs.read"),
+    ("windows::Win32::Storage::FileSystem::GetFileInformationByHandle", "fs.read"),
+    ("windows::Win32::Storage::FileSystem::GetFileInformationByHandleEx", "fs.read"),
+    ("windows::Win32::Storage::FileSystem::GetFinalPathNameByHandleW", "fs.read"),
+    ("windows::Win32::Storage::FileSystem::GetFileSizeEx", "fs.read"),
+    ("windows::Win32::Storage::FileSystem::GetFileType", "fs.read"),
+    ("windows::Win32::Storage::FileSystem::CreateFileW", "fs"),
+    ("windows::Win32::Storage::FileSystem::CreateFileA", "fs"),
+    ("windows::Win32::Storage::FileSystem::ReOpenFile", "fs"),
     ("std::net", "net"),
     ("tokio::net", "net"),
     // Addresses are values: parsing and building one does no I/O (`ToSocketAddrs` resolves).
@@ -1061,7 +1169,13 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                         site(impls, *line, *col, &mut srcs, how);
                         continue;
                     }
-                    let (targets, (path, root), named, known) = guess.method_targets(f, m, *line, *col, *on_self, true);
+                    let (targets, (mut path, root), named, mut known) = guess.method_targets(f, m, *line, *col, *on_self, true);
+                    // `p.is_file()` on a value whose type is not known: only a path has a method
+                    // of that name, if this crate has none.
+                    if !known && targets.is_empty() && PATH_ONLY_METHODS.contains(&m.as_str()) {
+                        path = Some(format!("std::path::Path::{m}"));
+                        known = true;
+                    }
                     if !known || (path.is_none() && root.is_none() && targets.is_empty() && !PURE_TRAIT_METHODS.contains(&m.as_str())) {
                         holes.push(Hole { line: *line, what: format!("`.{m}()` on a value whose type is not known"), name: Some(m.clone()), fx: BTreeSet::new(), via: vec![] });
                     }
@@ -1137,6 +1251,24 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
             }
         }
     }
+    // A value's fields are dropped with it: a struct that holds a `TempPath` runs `TempPath`'s
+    // `drop` when it goes, with or without a `Drop` impl of its own.
+    for _ in 0..4 {
+        let mut add: Vec<(String, String)> = vec![];
+        for (st, tys) in k.modules.values().flat_map(|m| &m.owns) {
+            for d in tys.iter().filter(|t| *t != st).flat_map(|t| drop_of.get(t).into_iter().flatten()) {
+                if !drop_of.get(st).is_some_and(|v| v.contains(d)) && !add.iter().any(|(s, x)| s == st && x == d) {
+                    add.push((st.clone(), d.clone()));
+                }
+            }
+        }
+        if add.is_empty() {
+            break;
+        }
+        for (st, d) in add {
+            drop_of.entry(st).or_default().push(d);
+        }
+    }
     let mut sites: BTreeMap<String, Vec<Site>> = BTreeMap::new();
     let mut srcs: BTreeMap<String, Vec<(Guard, Src)>> = BTreeMap::new();
     let mut unsure_direct: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -1182,9 +1314,28 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
     }
     for id in &ids {
         let mut drops: Vec<Site> = vec![];
+        let f = &k.fns[id];
+        // A method that takes `self` by value drops it (and its fields) when it ends, unless it
+        // returns it (a builder's setter) or forgets it.
+        let by_value = ["(self)", "(self,", "(mut self)", "(mut self,"].iter().any(|p| f.display.contains(p));
+        if let (true, Some(st)) = (by_value, f.self_ty.as_deref()) {
+            let st = short_ty(st);
+            let kept = f.ret_types.iter().any(|t| t == st)
+                || f.refs.iter().any(|(s, _, _)| s.last().is_some_and(|l| l == "forget" || l == "ManuallyDrop"));
+            if !kept && last_seg(&f.name) != "drop" {
+                for d in drop_of.get(st).into_iter().flatten().filter(|d| *d != id) {
+                    drops.push((vec![d.clone()], f.end_line, Hop::Drop, None));
+                }
+            }
+        }
         for (targets, line, _, _) in &sites[id] {
+            // A closure's last expression is what it returns (`|path| dir::create(path)`).
+            if f.owner.is_some() && *line + 1 >= f.end_line {
+                continue;
+            }
             for t in targets {
-                for ty in &k.fns[t].ret_types {
+                // A value this function returns is its caller's to drop.
+                for ty in k.fns[t].ret_types.iter().filter(|ty| !f.ret_types.contains(ty)) {
                     for d in drop_of.get(ty).into_iter().flatten() {
                         if d != id && !drops.iter().any(|(x, _, _, _)| x[0] == *d) {
                             drops.push((vec![d.clone()], *line, Hop::Drop, None));
@@ -1992,6 +2143,9 @@ const ITER_KEEP: &[&str] = &[
     "iter", "into_iter", "iter_mut", "filter", "rev", "skip", "take", "chain", "peekable", "cloned", "copied", "inspect",
     "by_ref", "step_by", "fuse", "skip_while", "take_while", "sorted", "dedup", "unique",
 ];
+/// Methods that, of the types a program commonly has, only `Path` (and `PathBuf`) has: each
+/// asks the file system.
+const PATH_ONLY_METHODS: &[&str] = &["is_file", "is_dir", "is_symlink", "try_exists", "canonicalize", "symlink_metadata", "read_link"];
 /// `Iterator`'s adapters that walk only the iterator they are called on.
 const STD_ITER_ADAPTERS: &[&str] = &[
     "rev", "enumerate", "skip", "take", "step_by", "peekable", "cloned", "copied", "filter", "map", "filter_map",

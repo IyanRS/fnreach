@@ -46,7 +46,7 @@ pub fn load_crate_with(root: &Path, features: Option<&BTreeSet<String>>) -> Resu
     if let Some(f) = &features {
         CfgFilter(f).visit_file_mut(&mut file);
     }
-    let mut k = Crate { root: root.to_path_buf(), modules: BTreeMap::new(), fns: BTreeMap::new(), warnings: vec![], test_lines: BTreeMap::new(), activated: BTreeSet::new() };
+    let mut k = Crate { root: root.to_path_buf(), modules: BTreeMap::new(), fns: BTreeMap::new(), warnings: vec![], unread: vec![], test_lines: BTreeMap::new(), activated: BTreeSet::new() };
     let cx = ModCtx { path: "crate".into(), parent: None, file: entry, child_dir: src, inline: false, is_pub: true, features };
     walk_module(&mut k, cx, &file.attrs, &file.items)?;
     Ok(k)
@@ -92,6 +92,7 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
         uses: BTreeMap::new(),
         globs: vec![],
         fields: BTreeMap::new(),
+        owns: BTreeMap::new(),
         derefs: BTreeMap::new(),
         aliases: BTreeMap::new(),
         effects: BTreeMap::new(),
@@ -125,6 +126,12 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
                 if m.children.contains(&child) {
                     // `#[cfg(unix)] mod imp; #[cfg(windows)] mod imp;`: keep the first.
                     k.warnings.push(format!("{child}: declared more than once (cfg variants); using the first"));
+                    let alt = match (path_attr(&im.attrs), &im.content) {
+                        (Some(p), _) => k.rel(&cx.file.parent().unwrap_or(Path::new(".")).join(p)),
+                        (None, Some(_)) => format!("{}:{} (an inline module)", k.rel(&cx.file), im.ident.span().start().line),
+                        (None, None) => k.rel(&cx.child_dir.join(format!("{}.rs", im.ident))),
+                    };
+                    k.unread.push((child, alt));
                     continue;
                 }
                 m.children.push(child);
@@ -253,7 +260,15 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
             let b = child_dir.join("mod.rs");
             // Only under a `cfg_attr`: the first of those files there is (fxmap reads one
             // platform's: on others, the module's functions may do differently).
-            let by_cfg = cfg_paths(&im.attrs).into_iter().map(|p| cx.file.parent().unwrap_or(Path::new(".")).join(p)).find(|p| p.exists());
+            let cfg_files: Vec<PathBuf> =
+                cfg_paths(&im.attrs).into_iter().map(|p| cx.file.parent().unwrap_or(Path::new(".")).join(p)).filter(|p| p.exists()).collect();
+            let by_cfg = cfg_files.first().cloned();
+            if !a.exists() && !b.exists() {
+                for other in cfg_files.iter().skip(1) {
+                    let other = k.rel(other);
+                    k.unread.push((child_path.clone(), other));
+                }
+            }
             let file_path = if a.exists() {
                 a
             } else if b.exists() {
@@ -1946,6 +1961,34 @@ fn add_struct(s: &syn::ItemStruct, m: &mut Module) {
         if let Some(t) = dty(&fl.ty, &g) {
             m.fields.insert((s.ident.to_string(), name), t);
         }
+        owned_names(&fl.ty, m.owns.entry(s.ident.to_string()).or_default());
+    }
+}
+
+/// The names of the types a value of type `ty` holds by value: what is dropped with it.
+fn owned_names(ty: &syn::Type, out: &mut BTreeSet<String>) {
+    match ty {
+        syn::Type::Path(tp) => {
+            let Some(last) = tp.path.segments.last() else { return };
+            let name = last.ident.to_string();
+            if ["PhantomData", "Weak", "ManuallyDrop", "Ref", "RefMut", "MutexGuard", "Cow"].contains(&name.as_str()) {
+                return;
+            }
+            out.insert(name);
+            if let syn::PathArguments::AngleBracketed(ab) = &last.arguments {
+                for a in &ab.args {
+                    if let syn::GenericArgument::Type(t) = a {
+                        owned_names(t, out);
+                    }
+                }
+            }
+        }
+        syn::Type::Tuple(t) => t.elems.iter().for_each(|e| owned_names(e, out)),
+        syn::Type::Paren(p) => owned_names(&p.elem, out),
+        syn::Type::Group(g) => owned_names(&g.elem, out),
+        syn::Type::Array(a) => owned_names(&a.elem, out),
+        syn::Type::Slice(s) => owned_names(&s.elem, out),
+        _ => {}
     }
 }
 

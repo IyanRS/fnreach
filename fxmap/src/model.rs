@@ -131,6 +131,9 @@ pub struct Module {
     pub path: String,
     /// Declared field types of the structs defined here: (struct, field or tuple index) -> type.
     pub fields: BTreeMap<(String, String), DTy>,
+    /// Struct -> the names of the types its fields hold by value (and so drop with it): not
+    /// what a field only refers to.
+    pub owns: BTreeMap<String, BTreeSet<String>>,
     /// `impl Deref for T { type Target = U; }` here: T -> U.
     pub derefs: BTreeMap<String, DTy>,
     /// `type T<A, B> = U;` here: T -> its type parameters and U (with the parameters as
@@ -282,6 +285,10 @@ pub struct Crate {
     pub fns: BTreeMap<String, Func>,
     /// Things skipped while loading (missing files, parse errors).
     pub warnings: Vec<String>,
+    /// Files fxmap did not read because a module is declared once per platform
+    /// (`#[cfg(unix)] #[path = "unix.rs"] mod imp;` and the same for windows) and it reads
+    /// the first: (module, the file not read).
+    pub unread: Vec<(String, String)>,
     /// Lines of `#[cfg(test)]`/`#[test]` code per file (skipped by the analysis).
     pub test_lines: BTreeMap<PathBuf, usize>,
     /// Functions of other crates that this crate calls and that a dependency's holes wait on
