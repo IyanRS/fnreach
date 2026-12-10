@@ -193,13 +193,15 @@ pub fn call_note(k: &Crate, caller: &str, line: usize, callee: &str) -> String {
                     .find(|(_, l, c, _)| (*l, *c) == *at)
                     .map(|(m, _, _, _)| m.clone())
                     .or_else(|| f.refs.iter().find(|(_, l, c)| (*l, *c) == *at).map(|(s, _, _)| s.join("::")));
-                let now = name.as_deref().is_some_and(|n| {
-                    let last = n.rsplit("::").next().unwrap_or(n);
-                    crate::parse::ELEM_CLOSURE_METHODS.contains(&last)
-                        || IMMEDIATE_CLOSURE_FNS.contains(&last)
-                });
-                if let (Some(n), false) = (name, now) {
-                    out.push_str(&format!(" (a closure passed to `{n}`: it runs when and if `{n}` calls it)"));
+                let last = name.as_deref().map(|n| n.rsplit("::").next().unwrap_or(n));
+                let now = last.is_some_and(|l| crate::parse::ELEM_CLOSURE_METHODS.contains(&l) || IMMEDIATE_CLOSURE_FNS.contains(&l));
+                match (name.as_deref(), now) {
+                    // `thread::spawn`, `Builder::spawn`, `Scope::spawn`: on a new thread (or task), always.
+                    (Some(n), false) if last == Some("spawn") => {
+                        out.push_str(&format!(" (a closure passed to `{n}`: it runs on a new thread or task)"))
+                    }
+                    (Some(n), false) => out.push_str(&format!(" (a closure passed to `{n}`: it runs when and if `{n}` calls it)")),
+                    _ => {}
                 }
             }
             None => {}
@@ -215,6 +217,11 @@ pub fn call_note(k: &Crate, caller: &str, line: usize, callee: &str) -> String {
 }
 
 /// Functions and methods that call the closure they are given before they return.
+/// What `call_note` says of a closure that may run later or never: not a certain step.
+pub fn runs_later(note: &str) -> bool {
+    note.contains(": it runs when")
+}
+
 const IMMEDIATE_CLOSURE_FNS: &[&str] = &[
     "unwrap_or_else", "or_else", "map_err", "ok_or_else", "get_or_insert_with", "or_insert_with", "then",
     "with", "with_context", "context", "scope", "catch_unwind", "try_with", "unwrap_or_else_default",

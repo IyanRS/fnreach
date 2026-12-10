@@ -154,8 +154,10 @@ remakes its summary and those above it. On cargo this takes the 11 path dependen
 about 7 s to 0.2 s on a warm run.
 
 **Conditions, entry points, name links.** A call inside an `if`, an `else`, a `match` arm, a
-`while` or a `for` carries the innermost condition, as written, wherever it shows in a chain:
-`build_resolve_graph (under `else of if opt.no_deps`)`. Calls are known by line in a chain, so
+`while` or a `for` carries its conditions, as written, wherever it shows in a chain:
+`build_resolve_graph (under `else of if opt.no_deps`)`, or the last three, outermost first,
+when they nest: `load_global_rustc (under `if ws.resolve_honors_rust_version()` and
+`if rust_versions.is_empty()`)`. Calls are known by line in a chain, so
 a line with calls under different conditions names none. `--effect` lists, after the chain,
 every call in the function that leads to the effect, each with its own chain: certain ones
 first, then those under no condition, then shorter ones; `show` counts them (`+3 other calls
@@ -372,11 +374,17 @@ On cargo's 3,039 functions, with the index:
 
 | Effect | yes | possible | unknown | no |
 |---|---|---|---|---|
-| process | 158 | 131 | 196 | 2,554 |
+| process | 155 | 134 | 196 | 2,554 |
 | net | 130 | 64 | 321 | 2,524 |
-| fs.write | 370 | 64 | 199 | 2,406 |
-| fs.read | 722 | 45 | 193 | 2,079 |
-| env | 742 | 37 | 77 | 2,183 |
+| fs.write | 342 | 92 | 199 | 2,406 |
+| fs.read | 710 | 57 | 193 | 2,079 |
+| env | 704 | 75 | 77 | 2,183 |
+
+A chain through a closure handed to a function that may call it later, or never (a callback
+kept in a struct), is only possible: about 70 answers moved from yes to possible when the
+yes answers started following that rule, as the chains shown already did. A closure passed to
+`spawn` runs on a new thread, so it is a certain step. Building a reqwest or hyper header, URL,
+method or status code is not `net`.
 
 Before, every function in the `unknown` column was answered "no". Most unknown answers now come
 from dependencies, which have no index: their method calls on values of unknown type, and

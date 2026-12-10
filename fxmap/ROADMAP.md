@@ -145,6 +145,10 @@ have ideas worth taking.
    - Platform checks (`cfg!(windows)`) and options off by default (gix's `git_binary`) are not
      shown as such; nor that a call goes through a cache (`check_collisions` fills `outputs`
      before fingerprints are computed).
+   - The crate's own `macro_rules!` bodies are not read: cargo's `drop_print!(gctx, ..)` writes
+     to stdout through `shell.out()`, and `show vendor --effect stdout` says unknown.
+   - A chain into the network does not say what keeps it from running in the usual case (a
+     cache hit, `is_fresh`); conditions only cover the `if`s on the way.
    - Asked for by agents: effects of one branch (`output_metadata` with `no_deps`), who builds
      or reads a struct's fields, and the `match`es an enum's new variant touches.
    - Constant arguments that rule a branch out (`TrackRenames::Disabled`), and `cfg` branches

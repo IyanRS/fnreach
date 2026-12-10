@@ -954,8 +954,11 @@ impl BodyVisitor {
         if !self.guard.is_empty() {
             self.body.guards.insert((line, col), self.guard.clone());
         }
-        if let Some(c) = self.cond.last() {
-            self.body.conds.insert((line, col), c.clone());
+        // Every enclosing condition, outermost first (the last three): the inner `if` alone
+        // can hide the one that matters.
+        if !self.cond.is_empty() {
+            let from = self.cond.len().saturating_sub(3);
+            self.body.conds.insert((line, col), self.cond[from..].join("` and `"));
         }
     }
 

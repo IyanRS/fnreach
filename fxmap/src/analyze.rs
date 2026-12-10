@@ -2,7 +2,7 @@
 //! propagation to a fixpoint, and roll-up of facts into modules.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::model::*;
 use crate::scip;
@@ -76,6 +76,16 @@ pub(crate) const RULES: &[(&str, &str)] = &[
     ("std::net", "net"),
     ("tokio::net", "net"),
     ("reqwest", "net"),
+    // Values in memory: headers, URLs, methods and status codes send nothing.
+    ("reqwest::header", ""),
+    ("reqwest::Url", ""),
+    ("reqwest::Method", ""),
+    ("reqwest::StatusCode", ""),
+    ("reqwest::Version", ""),
+    ("hyper::header", ""),
+    ("hyper::Uri", ""),
+    ("hyper::Method", ""),
+    ("hyper::StatusCode", ""),
     ("ureq", "net"),
     ("hyper", "net"),
     // FFI boundaries of common binding crates (fxmap skips `*-sys` crates when it summarizes
@@ -913,6 +923,19 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         .iter()
         .map(|id| (id.clone(), k.fns[id].effects.keys().filter(|e| !unsure_direct[id].contains(*e)).cloned().collect()))
         .collect();
+    // Calls of a closure made at the call's line that runs only if what it is passed to calls
+    // it (or when a value it is stored in does): only possible steps.
+    let mut later: HashSet<(String, usize, String)> = HashSet::new();
+    for id in &ids {
+        for (targets, line, _, _) in &sites[id] {
+            for t in targets {
+                let g = &k.fns[t];
+                if g.owner.is_some() && g.line == *line && crate::check::runs_later(&crate::check::call_note(k, id, *line, t)) {
+                    later.insert((id.clone(), *line, t.clone()));
+                }
+            }
+        }
+    }
     loop {
         let mut changed = false;
         for id in &ids {
@@ -920,6 +943,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                 let has = |t: &String, e: &String| sure[t].contains(e) && allowed(k, &sites, &srcs, t, consts, e);
                 let add: Vec<(String, String)> = match hop {
                     Hop::Drop | Hop::Name(_) | Hop::Impl(_) => continue,
+                    Hop::Call | Hop::OneOf(_) if targets.iter().any(|t| later.contains(&(id.clone(), *line, t.clone()))) => continue,
                     Hop::Call | Hop::OneOf(_) => sure[&targets[0]]
                         .iter()
                         .filter(|e| targets.iter().all(|t| has(t, e)))
@@ -1000,7 +1024,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                 let hops = if chain.is_empty() { 1 } else { 2 + chain.matches(" -> ").count() };
                 // A closure in the dependency's chain that runs only if what it is passed to
                 // calls it: as uncertain as one here.
-                let later = chain.contains(": it runs when and if ");
+                let later = crate::check::runs_later(chain);
                 let s = (*unsure || later, cl.contains(line) as usize + chain.matches("(under ").count(), hops);
                 let r = if chain.is_empty() {
                     Reason::Direct { source: p.clone(), line: *line }
@@ -1030,7 +1054,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                             // A closure made here that runs only if what it is passed to calls it.
                             let later = k.fns[t].owner.is_some()
                                 && k.fns[t].line == *line
-                                && crate::check::call_note(k, id, *line, t).contains("(a closure");
+                                && crate::check::runs_later(&crate::check::call_note(k, id, *line, t));
                             let certain = matches!(hop, Hop::Call | Hop::OneOf(_))
                                 && !later
                                 && !ts.0
@@ -2596,8 +2620,9 @@ pub fn open_ro(p: &str) { open(p, false); }
             let f = &k.fns[&format!("crate::{id}")];
             f.effects.keys().map(|e| if f.unsure.contains(e) { format!("{e}?") } else { e.clone() }).collect()
         };
-        // The creator of a closure keeps its effects, as before.
-        assert_eq!(fx("build"), ["fs.write"]);
+        // The creator of a closure keeps its effects, but only as possible ones when the
+        // closure is handed to a function that may call it later (or never).
+        assert_eq!(fx("build"), ["fs.write?"]);
         assert_eq!(fx("local"), ["fs.read"]);
         assert_eq!(fx("nested"), ["env"]);
         // A call through the field runs one of the closures handed to `Work`.
