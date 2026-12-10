@@ -202,6 +202,12 @@ have ideas worth taking.
    to a symlink passes the check and leaves a link out of the destination). Asked for next:
    `path` to a std function (done), an error for an effect name fxmap has not (`fs.remove`,
    done), `--full` for every place (done), and what a path argument resolves to (out of scope).
+- cc 1.8.0, "what outside the build script can change `Build::compile`" (env, programs, files,
+   caching), Sonnet: plain 138.0k tokens, 24 calls; fxmap 119.6k, 18 calls, same findings.
+   fxmap missed `output()` at lib.rs:1950 (a `let` bound to a block) and gave no names: `env`
+   answers now list the variable names passed to functions that read the environment, and
+   `process` answers the programs given to `Command::new` (through helpers like `cmd(prog)`).
+   Not covered: caches (`OnceLock`), asked for in the same task.
 
 ## What the literature agrees with
 

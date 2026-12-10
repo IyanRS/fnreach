@@ -192,6 +192,11 @@ pub(crate) const RULES: &[(&str, &str)] = &[
     ("std::process::ExitCode", ""),
     ("std::process::Output", ""),
     ("std::env", "env"),
+    // String parsing and compile-time constants: no read of the environment.
+    ("std::env::split_paths", ""),
+    ("std::env::join_paths", ""),
+    ("std::env::SplitPaths", ""),
+    ("std::env::consts", ""),
     ("std::time::SystemTime::now", "time"),
     ("std::time::Instant::now", "time"),
     ("chrono::Utc::now", "time"),

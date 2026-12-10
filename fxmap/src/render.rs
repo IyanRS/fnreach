@@ -634,6 +634,7 @@ fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, Strin
             out.push_str(&format!("  ({} more)\n", all.len() - shown));
         }
     }
+    out.push_str(&names_read(k, id, e, shown));
     if sure {
         out.push_str("To check it, read just the call sites above.\n");
     } else if let Some((i, (h, site))) =
@@ -688,7 +689,7 @@ fn sinks(k: &Crate, id: &str, e: &str) -> Vec<String> {
             let place = match chain.rsplit(" -> ").find(|h| h.contains(" at ")).or(chain.rsplit(" -> ").next()).filter(|_| !chain.is_empty()) {
                 Some(end) => end.to_string(),
                 // The call itself, with the condition it runs under (`if self.overwrite`).
-                None => format!("{p} at {file}:{line}{}", crate::check::call_note(k, &f.id, *line, p)),
+                None => format!("{p}{} at {file}:{line}{}", arg_note(k, f, *line, p), crate::check::call_note(k, &f.id, *line, p)),
             };
             let key = place.split(" (").next().unwrap_or(&place).to_string();
             if !found.insert(key) {
@@ -712,6 +713,173 @@ fn sinks(k: &Crate, id: &str, e: &str) -> Vec<String> {
     // Certain ones first, then those under fewer conditions; else nearest first.
     out.sort_by_key(|(u, c, _)| (*u, *c));
     out.into_iter().map(|(_, _, s)| s).collect()
+}
+
+/// The last segment of a path.
+fn last_seg(s: &str) -> &str {
+    s.rsplit("::").next().unwrap_or(s)
+}
+
+/// The first argument of the call named `name` at `line` in `g`, as written.
+fn arg_at(g: &crate::model::Func, line: usize, name: &str) -> Option<String> {
+    g.args.iter().find(|(n, l, _)| *l == line && last_seg(n) == last_seg(name)).map(|(_, _, t)| t.clone())
+}
+
+/// `g`'s first parameter that is not `self`.
+fn first_param(g: &crate::model::Func) -> Option<String> {
+    let inside = g.display.split_once('(')?.1;
+    let first = inside.split(',').map(str::trim).find(|s| !s.is_empty() && !s.ends_with("self"))?;
+    Some(first.split(':').next()?.trim().trim_start_matches("mut ").to_string())
+}
+
+/// What the calls of `id` pass as its first argument, as written, following it up through
+/// functions that pass their own first parameter on (up to three): the values, and the number
+/// of calls. Only calls in `within`, when given.
+fn passed_in(k: &Crate, id: &str, within: Option<&BTreeSet<String>>) -> (BTreeSet<String>, usize) {
+    let mut vals: BTreeSet<String> = BTreeSet::new();
+    let mut calls = 0;
+    let mut todo = vec![(id.to_string(), 0)];
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    while let Some((id, depth)) = todo.pop() {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        for g in k.fns.values().filter(|g| within.is_none_or(|w| w.contains(&g.id))) {
+            for (t, l, _) in &g.calls {
+                if *t != id {
+                    continue;
+                }
+                let Some(v) = arg_at(g, *l, &id) else { continue };
+                calls += 1;
+                if depth < 3 && first_param(g).as_deref() == Some(v.as_str()) {
+                    todo.push((g.id.clone(), depth + 1));
+                } else {
+                    vals.insert(v);
+                }
+            }
+        }
+    }
+    (vals, calls)
+}
+
+/// A list of values, at most `shown`.
+fn some(vals: &BTreeSet<String>, shown: usize) -> String {
+    let list: Vec<&str> = vals.iter().take(shown).map(String::as_str).collect();
+    let more = if vals.len() > shown { format!(", +{} more", vals.len() - shown) } else { String::new() };
+    format!("{}{more}", list.join(", "))
+}
+
+/// For `env` and `process`: the names in the code that say what is read or run. The first
+/// arguments, as written, of calls reachable from `id`: to the functions with `env` that take a
+/// name (`get_env("CC")`), and of `Command::new` (`"xcrun"`, or what is passed to a helper that
+/// takes the program). String literals are the names; other text is built at run time.
+fn names_read(k: &Crate, id: &str, e: &str, shown: usize) -> String {
+    if e != "env" && e != "process" {
+        return String::new();
+    }
+    let mut reach: BTreeSet<String> = BTreeSet::from([id.to_string()]);
+    let mut todo = vec![id.to_string()];
+    while let Some(g) = todo.pop() {
+        for (t, _, _) in k.fns.get(&g).map(|f| f.calls.as_slice()).unwrap_or_default() {
+            if reach.insert(t.clone()) {
+                todo.push(t.clone());
+            }
+        }
+    }
+    let per = if shown == usize::MAX { usize::MAX } else { 16 };
+    let mut lines: Vec<String> = vec![];
+    if e == "env" {
+        // A name of an environment variable (`"CC_FORCE_DISABLE"`).
+        let var = |v: &str| {
+            let t = v.trim_matches('"');
+            v.starts_with('"') && t.len() > 1 && t.starts_with(|c: char| c.is_ascii_uppercase()) && t.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        };
+        for f in reach.iter().filter_map(|g| k.fns.get(g)) {
+            let Some(p) = first_param(f) else { continue };
+            // A helper that makes a command (`cmd(prog)`): it takes a program, not a name.
+            let makes = f.args.iter().any(|(n, _, a)| n.ends_with("Command::new") && *a == p);
+            if !f.effects.contains_key("env") || makes {
+                continue;
+            }
+            let (vals, calls) = passed_in(k, &f.id, Some(&reach));
+            if !vals.iter().any(|v| var(v)) {
+                continue;
+            }
+            lines.push(format!("  - {}({p}): {}  ({calls} call{})\n", f.id.trim_start_matches("crate::"), some(&vals, per), if calls == 1 { "" } else { "s" }));
+        }
+        // Functions of other crates that read the environment (`Env::get_env`, `std::env::var`).
+        let mut ext: BTreeMap<&str, (BTreeSet<String>, usize)> = BTreeMap::new();
+        for f in reach.iter().filter_map(|g| k.fns.get(g)) {
+            for (fx, p, line, _, _) in &f.ext_sites {
+                if fx != "env" {
+                    continue;
+                }
+                if let Some(a) = arg_at(f, *line, p) {
+                    let x = ext.entry(p.as_str()).or_default();
+                    x.0.insert(a);
+                    x.1 += 1;
+                }
+            }
+        }
+        for (p, (vals, calls)) in ext {
+            if vals.iter().any(|v| var(v)) {
+                lines.push(format!("  - {p}: {}  ({calls} call{})\n", some(&vals, per), if calls == 1 { "" } else { "s" }));
+            }
+        }
+        if lines.is_empty() {
+            return String::new();
+        }
+        return format!(
+            "Variable names: what calls reachable from `{id}` pass to functions that read the environment (the first argument as written; text that is not a string literal is built at run time; a snapshot of the whole environment, read later by name, is one place above):\n{}",
+            lines.concat()
+        );
+    }
+    for f in reach.iter().filter_map(|g| k.fns.get(g)) {
+        // The same argument at several lines of one function: one line.
+        let mut at: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        for (n, l, a) in &f.args {
+            if n.ends_with("Command::new") {
+                at.entry(a.as_str()).or_default().push(l.to_string());
+            }
+        }
+        let file = k.rel(&f.file);
+        for (a, ls) in at {
+            let ls = ls.join(",");
+            if first_param(f).as_deref() == Some(a) {
+                let (vals, calls) = passed_in(k, &f.id, Some(&reach));
+                lines.push(format!("  - {file}:{ls} in {}: {a} = {}  ({calls} call{} of it)\n", f.id.trim_start_matches("crate::"), some(&vals, per), if calls == 1 { "" } else { "s" }));
+            } else {
+                lines.push(format!("  - {file}:{ls} in {}: {a}\n", f.id.trim_start_matches("crate::")));
+            }
+        }
+    }
+    if lines.is_empty() {
+        return String::new();
+    }
+    let n = lines.len();
+    if lines.len() > shown {
+        lines.truncate(shown);
+        lines.push(format!("  ({} more; --full lists them)\n", n - shown));
+    }
+    format!(
+        "Programs named where commands are made (`Command::new`, reachable from `{id}`; {n}; the first argument as written, and for a helper's parameter what its callers pass):\n{}",
+        lines.concat()
+    )
+}
+
+/// The first argument of the call of `p` at `line` in `f`, as written: `("OUT_DIR")`. When it
+/// is `f`'s first parameter (`cargo_env_var_os(key)`), what `f`'s callers pass for it, through
+/// up to three such functions: `(key: "TARGET", "OUT_DIR", .. at 14 calls)`.
+fn arg_note(k: &Crate, f: &crate::model::Func, line: usize, p: &str) -> String {
+    let Some(a) = arg_at(f, line, p) else { return String::new() };
+    if first_param(f).as_deref() != Some(a.as_str()) {
+        return format!("({a})");
+    }
+    let (vals, calls) = passed_in(k, &f.id, None);
+    if vals.is_empty() {
+        return format!("({a})");
+    }
+    format!("({a}: {}; from all {calls} call{} of it in the crate)", some(&vals, 12), if calls == 1 { "" } else { "s" })
 }
 
 /// For the uncertain step `i` of a chain: the declared type of the value the call is made on

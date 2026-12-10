@@ -202,6 +202,9 @@ pub struct Func {
     /// Calls whose error returns from the function (`validate(..)?`, `f(..).map_err(..)?`):
     /// the name called and its line. What runs after one has passed it.
     pub tried: Vec<(String, usize)>,
+    /// The first argument of each call with one, as written: the name called, its line, the
+    /// text (`"OUT_DIR"`, `key`, `&format!("{var}_{target}")`).
+    pub args: Vec<(String, usize, String)>,
     /// The variables and fields this function returns (its tail, the tails of its branches,
     /// its `return`s): name, line, column; `.name` for what a method call returns, `?` for a
     /// value that is neither.

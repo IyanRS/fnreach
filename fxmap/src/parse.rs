@@ -443,6 +443,7 @@ impl Func {
             implicit: b.implicit,
             recv_call: b.recv_call,
             tried: b.tried,
+            args: b.args,
             rets: b.rets,
             recv_rtys: b.recv_rtys,
             ret: None,
@@ -763,6 +764,7 @@ struct Body {
     implicit: BTreeSet<(usize, usize)>,
     recv_call: BTreeMap<(usize, usize), (String, usize, usize)>,
     tried: Vec<(String, usize)>,
+    args: Vec<(String, usize, String)>,
     rets: Vec<(String, usize, usize)>,
     direct: Vec<(String, String, usize)>,
     guards: BTreeMap<(usize, usize), Guard>,
@@ -793,6 +795,8 @@ struct BodyVisitor {
     /// What is pushed into a variable made empty (`let mut v = Vec::new()`), by name: the
     /// first value pushed. Not scoped: the push is often in a loop's block.
     pushed: BTreeMap<String, RTy>,
+    /// What the block visited last ends with, as a value: `let x = { ..; cfg.get()? };`.
+    tail: Option<RTy>,
     generics: Generics,
     /// The body being visited: the function's, or the innermost closure's.
     body: Body,
@@ -1030,6 +1034,10 @@ impl<'ast> Visit<'ast> for BodyVisitor {
             }
         }
         visit::visit_block(self, b);
+        self.tail = match b.stmts.last() {
+            Some(syn::Stmt::Expr(e, None)) => self.rty(e),
+            _ => None,
+        };
         self.env = saved;
         self.local_fns = saved_fns;
     }
@@ -1204,12 +1212,15 @@ impl<'ast> Visit<'ast> for BodyVisitor {
             _ => (None, None),
         };
         // `let x = x.foo();`: the right side sees the old `x`.
-        let inferred = l.init.as_ref().and_then(|i| self.rty(&i.expr));
+        let mut inferred = l.init.as_ref().and_then(|i| self.rty(&i.expr));
         for a in &l.attrs {
             self.visit_attribute(a);
         }
         if let Some(init) = &l.init {
             self.visit_expr(&init.expr);
+            if inferred.is_none() && matches!(&*init.expr, syn::Expr::Block(_) | syn::Expr::Unsafe(_)) {
+                inferred = self.tail.take();
+            }
             if let Some((_, d)) = &init.diverge {
                 self.visit_expr(d);
             }
@@ -1242,6 +1253,10 @@ impl<'ast> Visit<'ast> for BodyVisitor {
             syn::Expr::Path(p) => p.path.segments.last().map(|s| s.ident.span().start()),
             _ => None,
         };
+        if let (Some(at), Some(a), syn::Expr::Path(p)) = (named, e.args.first(), &*e.func) {
+            let name = p.path.segments.iter().map(|s| s.ident.to_string()).collect::<Vec<_>>().join("::");
+            self.body.args.push((name, at.line, cond_text(a)));
+        }
         if let Some(at) = named {
             let c = const_bools(e.args.iter());
             if !c.is_empty() {
@@ -1326,6 +1341,9 @@ impl<'ast> Visit<'ast> for BodyVisitor {
     fn visit_expr_method_call(&mut self, e: &'ast syn::ExprMethodCall) {
         let on_self = matches!(&*e.receiver, syn::Expr::Path(p) if p.path.is_ident("self"));
         let at = e.method.span().start();
+        if let Some(a) = e.args.first() {
+            self.body.args.push((e.method.to_string(), at.line, cond_text(a)));
+        }
         if matches!(e.method.to_string().as_str(), "push" | "push_back" | "push_front") && e.args.len() == 1 {
             if let syn::Expr::Path(p) = &*e.receiver {
                 if let Some(id) = p.path.get_ident() {
