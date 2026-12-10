@@ -252,6 +252,8 @@ fn steps_in(k: &Crate, node: &str, effect: &str, unknown: bool) -> Vec<(String, 
     let mut hops: Vec<(String, Option<String>)> = vec![];
     let site = |cur: &str, line: usize| k.fns.get(cur).map(|f| format!("{}:{line}", k.rel(&f.file)));
     let mut cur = node.to_string();
+    // The call that led to `cur`: its caller and line.
+    let mut prev_call: Option<(String, usize)> = None;
     let mut seen: std::collections::BTreeSet<(bool, String)> = std::collections::BTreeSet::new();
     // After a call, `cur` is a function, even where a module has the same path (`fn config`
     // next to `mod config`).
@@ -300,12 +302,16 @@ fn steps_in(k: &Crate, node: &str, effect: &str, unknown: bool) -> Vec<(String, 
                 };
                 h.push_str(&call_note(k, &cur, line, &callee));
                 hops.push((h, site(&cur, line)));
+                prev_call = Some((cur.clone(), line));
                 cur = callee;
                 called = true;
             }
             Some(Reason::Extern { path, line, chain }) => {
                 let file = k.fns.get(&cur).map(|f| k.rel(&f.file)).unwrap_or_default();
-                hops.push((format!("{path} at {file}:{line}{}", call_note(k, &cur, line, "")), None));
+                // With its argument as written: `std::process::exit(self.exit_code())`.
+                let prev = prev_call.as_ref().map(|(c, l)| (c.as_str(), *l));
+                let arg = k.fns.get(&cur).map(|f| crate::render::chain_arg(k, f, line, &path, prev)).unwrap_or_default();
+                hops.push((format!("{path}{arg} at {file}:{line}{}", call_note(k, &cur, line, "")), None));
                 if !chain.is_empty() {
                     hops.push((chain, None));
                 }
@@ -313,7 +319,9 @@ fn steps_in(k: &Crate, node: &str, effect: &str, unknown: bool) -> Vec<(String, 
             }
             Some(Reason::Direct { source, line }) => {
                 let file = k.fns.get(&cur).map(|f| k.rel(&f.file)).unwrap_or_default();
-                hops.push((format!("{source} at {file}:{line}{}", call_note(k, &cur, line, "")), None));
+                let prev = prev_call.as_ref().map(|(c, l)| (c.as_str(), *l));
+                let arg = k.fns.get(&cur).map(|f| crate::render::chain_arg(k, f, line, &source, prev)).unwrap_or_default();
+                hops.push((format!("{source}{arg} at {file}:{line}{}", call_note(k, &cur, line, "")), None));
                 break;
             }
             None => break,

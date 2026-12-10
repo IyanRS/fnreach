@@ -745,6 +745,20 @@ fn arg_at(g: &crate::model::Func, line: usize, name: &str) -> Option<String> {
     g.args.iter().find(|(n, l, _)| *l == line && last_seg(n) == last_seg(name)).map(|(_, _, t)| t.clone())
 }
 
+/// The argument of the call of `p` at `line` in `f`, for the end of one chain: when it is
+/// `f`'s parameter, what the chain's previous call (`prev`: caller and line) passes for it,
+/// `(key = "TARGET")`, rather than what every call of `f` passes.
+pub(crate) fn chain_arg(k: &Crate, f: &crate::model::Func, line: usize, p: &str, prev: Option<(&str, usize)>) -> String {
+    let Some(a) = arg_at(f, line, p) else { return String::new() };
+    if !from_param(k, f, line, &a) {
+        return format!("({a})");
+    }
+    match prev.and_then(|(c, l)| arg_at(k.fns.get(c)?, l, &f.id)) {
+        Some(v) => format!("({a} = {v})"),
+        None => format!("({a})"),
+    }
+}
+
 /// `g`'s first parameter that is not `self`.
 fn first_param(g: &crate::model::Func) -> Option<String> {
     let inside = g.display.split_once('(')?.1;
