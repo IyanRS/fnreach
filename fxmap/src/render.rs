@@ -222,8 +222,16 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
         if !f.errors.is_empty() {
             out.push_str(&format!("errors:    {}\n", fmt_set(&f.errors.iter().collect::<Vec<_>>())));
         }
-        let callees: Vec<&str> = f.callees.keys().map(String::as_str).collect();
+        // Those linked only by method name or as one of several implementations apart.
+        let weak = |t: &str| f.calls.iter().filter(|(c, _, _)| c == t).all(|(_, _, h)| matches!(h, Hop::Name(_) | Hop::Impl(_)));
+        let (maybe, callees): (Vec<&str>, Vec<&str>) = f.callees.keys().map(String::as_str).partition(|t| weak(t));
         out.push_str(&format!("calls:     {}\n", capped(&callees, o.full)));
+        if !maybe.is_empty() {
+            out.push_str(&format!(
+                "may call:  {}  (linked by method name only, or one of several implementations of a trait from elsewhere: the receiver's type is not known)\n",
+                capped(&maybe, o.full)
+            ));
+        }
         let mut cache = BTreeMap::new();
         let sites = call_sites(k, id, &mut cache);
         if sites.is_empty() {

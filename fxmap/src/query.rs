@@ -115,11 +115,21 @@ fn reverse(k: &Crate) -> HashMap<&str, Vec<Edge<'_>>> {
             }
         }
     }
+    // Plain calls first, then the rest; by name within each.
     for v in rev.values_mut() {
-        v.sort_by(|a, b| a.0.cmp(b.0));
+        v.sort_by(|a, b| (weak(a.2), a.0).cmp(&(weak(b.2), b.0)));
     }
     rev
 }
+
+/// A link by method name only, or to one of several implementations of a trait from
+/// elsewhere: the receiver's type is not known.
+fn weak(h: Hop) -> bool {
+    matches!(h, Hop::Name(_) | Hop::Impl(_))
+}
+
+/// Past this many such callers of one function, `callers` sums them up in one line.
+const WEAK_CAP: usize = 5;
 
 fn rank(h: Hop) -> u8 {
     match h {
@@ -137,7 +147,7 @@ fn site(k: &Crate, caller: &str, line: usize) -> String {
 /// `fxmap callers NODE`: the functions that call NODE, as a tree upward to `depth` levels,
 /// then every transitive caller summed up by module. For a module, the calls into it
 /// from outside it.
-pub fn callers(k: &Crate, id: &str, depth: usize) -> Result<String, String> {
+pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, String> {
     let id = find_node(k, id)?;
     let rev = reverse(k);
     let inside: BTreeSet<String> = members(k, &id).into_iter().collect();
@@ -158,10 +168,20 @@ pub fn callers(k: &Crate, id: &str, depth: usize) -> Result<String, String> {
         out: &mut String,
         lines: &mut usize,
         cut: &mut bool,
+        full: bool,
     ) {
-        for &(c, line, hop) in rev.get(id).into_iter().flatten() {
-            if skip.contains(c) {
-                continue;
+        let edges: Vec<&Edge> = rev.get(id).into_iter().flatten().filter(|e| !skip.contains(e.0)).collect();
+        let n_weak = edges.iter().filter(|e| weak(e.2)).count();
+        for &&(c, line, hop) in &edges {
+            if weak(hop) && n_weak > WEAK_CAP && !full {
+                let ind = "  ".repeat(d);
+                let names: Vec<&str> = edges.iter().filter(|e| weak(e.2)).map(|e| e.0.trim_start_matches("crate::")).collect();
+                out.push_str(&format!(
+                    "{ind}<- and {n_weak} possible callers, each linked by method name only or as one of several implementations of a trait from elsewhere (the receiver's type is not known; --full lists them): {}\n",
+                    if names.len() > 8 { format!("{}, ...", names[..8].join(", ")) } else { names.join(", ") }
+                ));
+                *lines += 1;
+                break;
             }
             if *lines >= MAX_LINES {
                 *cut = true;
@@ -182,7 +202,7 @@ pub fn callers(k: &Crate, id: &str, depth: usize) -> Result<String, String> {
             *lines += 1;
             if !again && expand {
                 seen.insert(c);
-                up(k, rev, c, d + 1, depth, skip, seen, out, lines, cut);
+                up(k, rev, c, d + 1, depth, skip, seen, out, lines, cut, full);
             }
         }
     }
@@ -200,13 +220,13 @@ pub fn callers(k: &Crate, id: &str, depth: usize) -> Result<String, String> {
             }
             out.push_str(&format!("{f}\n"));
             lines += 1;
-            up(k, &rev, f, 1, depth, &inside, &mut seen, &mut out, &mut lines, &mut cut);
+            up(k, &rev, f, 1, depth, &inside, &mut seen, &mut out, &mut lines, &mut cut, full);
         }
     } else {
         let f = &k.fns[&id];
         out.push_str(&format!("{id}  ({}:{})\n", k.rel(&f.file), f.line));
         seen.insert(&f.id);
-        up(k, &rev, &id, 1, depth, &inside, &mut seen, &mut out, &mut lines, &mut cut);
+        up(k, &rev, &id, 1, depth, &inside, &mut seen, &mut out, &mut lines, &mut cut, full);
     }
     if cut {
         out.push_str(&format!("... more not shown (output is capped at {MAX_LINES} lines; use a smaller depth, or ask for one caller)\n"));
@@ -419,7 +439,7 @@ mod tests {
     #[test]
     fn callers_and_path() {
         let k = demo();
-        let c = callers(&k, "storage::append", 3).unwrap();
+        let c = callers(&k, "storage::append", 3, false).unwrap();
         assert!(c.contains("<- crate::cli::run  (call at src/cli.rs:"), "{c}");
         assert!(c.contains("    <- crate::main"), "{c}");
         let p = path(&k, "crate::main", "storage::append").unwrap();

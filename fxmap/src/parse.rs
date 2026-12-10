@@ -544,6 +544,15 @@ fn inner_call(e: &syn::Expr) -> Option<(String, usize, usize)> {
             let at = m.method.span().start();
             Some((m.method.to_string(), at.line, at.column))
         }
+        // A plain call `error_chain(..)`: the name and its last segment's place.
+        Expr::Call(c) => match &*c.func {
+            Expr::Path(p) if p.qself.is_none() => {
+                let s = p.path.segments.last()?;
+                let at = s.ident.span().start();
+                Some((s.ident.to_string(), at.line, at.column))
+            }
+            _ => None,
+        },
         Expr::Paren(p) => inner_call(&p.expr),
         Expr::Group(g) => inner_call(&g.expr),
         Expr::Reference(r) => inner_call(&r.expr),
@@ -1048,6 +1057,10 @@ impl<'ast> Visit<'ast> for BodyVisitor {
             if is_place(&e.expr) {
                 self.body.recv_direct.insert((at_for.line, at_for.column));
             }
+        }
+        if let Some(c) = inner_call(&e.expr) {
+            self.body.recv_call.insert((at_for.line, at_for.column), c.clone());
+            self.body.recv_call.insert((at_in.line, at_in.column), c);
         }
         for (m, at) in [("into_iter", at_for), ("next", at_in)] {
             self.body.methods.push((m.to_string(), at.line, at.column, false));

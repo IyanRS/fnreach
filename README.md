@@ -293,6 +293,14 @@ targets. `write_all` on cargo's `FileLock` now reaches `FileLock::write`, and
 (`VTable { drop: object_drop::<E> }`) is what a call through that field may run, as closures
 stored in a struct are.
 
+A trait method on a value whose type is not known, such as `.next()` or a `for` loop over a
+variable, may run any of the crate's impls. These links are kept, since a "no" depends on
+them, but `show` lists them apart (`may call:`), and `callers` sums them up in one line when
+there are more than 5 (`--full` lists them). When the value comes from a std collection
+(`for x in v.iter()`, through `map`, `filter` and the like), fxmap links nothing. When it comes
+from one of the crate's functions (`ws.members()`), fxmap links only the impls of the types
+that function names.
+
 ### Yes, no and unknown
 
 `show FN --effect E` gives one of four answers:

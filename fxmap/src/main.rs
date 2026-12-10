@@ -43,7 +43,7 @@ commands:
   in FILE [A B]      the functions defined in FILE (lines A to B), one line each:
                      effects, number of callers and callees
   in [FILE] --json   the same for every function (or FILE's), with spans, as JSON
-  callers NODE [--depth N]
+  callers NODE [--depth N] [--full]
                      who calls NODE, as a tree upward (default 3 levels), then every
                      transitive caller by module: what a change to NODE can affect
   path FROM TO       a shortest call chain from FROM to TO, with each call site
@@ -294,7 +294,7 @@ fn run() -> Result<ExitCode, String> {
                 Some(d) => d.parse().map_err(|_| "--depth needs a number")?,
                 None => 3,
             };
-            print!("{}", query::callers(&k, id, depth)?);
+            print!("{}", query::callers(&k, id, depth, flag("--full"))?);
         }
         "path" => {
             let [from, to] = positional[..] else { return Err("path needs FROM and TO".into()) };

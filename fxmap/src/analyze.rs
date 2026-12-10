@@ -579,6 +579,51 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                     let tr = if m == "next" { "Iterator" } else { "IntoIterator" };
                     impls_of.get(tr).into_iter().flatten().filter(|t| last_seg(&k.fns[*t].name) == m).cloned().collect()
                 };
+                // What an iterator a call at `from` works on comes from, following std adapters
+                // (`.map(..).collect()`) back to the call they start from: `Some(fns)` for this
+                // crate's functions, `Some([])` for a std collection's own iterator, `None` if
+                // not known.
+                let origin = |from: (usize, usize)| -> Option<Vec<String>> {
+                    let (x, file) = covered?;
+                    let mut from = from;
+                    for _ in 0..8 {
+                        let (m, l, c) = f.recv_call.get(&from)?;
+                        let s = x.ix.at(file, *l, *c, m)?;
+                        let gs = x.targets(k, s);
+                        if !gs.is_empty() {
+                            return Some(gs);
+                        }
+                        let p = x.ix.path(s)?;
+                        if std::env::var_os("FXMAP_DEBUG_ITER").is_some() {
+                            eprintln!("iter origin {id}:{l} .{m}() -> {p} owner {:?}", x.ix.owner(s));
+                        }
+                        if !["core::", "std::", "alloc::"].iter().any(|r| p.starts_with(r)) {
+                            return None;
+                        }
+                        // A method of `Iterator` itself is an adapter: on to its receiver. One
+                        // that takes another iterator, or walks the items, may run that one.
+                        if !matches!(x.ix.owner(s).as_deref(), Some(o) if ITER_TRAITS.contains(&o)) {
+                            return Some(vec![]);
+                        }
+                        if ["chain", "zip", "flat_map", "flatten", "interleave", "merge"].contains(&m.as_str()) {
+                            return None;
+                        }
+                        from = (*l, *c);
+                    }
+                    None
+                };
+                // Keep of `impls` the types the functions in `gs` or this one name.
+                let named_only = |impls: &mut Vec<String>, gs: &[String]| {
+                    let mut named: BTreeSet<String> = f.refs.iter().flat_map(|(s, _, _)| s.iter().cloned()).collect();
+                    named.extend(f.structs.iter().cloned());
+                    for g in gs {
+                        let g = &k.fns[g];
+                        named.extend(g.refs.iter().flat_map(|(s, _, _)| s.iter().cloned()));
+                        named.extend(g.structs.iter().cloned());
+                        named.extend(type_words(&g.display).into_iter().map(String::from));
+                    }
+                    impls.retain(|id| k.fns[id].self_ty.as_deref().is_some_and(|t| named.contains(last_seg(t.split('<').next().unwrap_or(t)))));
+                };
                 // The first `.unwrap()`-like call: a certain `panic`.
                 let mut unwrap_at: Option<(String, usize)> = None;
                 for (m, line, col, on_self) in &f.method_calls {
@@ -593,6 +638,15 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                     // collection does nothing; on anything else, possibly this crate's
                     // iterators (see `NO_ASSUMES`).
                     if f.implicit.contains(&(*line, *col)) {
+                        let loop_impls = |m: &str| {
+                            let mut impls = iter_impls(m);
+                            match origin((*line, *col)) {
+                                Some(gs) if gs.is_empty() => impls.clear(),
+                                Some(gs) => named_only(&mut impls, &gs),
+                                None => {}
+                            }
+                            impls
+                        };
                         let ty = f.recv_rtys.get(&(*line, *col)).filter(|_| guess.on).and_then(|t| guess.ty(f, t, 0));
                         match ty {
                             Some(Ty::Iter(_)) => {}
@@ -614,9 +668,9 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                                         }
                                     }
                                 }
-                                Recv::Unknown => site(iter_impls(m), *line, *col, &mut srcs, How::Name),
+                                Recv::Unknown => site(loop_impls(m), *line, *col, &mut srcs, How::Name),
                             },
-                            None => site(iter_impls(m), *line, *col, &mut srcs, How::Name),
+                            None => site(loop_impls(m), *line, *col, &mut srcs, How::Name),
                         }
                         continue;
                     }
@@ -699,31 +753,14 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                         let (mut impls, how) = trait_impl_targets(k, &impls_of, x.ix, sym, recv);
                         if how == How::Impl {
                             // A value returned by this crate's function (`ws.members().map(..)`)
-                            // is one of the types that function or this one names.
-                            // Through std adapters (`.map(..).collect()`) to the call they start from.
-                            let mut from = (*line, *col);
-                            let mut gs = vec![];
-                            for _ in 0..8 {
-                                let Some((m, l, c)) = f.recv_call.get(&from) else { break };
-                                let Some(s) = x.ix.at(file, *l, *c, m) else { break };
-                                gs = x.targets(k, s);
-                                if !gs.is_empty() || x.ix.path(s).is_none_or(|p| !p.starts_with("core::") && !p.starts_with("std::")) {
-                                    break;
+                            // is one of the types that function or this one names; a std
+                            // collection's iterator is none of them.
+                            if ITER_TRAITS.contains(&x.ix.owner(sym).as_deref().unwrap_or("")) {
+                                match origin((*line, *col)) {
+                                    Some(gs) if gs.is_empty() => impls.clear(),
+                                    Some(gs) => named_only(&mut impls, &gs),
+                                    None => {}
                                 }
-                                from = (*l, *c);
-                            }
-                            if !gs.is_empty() {
-                                let mut named: BTreeSet<String> = f.refs.iter().flat_map(|(s, _, _)| s.iter().cloned()).collect();
-                                named.extend(f.structs.iter().cloned());
-                                for g in &gs {
-                                    let g = &k.fns[g];
-                                    named.extend(g.refs.iter().flat_map(|(s, _, _)| s.iter().cloned()));
-                                    named.extend(g.structs.iter().cloned());
-                                    named.extend(type_words(&g.display).into_iter().map(String::from));
-                                }
-                                impls.retain(|id| {
-                                    k.fns[id].self_ty.as_deref().is_some_and(|t| named.contains(last_seg(t.split('<').next().unwrap_or(t))))
-                                });
                             }
                         }
                         site(impls, *line, *col, &mut srcs, how);
