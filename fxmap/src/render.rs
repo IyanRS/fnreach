@@ -677,7 +677,8 @@ fn sinks(k: &Crate, id: &str, e: &str) -> Vec<String> {
     let mut seen: BTreeSet<String> = BTreeSet::from([id.to_string()]);
     let mut queue: std::collections::VecDeque<(String, Vec<String>)> = std::collections::VecDeque::from([(id.to_string(), vec![])]);
     let mut out: Vec<(bool, usize, String)> = vec![];
-    let mut found: BTreeSet<String> = BTreeSet::new();
+    // Each place once (by what is called and where, its argument aside), at its index in `out`.
+    let mut found: BTreeMap<String, usize> = BTreeMap::new();
     while let Some((g, path)) = queue.pop_front() {
         let Some(f) = k.fns.get(&g) else { continue };
         let file = k.rel(&f.file);
@@ -691,10 +692,20 @@ fn sinks(k: &Crate, id: &str, e: &str) -> Vec<String> {
                 // The call itself, with the condition it runs under (`if self.overwrite`).
                 None => format!("{p}{} at {file}:{line}{}", arg_note(k, f, *line, p), crate::check::call_note(k, &f.id, *line, p)),
             };
-            let key = place.split(" (").next().unwrap_or(&place).to_string();
-            if !found.insert(key) {
+            let (head, tail) = place.split_once(" at ").unwrap_or((&place, ""));
+            let key = format!("{} at {}", head.split('(').next().unwrap_or(head), tail.split(" (").next().unwrap_or(tail));
+            let has_arg = head.contains('(');
+            if let Some(&i) = found.get(&key) {
+                // The same place seen without its argument: keep the one with it.
+                let (u, c, old) = &out[i];
+                if has_arg && !old.split(" at ").next().unwrap_or("").contains('(') {
+                    let rest = old.split_once("  (via ").map(|(_, v)| v.to_string()).unwrap_or_default();
+                    let pre = if *u { "maybe: " } else { "" };
+                    out[i] = (*u, *c, format!("{pre}{place}  (via {rest}"));
+                }
                 continue;
             }
+            found.insert(key, out.len());
             let via: Vec<String> = path.iter().cloned().chain([format!("{}:{line}", f.id.trim_start_matches("crate::"))]).collect();
             let conds = place.matches("(under ").count() + chain.matches("(under ").count();
             out.push((*unsure, conds, format!("{}{place}  (via {})", if *unsure { "maybe: " } else { "" }, via.join(" -> "))));
@@ -732,6 +743,19 @@ fn first_param(g: &crate::model::Func) -> Option<String> {
     Some(first.split(':').next()?.trim().trim_start_matches("mut ").to_string())
 }
 
+/// Is `a`, an argument of the call at `line` in `g`, what `g` was given as its first
+/// parameter: the parameter itself, or the variable of a loop over it (`for name in names`).
+fn from_param(k: &Crate, g: &crate::model::Func, line: usize, a: &str) -> bool {
+    let Some(p) = first_param(g) else { return false };
+    if p == a {
+        return true;
+    }
+    let note = crate::check::call_note(k, &g.id, line, "");
+    [format!("for {a} in {p}`"), format!("for {a} in &{p}`"), format!("for {a} in {p}.iter()`"), format!("for {a} in {p}` and"), format!("for {a} in {p}.iter()` and")]
+        .iter()
+        .any(|l| note.contains(l.as_str()))
+}
+
 /// What the calls of `id` pass as its first argument, as written, following it up through
 /// functions that pass their own first parameter on (up to three): the values, and the number
 /// of calls. Only calls in `within`, when given.
@@ -752,7 +776,7 @@ fn passed_in(k: &Crate, id: &str, within: Option<&BTreeSet<String>>, conds: bool
                 }
                 let Some(v) = arg_at(g, *l, &id) else { continue };
                 calls += 1;
-                if depth < 3 && first_param(g).as_deref() == Some(v.as_str()) {
+                if depth < 3 && from_param(k, g, *l, &v) {
                     todo.push((g.id.clone(), depth + 1));
                 } else if conds {
                     // Where it is read says most (`apple_sdk_root_inner`), then the condition.
@@ -799,9 +823,11 @@ fn names_read(k: &Crate, id: &str, e: &str, shown: usize) -> String {
     if e == "env" {
         // A name of an environment variable (`"CC_FORCE_DISABLE"`).
         let var = |v: &str| {
+            // Any string literal in it (`&["HTTP_PROXY", "http_proxy"]`).
             let v = v.split(" (in ").next().unwrap_or(v);
-            let t = v.trim_matches('"');
-            v.starts_with('"') && t.len() > 1 && t.starts_with(|c: char| c.is_ascii_uppercase()) && t.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            v.split('"').skip(1).step_by(2).any(|t| {
+                t.len() > 1 && t.starts_with(|c: char| c.is_ascii_uppercase() || c == '_') && t.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            })
         };
         for f in reach.iter().filter_map(|g| k.fns.get(g)) {
             let Some(p) = first_param(f) else { continue };
@@ -854,7 +880,7 @@ fn names_read(k: &Crate, id: &str, e: &str, shown: usize) -> String {
         let file = k.rel(&f.file);
         for (a, ls) in at {
             let ls = ls.join(",");
-            if first_param(f).as_deref() == Some(a) {
+            if ls.split(',').next().and_then(|l| l.parse().ok()).is_some_and(|l| from_param(k, f, l, a)) {
                 let (vals, calls) = passed_in(k, &f.id, Some(&reach), full);
                 lines.push(format!("  - {file}:{ls} in {}: {a} = {}  ({calls} call{} of it)\n", f.id.trim_start_matches("crate::"), some(&vals, per), if calls == 1 { "" } else { "s" }));
             } else {
@@ -879,9 +905,9 @@ fn names_read(k: &Crate, id: &str, e: &str, shown: usize) -> String {
 /// The first argument of the call of `p` at `line` in `f`, as written: `("OUT_DIR")`. When it
 /// is `f`'s first parameter (`cargo_env_var_os(key)`), what `f`'s callers pass for it, through
 /// up to three such functions: `(key: "TARGET", "OUT_DIR", .. at 14 calls)`.
-fn arg_note(k: &Crate, f: &crate::model::Func, line: usize, p: &str) -> String {
+pub(crate) fn arg_note(k: &Crate, f: &crate::model::Func, line: usize, p: &str) -> String {
     let Some(a) = arg_at(f, line, p) else { return String::new() };
-    if first_param(f).as_deref() != Some(a.as_str()) {
+    if !from_param(k, f, line, &a) {
         return format!("({a})");
     }
     let (vals, calls) = passed_in(k, &f.id, None, false);

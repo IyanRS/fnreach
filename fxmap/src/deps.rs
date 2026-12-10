@@ -287,6 +287,8 @@ fn places(k: &crate::model::Crate) -> BTreeMap<String, Vec<(String, String, bool
         for (e, p, line, unsure, chain) in &f.ext_sites {
             let place = match chain.rsplit(" -> ").find(|h| h.contains(" at ")) {
                 Some(end) if !chain.is_empty() => end.to_string(),
+                // For `env`, the variable's name: `std::env::var(name: "HTTP_PROXY", ..)`.
+                _ if e == "env" => format!("{p}{} at {file}:{line}", crate::render::arg_note(k, f, *line, p)),
                 _ => format!("{p} at {file}:{line}"),
             };
             own.push((e.clone(), (*unsure, place.matches("(under ").count(), place)));
@@ -457,7 +459,7 @@ fn read_toml(p: &Path) -> Option<toml::Value> {
 }
 
 /// Bumped when what a summary holds or how it is made changes, so old cache files are not used.
-const SUMMARY_VERSION: &str = "31";
+const SUMMARY_VERSION: &str = "32";
 
 /// The `Extern` key, while a dependency is analyzed, of the crates it depends on (directly or
 /// not): the code its calls can reach.
