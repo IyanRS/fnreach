@@ -260,10 +260,12 @@ def validate_cargo(tid: str, worker: int = 0, log=print) -> dict:
     """F2P: tests of the touched modules that fail on parent + test patch (a build failure fails
     them all) and pass in both gold runs. P2P: the touched modules' other tests that pass before
     and in both gold runs. Full P2P: every test that passes the full gold run, minus F2P and
-    flaky ones. The second gold run covers only the touched modules: cargo's whole suite takes
-    about 40 minutes, and a test that fails in the first run is not in P2P anyway, so a second
-    full run would only find tests that pass once by luck. Dropped only for no F2P, an F2P or
-    P2P test that differs between the gold runs, or no offline build."""
+    flaky ones. One gold run covers only the touched modules: cargo's whole suite takes about 40
+    minutes, and a test that fails in the full run is not in P2P anyway, so a second full run
+    would only find tests that pass once by luck. The touched-modules run goes first, so a task
+    with no F2P test stops before the full run. A test that differs between the gold runs is
+    flaky: it is left out of F2P and P2P, and recorded (DESIGN.md, amendment of 2026-12-10).
+    Dropped only for no F2P test left, or no offline build."""
     d = TASKS / tid
     task = load_json(d / "task.json")
     target = TARGETS / f"target-cargo-{worker}"
@@ -287,29 +289,32 @@ def validate_cargo(tid: str, worker: int = 0, log=print) -> dict:
     log(f"  {tid}: before {len(before.results)} tests ({'built' if before.built else 'no build'}), "
         f"{before.seconds:.0f}s", flush=True)
     apply_patch(ws, (d / "gold.patch").read_text(encoding="utf-8"))
+    in_mods = lambda t: any(t.startswith(m) for m in mods)
     runs = []
-    for i, flt in enumerate([None, mods]):
+    for i, flt in enumerate([mods, None]):
         g = run_suite(ws, target, filters=flt, test_bin=CARGO_SUITE, timeout=4 * 3600)
         if not g.built:
             return _finish(d, task, "invalid", "gold state does not build", t0, log_tail=g.log_tail)
-        log(f"  {tid}: gold run {i + 1}{' (touched modules)' if flt else ''}: "
+        log(f"  {tid}: gold run {i + 1}{' (touched modules)' if flt else ' (full suite)'}: "
             f"{len(g.passed())}/{len(g.results)} passed, {g.seconds:.0f}s", flush=True)
         runs.append(g)
-    g1, g2 = runs
-    in_mods = lambda t: any(t.startswith(m) for m in mods)
+        if flt and not any(in_mods(t) and before.results.get(t) != "ok" for t in g.passed()):
+            task["n_f2p"] = 0
+            return _finish(d, task, "invalid", "no fail-to-pass test", t0)
+    g2, g1 = runs
     stable = {t for t in g1.passed() if not in_mods(t)} | (g1.passed() & g2.passed())
     flaky = sorted(t for t in g1.passed() ^ g2.passed() if in_mods(t))
     f2p = sorted(t for t in stable if in_mods(t) and before.results.get(t) != "ok")
     p2p = sorted(t for t in stable if in_mods(t) and before.results.get(t) == "ok")
     full = sorted(stable - set(f2p))
-    local_flaky = [t for t in flaky if in_mods(t)]
     save_json(d / "tests.json", {"filters": mods, "fail_to_pass": f2p, "pass_to_pass": p2p,
                                  "full_pass_to_pass": full, "flaky": flaky,
                                  "gold_failed": sorted(t for t, s in g1.results.items() if s == "FAILED"),
-                                 "seconds": {"before": round(before.seconds), "gold": [round(g.seconds) for g in runs]}})
+                                 "seconds": {"before": round(before.seconds), "gold_touched": round(g2.seconds),
+                                             "gold_full": round(g1.seconds)}})
     task["n_f2p"], task["n_p2p"], task["n_full_p2p"] = len(f2p), len(p2p), len(full)
-    if local_flaky:
-        return _finish(d, task, "invalid", f"flaky: {', '.join(local_flaky[:5])}", t0)
+    task["n_flaky"] = len(flaky)
+    left_out = f"{len(flaky)} flaky test(s) left out: {', '.join(flaky[:5])}" if flaky else ""
     if not f2p:
-        return _finish(d, task, "invalid", "no fail-to-pass test", t0)
-    return _finish(d, task, "valid", "", t0)
+        return _finish(d, task, "invalid", "no fail-to-pass test" + (f" ({left_out})" if flaky else ""), t0)
+    return _finish(d, task, "valid", left_out, t0)

@@ -453,6 +453,22 @@ are not: one may deref to a crate type). The check: 21 not answered right become
 nothing else changed. Against the index on cargo, std method calls wrongly linked to crate methods
 go from 1518 to 1484, and missed crate-method calls from 93 to 92.
 
+**Flaky tests during validation, 2026-12-10, after 3 of the 40 candidates were validated.** This
+changes a rule fixed in advance, after seeing results; it is listed here and in the results. Of
+the first 3 candidates, 1 was valid and 2 were dropped as flaky: 16927 (F2P 10) for one test,
+`install::install_target_foreign`, and 16807 (F2P 220) for 6. The validator already left those
+tests out of F2P and P2P, so the tasks were gradable; dropping them only cost tasks.
+- **New rule.** A test that differs between the two gold runs is flaky: it is left out of F2P
+  and P2P and recorded in `tests.json` and the task's `reason`. A candidate is dropped only if no
+  F2P test is left, or if it does not build offline. 16807 and 16927 are re-marked valid from
+  their saved test results; nothing was rerun.
+- **Order.** The touched-modules gold run now comes before the full one, so a candidate with no
+  F2P test stops before the 40-minute full run. The results are the same either way.
+- **Scheduling.** Candidates run in order of how many test modules they touch, fewest first, so
+  the large stabilization PRs (17298: 93 modules, 17354: 51) do not hold up the rest. No
+  candidate is removed for its size.
+- At about 1.3 hours a candidate, validating all 40 takes about two days.
+
 ### Fixed in advance
 
 - **Task pool.** `python -m bench.cargo_prs list --since 2026-06-01 --until 2026-12-07` on cargo
@@ -472,7 +488,9 @@ go from 1518 to 1484, and missed crate-method calls from 93 to 92.
     in both runs is in the full set. A test that passes in only one run is recorded as flaky and
     left out, but the task is not dropped for it.
   - A candidate is dropped only if it has no F2P test, if it is flaky (an F2P or P2P test that
-    gives different results in two gold runs), or if it does not build offline.
+    gives different results in two gold runs), or if it does not build offline. *Amended
+    2026-12-10 (above): flaky tests are left out, and the candidate is dropped only if no F2P
+    test is left.*
   - The validation log records every drop and its reason.
 - **Strata.** The *module span* of a candidate counts the top-level modules its non-test code
   changes. Paths are normalized first: `src/cargo/X/...` (cargo's older layout) counts as

@@ -23,5 +23,11 @@
   "stratum": "multi",
   "test_bin": "testsuite",
   "scip": "scip-cargo-f0001ff5a8/index.scip",
-  "status": "candidate"
+  "status": "valid",
+  "n_f2p": 10,
+  "n_p2p": 394,
+  "n_full_p2p": 3581,
+  "reason": "1 flaky test(s) left out: install::install_target_foreign (re-marked under the 2026-12-10 rule)",
+  "validate_seconds": 5319,
+  "n_flaky": 1
 }

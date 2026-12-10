@@ -187,8 +187,12 @@ class LocalModel:
                 text = e.read().decode(errors="replace")
                 if re.search(r"context|too long|exceed|n_ctx|overflow", text, re.I):
                     raise ContextLimit(text[:500]) from e
-                if e.code < 500 or attempt == 3:
+                # LM Studio reports a crashed engine as a 400; it restarts it, so try again.
+                crashed = "Engine protocol" in text or "Channel Error" in text
+                if (e.code < 500 and not crashed) or attempt == 3:
                     raise RuntimeError(f"local model server: HTTP {e.code}: {text[:500]}") from e
+                if crashed:
+                    time.sleep(30)
             except urllib.error.URLError:
                 if attempt == 3:
                     raise
