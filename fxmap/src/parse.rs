@@ -349,6 +349,15 @@ fn make_fn(
         syn::ReturnType::Type(_, t) => dty(t, &generics),
         syn::ReturnType::Default => None,
     };
+    // `&'a mut P` -> `P`: an impl for a type parameter, if `P` is one.
+    let self_param = self_ty.and_then(|t| {
+        let base = t.rsplit([' ', '&', '*']).next().unwrap_or(t);
+        let base = base.split('<').next().unwrap_or(base);
+        generics.get(base).map(|b| match b {
+            Some(DTy::Dyn { segs, .. }) => segs.last().cloned().unwrap_or_default(),
+            _ => String::new(),
+        })
+    });
     v.generics = generics;
     v.visit_block(block);
     // The body of an `unsafe fn` is an unsafe context: its FFI calls and raw pointer reads
@@ -374,6 +383,7 @@ fn make_fn(
         self_ty: self_ty.map(String::from),
         trait_impl: trait_impl.map(String::from),
         trait_default: false,
+        self_param,
         is_pub,
         is_method: sig.receiver().is_some(),
         sig_norm: sig.to_token_stream().to_string(),
@@ -460,6 +470,7 @@ impl Func {
             self_ty: None,
             trait_impl: None,
             trait_default: false,
+            self_param: None,
             is_pub: false,
             is_method: false,
             sig_norm: String::new(),
@@ -1159,9 +1170,11 @@ impl<'ast> Visit<'ast> for BodyVisitor {
             self.body.recv_rtys.insert((at_for.line, at_for.column), t);
         }
         if let Some(h) = recv_head(&e.expr) {
-            self.body.recv_heads.insert((at_for.line, at_for.column), h);
+            self.body.recv_heads.insert((at_for.line, at_for.column), h.clone());
+            self.body.recv_heads.insert((at_in.line, at_in.column), h);
             if is_place(&e.expr) {
                 self.body.recv_direct.insert((at_for.line, at_for.column));
+                self.body.recv_direct.insert((at_in.line, at_in.column));
             }
         }
         if let Some(c) = inner_call(&e.expr) {

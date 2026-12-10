@@ -166,6 +166,9 @@ pub struct Func {
     pub trait_impl: Option<String>,
     /// A provided (default) method of the trait named in `self_ty`.
     pub trait_default: bool,
+    /// Set when the impl's self type is one of its type parameters (`impl<P: Visitor> Visitor
+    /// for &mut P`): the name of that parameter's first trait bound ("" if it has none).
+    pub self_param: Option<String>,
     pub is_pub: bool,
     pub is_method: bool,
     /// Signature as a token string: whitespace- and comment-insensitive.

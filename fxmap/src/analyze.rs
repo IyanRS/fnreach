@@ -497,6 +497,16 @@ const STORING_METHODS: &[&str] =
     &["push", "push_back", "push_front", "insert", "or_insert", "set", "replace", "get_or_insert", "extend"];
 
 /// `crate::a::Work<T>` -> `Work`.
+/// The name of the type an impl is for: `&'a mut Vec<T>` -> `Vec`; slices and arrays are
+/// `Vec`s, as in `DTy`.
+fn impl_base(st: &str) -> &str {
+    let t = st.rsplit([' ', '&', '*']).next().unwrap_or(st);
+    if t.starts_with('[') {
+        return "Vec";
+    }
+    short_ty(t)
+}
+
 fn short_ty(p: &str) -> &str {
     last_seg(p.split('<').next().unwrap_or(p).trim())
 }
@@ -808,12 +818,31 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                     let tr = if m == "next" { "Iterator" } else { "IntoIterator" };
                     impls_of.get(tr).into_iter().flatten().filter(|t| last_seg(&k.fns[*t].name) == m).cloned().collect()
                 };
+                // Without an index, the same by method names: a loop over `v.iter().rev()` or
+                // `text.lines()` walks a std iterator, unless this crate has a method of the
+                // source's name (its own `fn iter`), whose result may be one of its iterators.
+                let origin_by_name = |from: (usize, usize)| -> Option<Vec<String>> {
+                    let mut from = from;
+                    for _ in 0..8 {
+                        let (m, l, c) = f.recv_call.get(&from)?;
+                        if STD_ITER_ADAPTERS.contains(&m.as_str()) {
+                            from = (*l, *c);
+                        } else if STD_ITER_SOURCES.contains(&m.as_str()) {
+                            return Some(guess.by_name.get(m.as_str()).cloned().unwrap_or_default());
+                        } else {
+                            // `self.parents().take_while(..)`: what this crate's methods of
+                            // that name return.
+                            return guess.by_name.get(m.as_str()).filter(|v| !v.is_empty() && v.len() <= 40).cloned();
+                        }
+                    }
+                    None
+                };
                 // What an iterator a call at `from` works on comes from, following std adapters
                 // (`.map(..).collect()`) back to the call they start from: `Some(fns)` for this
                 // crate's functions, `Some([])` for a std collection's own iterator, `None` if
                 // not known.
                 let origin = |from: (usize, usize)| -> Option<Vec<String>> {
-                    let (x, file) = covered?;
+                    let Some((x, file)) = covered else { return origin_by_name(from) };
                     let mut from = from;
                     for _ in 0..8 {
                         let (m, l, c) = f.recv_call.get(&from)?;
@@ -845,6 +874,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                 let named_only = |impls: &mut Vec<String>, gs: &[String]| {
                     let mut named: BTreeSet<String> = f.refs.iter().flat_map(|(s, _, _)| s.iter().cloned()).collect();
                     named.extend(f.structs.iter().cloned());
+                    named.extend(type_words(&f.display).into_iter().map(String::from));
                     for g in gs {
                         let g = &k.fns[g];
                         named.extend(g.refs.iter().flat_map(|(s, _, _)| s.iter().cloned()));
@@ -867,11 +897,36 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                     // collection does nothing; on anything else, possibly this crate's
                     // iterators (see `NO_ASSUMES`).
                     if f.implicit.contains(&(*line, *col)) {
+                        // A loop over a local variable, a parameter or a constant.
+                        let local = f.recv_direct.contains(&(*line, *col)) && f.recv_heads.get(&(*line, *col)).is_some_and(|(h, _, _)| h != "self");
                         let loop_impls = |m: &str| {
                             let mut impls = iter_impls(m);
                             match origin((*line, *col)) {
                                 Some(gs) if gs.is_empty() => impls.clear(),
                                 Some(gs) => named_only(&mut impls, &gs),
+                                // Its value was made in this function or passed to it: one of this
+                                // crate's iterators only if the function names that type, or a
+                                // method it may call does (unless too many could be the one called).
+                                None if local => {
+                                    let mut gs: Vec<String> = vec![];
+                                    let mut wide = false;
+                                    for (mm, ..) in f.method_calls.iter().filter(|(mm, ..)| mm != "next" && mm != "into_iter") {
+                                        match guess.by_name.get(mm.as_str()) {
+                                            Some(v) if v.len() > 40 => wide = true,
+                                            Some(v) => gs.extend(v.iter().cloned()),
+                                            None => {}
+                                        }
+                                    }
+                                    for (segs, _, _) in &f.refs {
+                                        let p = guess.r.resolve(&f.module, f.self_ty.as_deref(), segs);
+                                        if k.fns.contains_key(&p) {
+                                            gs.push(p);
+                                        }
+                                    }
+                                    if !wide {
+                                        named_only(&mut impls, &gs);
+                                    }
+                                }
                                 None => {}
                             }
                             impls
@@ -1894,7 +1949,30 @@ const STD_BUILDERS: &[(&str, &[&str])] = &[
     ("std::thread::Builder", &["name", "stack_size"]),
 ];
 /// Std functions that return a type other than their own: `File::options()`.
-const STD_RETURNS: &[(&str, &str)] = &[("std::fs::File::options", "std::fs::OpenOptions")];
+/// (Through its `Result` or `Option`, if it returns one.)
+const STD_RETURNS: &[(&str, &str)] = &[
+    ("std::fs::File::options", "std::fs::OpenOptions"),
+    ("std::fs::read_dir", "std::fs::ReadDir"),
+    ("std::fs::metadata", "std::fs::Metadata"),
+    ("std::fs::symlink_metadata", "std::fs::Metadata"),
+    ("std::fs::canonicalize", "std::path::PathBuf"),
+    ("std::fs::read_link", "std::path::PathBuf"),
+    ("std::fs::read_to_string", "std::string::String"),
+    ("std::env::current_dir", "std::path::PathBuf"),
+    ("std::env::current_exe", "std::path::PathBuf"),
+    ("std::env::temp_dir", "std::path::PathBuf"),
+    ("std::env::var", "std::string::String"),
+    ("std::env::var_os", "std::ffi::OsString"),
+    ("std::env::args", "std::env::Args"),
+    ("std::env::args_os", "std::env::ArgsOs"),
+    ("std::env::vars", "std::env::Vars"),
+    ("std::env::vars_os", "std::env::VarsOs"),
+    ("std::io::stdin", "std::io::Stdin"),
+    ("std::io::stdout", "std::io::Stdout"),
+    ("std::io::stderr", "std::io::Stderr"),
+    ("std::thread::spawn", "std::thread::JoinHandle"),
+    ("std::thread::current", "std::thread::Thread"),
+];
 /// The path a tuple type has here (its parts are its arguments).
 const TUPLE: &str = "(..)";
 /// Types named without a path (the prelude): outside the crate.
@@ -1913,6 +1991,17 @@ const ITER_TRAITS: &[&str] = &["Iterator", "IntoIterator", "DoubleEndedIterator"
 const ITER_KEEP: &[&str] = &[
     "iter", "into_iter", "iter_mut", "filter", "rev", "skip", "take", "chain", "peekable", "cloned", "copied", "inspect",
     "by_ref", "step_by", "fuse", "skip_while", "take_while", "sorted", "dedup", "unique",
+];
+/// `Iterator`'s adapters that walk only the iterator they are called on.
+const STD_ITER_ADAPTERS: &[&str] = &[
+    "rev", "enumerate", "skip", "take", "step_by", "peekable", "cloned", "copied", "filter", "map", "filter_map",
+    "inspect", "take_while", "skip_while", "map_while", "fuse", "by_ref", "scan",
+];
+/// Methods of std's collections, strings and paths that start an iterator over them.
+const STD_ITER_SOURCES: &[&str] = &[
+    "iter", "iter_mut", "chars", "bytes", "char_indices", "lines", "keys", "values", "values_mut", "into_keys",
+    "into_values", "drain", "windows", "chunks", "chunks_exact", "split_whitespace", "split_terminator", "splitn",
+    "rsplit", "match_indices", "components", "ancestors",
 ];
 /// Iterator methods that give one element (as an `Option`).
 const ITER_ONE: &[&str] = &["next", "last", "nth", "min", "max", "find", "peek", "next_back", "min_by_key", "max_by_key", "min_by", "max_by"];
@@ -1947,6 +2036,10 @@ struct Guess<'a> {
     roots: BTreeSet<String>,
     /// Names of the crate's own types.
     types: BTreeSet<String>,
+    /// Names of the crate's own traits.
+    traits: BTreeSet<String>,
+    /// (trait, type) of the crate's trait impls, by their last names.
+    trait_impls: HashSet<(String, String)>,
     /// (dependency, method name) -> the summarized paths of its methods of that name.
     ext_methods: HashMap<(String, String), Vec<String>>,
     /// Dependency methods that return their own type (see `deps::into_iter_next`).
@@ -2004,6 +2097,13 @@ impl<'a> Guess<'a> {
             }
         }
         let types = k.modules.values().flat_map(|m| m.types.iter().map(|t| t.name.clone())).collect();
+        let traits = k.modules.values().flat_map(|m| m.types.iter().filter(|t| t.kind == "trait").map(|t| t.name.clone())).collect();
+        let trait_impls: HashSet<(String, String)> = k
+            .fns
+            .values()
+            .filter(|f| f.self_param.is_none())
+            .filter_map(|f| Some((short_ty(f.trait_impl.as_deref()?).to_string(), impl_base(f.self_ty.as_deref()?).to_string())))
+            .collect();
         let mut ext_methods: HashMap<(String, String), Vec<String>> = HashMap::new();
         for p in ext.keys().filter(|p| !p.contains(' ')) {
             let segs: Vec<&str> = p.split("::").collect();
@@ -2025,6 +2125,8 @@ impl<'a> Guess<'a> {
             derefs,
             roots,
             types,
+            traits,
+            trait_impls,
             ext_methods,
             self_ret,
             aliases,
@@ -2206,6 +2308,10 @@ impl<'a> Guess<'a> {
         }
         match bt {
             Ty::Iter(t) => Some(*t),
+            // `for entry in fs::read_dir(dir)?`: each is an `io::Result<DirEntry>`.
+            Ty::P { ref path, .. } if path == "std::fs::ReadDir" => {
+                Ty::wrap("Result", Some(Ty::P { path: "std::fs::DirEntry".into(), args: vec![] }))
+            }
             Ty::P { ref path, .. } if path.starts_with("crate::") => {
                 let short = last_seg(path).to_string();
                 let ts = |m: &str| self.by_type.get(&(short.clone(), m.to_string())).cloned().unwrap_or_default();
@@ -2313,7 +2419,29 @@ impl<'a> Guess<'a> {
             .filter(|id| {
                 let g = &self.k.fns[*id];
                 let st = g.self_ty.as_deref().unwrap_or("");
-                (g.trait_impl.is_some() && !self.types.contains(st)) || g.trait_default || Some(st) == short
+                if g.trait_default || Some(st) == short {
+                    return true;
+                }
+                if g.trait_impl.is_none() || self.types.contains(st) {
+                    return false;
+                }
+                // The value's type is known by name: of the impls for types from outside the
+                // crate, its own and those for every type.
+                let Some(short) = short else {
+                    // Some type of a dependency: an impl for every `P: Visitor` is its only if
+                    // `Visitor`, a trait of this crate, is implemented for a type from outside.
+                    return g.self_param.as_ref().is_none_or(|b| {
+                        !self.traits.contains(b) || self.trait_impls.iter().any(|(t, ty)| t == b && !self.types.contains(ty))
+                    });
+                };
+                match &g.self_param {
+                    // `impl Ext for Repository` is not a method of a `GlobSetBuilder`.
+                    None => impl_base(st) == short,
+                    // `impl<P: Visitor> Visitor for &mut P`: of this type only if it is a
+                    // `Visitor`, and a trait of this crate is implemented for an outside type
+                    // only in this crate.
+                    Some(b) => !self.traits.contains(b) || self.trait_impls.contains(&(b.clone(), short.to_string())),
+                }
             })
             .cloned()
             .collect()
