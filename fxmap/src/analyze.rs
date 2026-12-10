@@ -67,6 +67,82 @@ pub(crate) const RULES: &[(&str, &str)] = &[
     ("std::os::unix::fs::symlink", "fs.write"),
     ("std::os::windows::fs::symlink_file", "fs.write"),
     ("std::os::windows::fs::symlink_dir", "fs.write"),
+    // The C library's calls by name (what `std` itself calls): a crate that calls them directly.
+    ("libc::chown", "fs.write"),
+    ("libc::fchown", "fs.write"),
+    ("libc::lchown", "fs.write"),
+    ("libc::fchownat", "fs.write"),
+    ("libc::chmod", "fs.write"),
+    ("libc::fchmod", "fs.write"),
+    ("libc::fchmodat", "fs.write"),
+    ("libc::unlink", "fs.write"),
+    ("libc::unlinkat", "fs.write"),
+    ("libc::rename", "fs.write"),
+    ("libc::renameat", "fs.write"),
+    ("libc::renameat2", "fs.write"),
+    ("libc::mkdir", "fs.write"),
+    ("libc::mkdirat", "fs.write"),
+    ("libc::rmdir", "fs.write"),
+    ("libc::symlink", "fs.write"),
+    ("libc::symlinkat", "fs.write"),
+    ("libc::link", "fs.write"),
+    ("libc::linkat", "fs.write"),
+    ("libc::utimes", "fs.write"),
+    ("libc::futimes", "fs.write"),
+    ("libc::lutimes", "fs.write"),
+    ("libc::utimensat", "fs.write"),
+    ("libc::futimens", "fs.write"),
+    ("libc::truncate", "fs.write"),
+    ("libc::ftruncate", "fs.write"),
+    ("libc::setxattr", "fs.write"),
+    ("libc::lsetxattr", "fs.write"),
+    ("libc::fsetxattr", "fs.write"),
+    ("libc::removexattr", "fs.write"),
+    ("libc::lremovexattr", "fs.write"),
+    ("libc::fremovexattr", "fs.write"),
+    ("libc::creat", "fs.write"),
+    ("libc::mknod", "fs.write"),
+    ("libc::mknodat", "fs.write"),
+    ("libc::mkfifo", "fs.write"),
+    ("libc::stat", "fs.read"),
+    ("libc::lstat", "fs.read"),
+    ("libc::fstat", "fs.read"),
+    ("libc::fstatat", "fs.read"),
+    ("libc::readlink", "fs.read"),
+    ("libc::readlinkat", "fs.read"),
+    ("libc::access", "fs.read"),
+    ("libc::faccessat", "fs.read"),
+    ("libc::opendir", "fs.read"),
+    ("libc::readdir", "fs.read"),
+    ("libc::realpath", "fs.read"),
+    ("libc::getxattr", "fs.read"),
+    ("libc::lgetxattr", "fs.read"),
+    ("libc::fgetxattr", "fs.read"),
+    ("libc::listxattr", "fs.read"),
+    ("libc::llistxattr", "fs.read"),
+    ("libc::flistxattr", "fs.read"),
+    ("libc::fork", "process"),
+    ("libc::vfork", "process"),
+    ("libc::execv", "process"),
+    ("libc::execve", "process"),
+    ("libc::execvp", "process"),
+    ("libc::execvpe", "process"),
+    ("libc::posix_spawn", "process"),
+    ("libc::posix_spawnp", "process"),
+    ("libc::system", "process"),
+    ("libc::kill", "process"),
+    ("libc::getenv", "env"),
+    ("libc::setenv", "env"),
+    ("libc::unsetenv", "env"),
+    ("libc::putenv", "env"),
+    ("libc::socket", "net"),
+    ("libc::connect", "net"),
+    ("libc::bind", "net"),
+    ("libc::listen", "net"),
+    ("libc::accept", "net"),
+    ("libc::sendto", "net"),
+    ("libc::recvfrom", "net"),
+    ("libc::getaddrinfo", "net"),
     // Values in memory: building or reading one touches no file.
     ("std::fs::FileTimes", ""),
     ("std::fs::Metadata", ""),
@@ -582,6 +658,8 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                         site(targets, *line, *col, &mut srcs, How::Exact);
                     } else if let Some(fx) = external(&p, rules, *line, &mut effects, false) {
                         srcs.push((guard(*line, *col), Src::Fx(fx)));
+                    } else if let Some(h) = missing(&p, ext, *line) {
+                        holes.push(h);
                     }
                 }
                 // This crate's `Iterator::next` (or `IntoIterator::into_iter`) implementations.
@@ -1481,7 +1559,22 @@ fn unsummarized(x: &Exact, sym: scip::Sym, ext: &Extern, line: usize) -> Option<
     if root == "std" || x.own.contains(root) || ext.contains_key(&format!("crate {root}")) || crate::deps::skipped(root) {
         return None;
     }
+    if let Some(h) = missing(&p, ext, line) {
+        return Some(h);
+    }
     Some(Hole { line, what: format!("`{p}`, in `{root}`, which fxmap has no summary of"), name: None, fx: BTreeSet::new(), via: vec![] })
+}
+
+/// A call into a dependency whose source is not on this machine: a hole.
+fn missing(p: &str, ext: &Extern, line: usize) -> Option<Hole> {
+    let root = p.split("::").next()?;
+    ext.contains_key(&format!("missing {root}")).then(|| Hole {
+        line,
+        what: format!("`{p}`, in `{root}`, a dependency whose source is not on this machine (not downloaded: for another platform?)"),
+        name: None,
+        fx: BTreeSet::new(),
+        via: vec![],
+    })
 }
 
 /// Can `callee` have `effect` when called with these literal `bool` arguments? Not if every
@@ -1997,7 +2090,7 @@ impl<'a> Guess<'a> {
                 && matches!(
                     m,
                     "as_ref" | "as_mut" | "as_deref" | "as_deref_mut" | "cloned" | "copied" | "take" | "ok" | "ok_or"
-                        | "ok_or_else" | "context" | "with_context" | "map_err"
+                        | "ok_or_else" | "context" | "with_context" | "map_err" | "or_else" | "or"
                 )
             {
                 return Some(bt.clone());

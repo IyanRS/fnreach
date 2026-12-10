@@ -793,6 +793,8 @@ struct ClosureBody {
 struct BodyVisitor {
     /// Local variables and parameters in scope -> what is known of their type (None: nothing).
     env: BTreeMap<String, Option<RTy>>,
+    /// `fn`s declared inside the body, with what they return.
+    local_fns: BTreeMap<String, Option<DTy>>,
     generics: Generics,
     /// The body being visited: the function's, or the innermost closure's.
     body: Body,
@@ -934,7 +936,10 @@ impl BodyVisitor {
             Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => self.rty(&u.expr),
             Expr::Try(t) => Some(RTy::Unwrap(Box::new(self.rty(&t.expr)?))),
             Expr::Call(c) => match &*c.func {
-                Expr::Path(p) if p.qself.is_none() => Some(RTy::Ret(path_segs(&p.path))),
+                Expr::Path(p) if p.qself.is_none() => match p.path.get_ident().and_then(|i| self.local_fns.get(&i.to_string())) {
+                    Some(ret) => ret.clone().map(RTy::Decl),
+                    None => Some(RTy::Ret(path_segs(&p.path))),
+                },
                 _ => None,
             },
             Expr::MethodCall(m) => {
@@ -1004,7 +1009,35 @@ impl<'ast> Visit<'ast> for BodyVisitor {
     // pattern in a `match`, `for`, closure) hides an outer one of the same name.
     fn visit_block(&mut self, b: &'ast syn::Block) {
         let saved = self.env.clone();
+        // A `fn` declared in the block is callable anywhere in it (`fn open(..) -> io::Result<File>`).
+        let saved_fns = self.local_fns.clone();
+        for s in &b.stmts {
+            if let syn::Stmt::Item(syn::Item::Fn(f)) = s {
+                let ret = match &f.sig.output {
+                    syn::ReturnType::Type(_, t) => dty(t, &self.generics),
+                    syn::ReturnType::Default => None,
+                };
+                self.local_fns.insert(f.sig.ident.to_string(), ret);
+            }
+        }
         visit::visit_block(self, b);
+        self.env = saved;
+        self.local_fns = saved_fns;
+    }
+
+    // A `fn` inside a body is read as part of it: its parameters are typed from its signature,
+    // and none of the body's variables are in scope.
+    fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+        let saved = std::mem::take(&mut self.env);
+        for a in &f.sig.inputs {
+            if let syn::FnArg::Typed(pt) = a {
+                if let syn::Pat::Ident(pi) = &*pt.pat {
+                    self.env.insert(pi.ident.to_string(), dty(&pt.ty, &self.generics).map(RTy::Decl));
+                }
+            }
+        }
+        // The body only: a parameter's pattern would read as an untyped binding.
+        self.visit_block(&f.block);
         self.env = saved;
     }
 

@@ -190,6 +190,14 @@ have ideas worth taking.
    - Constant arguments that rule a branch out (`TrackRenames::Disabled`), and `cfg` branches
      for other targets, could prune holes and effects.
 
+   tar 0.4.46 with no index (`Archive::unpack`: can an archive write outside the destination?),
+   Sonnet: plain 89.4k tokens, 10 calls; fxmap 88.7k, 12. fxmap's `--effect fs.write` was the
+   checklist of write sites, but it missed `File::set_permissions` and `set_len` in `fn`s nested
+   in a body (parameters untyped), `libc::fchown`/`lchown` and `xattr::set` (a dependency not
+   downloaded on Windows). Fixed: nested `fn`s are typed, `libc` calls have rules, and a call
+   into a crate that is not on the machine is an unknown. Left: `io::copy(&mut r, &mut file)`
+   writes the file; which checks come before each write (`validate_inside_dst`).
+
 ## What the literature agrees with
 
 - Agents ignore tools they have: in CodeCompass (arXiv 2602.20048) the graph tool was used in

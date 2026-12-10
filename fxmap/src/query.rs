@@ -157,7 +157,9 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
             let mut by: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
             for f in k.fns.values() {
                 let direct = f.direct.iter().map(|(_, p, l)| (p, *l));
-                for (p, l) in f.ext_sites.iter().map(|(_, p, l, _, _)| (p, *l)).chain(direct) {
+                // A call fxmap cannot see into (a dependency not on this machine) is a hole: "`p`, in ..".
+                let holes = f.holes.iter().filter_map(|h| Some((h.what.strip_prefix('`')?.split('`').next()?, h.line)));
+                for (p, l) in f.ext_sites.iter().map(|(_, p, l, _, _)| (p.as_str(), *l)).chain(direct.map(|(p, l)| (p.as_str(), l))).chain(holes) {
                     if p == want || p.ends_with(&format!("::{want}")) {
                         by.entry(f.id.as_str()).or_default().insert(l);
                     }

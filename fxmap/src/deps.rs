@@ -561,6 +561,9 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
             continue;
         }
         let Some(dir) = srcs.iter().map(|s| s.join(format!("{}-{}", p.name, p.version))).find(|d| d.join("Cargo.toml").exists()) else {
+            // Not downloaded (a dependency for another platform, such as `xattr` on Windows):
+            // a call into it is an unknown, not nothing.
+            ext.insert(format!("missing {}", p.name.replace('-', "_")), vec![]);
             continue;
         };
         names.insert(i, lib_name(&dir).unwrap_or_else(|| p.name.replace('-', "_")));
