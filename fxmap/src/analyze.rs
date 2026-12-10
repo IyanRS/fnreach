@@ -133,6 +133,13 @@ pub(crate) const RULES: &[(&str, &str)] = &[
     ("libc::system", "process"),
     ("libc::kill", "process"),
     ("libc::getenv", "env"),
+    // OS settings read like the environment: the Windows registry, macOS SystemConfiguration.
+    ("windows_registry", "env"),
+    ("winreg", "env"),
+    ("system_configuration::dynamic_store", "env"),
+    ("system_configuration::preferences", "env"),
+    ("windows_sys::Win32::System::Registry", "env"),
+    ("windows::Win32::System::Registry", "env"),
     ("libc::setenv", "env"),
     ("libc::unsetenv", "env"),
     ("libc::putenv", "env"),

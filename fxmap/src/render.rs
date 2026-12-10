@@ -583,7 +583,7 @@ fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, Strin
     if !names.contains(e) {
         let list: Vec<&str> = names.into_iter().collect();
         return Err(format!(
-            "no effect `{e}`; fxmap's effects are: {} (deleting, renaming and permission changes are fs.write; `fs` is a file system call that is neither a read nor a write)",
+            "no effect `{e}`; fxmap's effects are: {} (deleting, renaming and permission changes are fs.write; `fs` is a file system call that is neither a read nor a write; `env` includes OS settings read like it, the Windows registry and macOS SystemConfiguration)",
             list.join(", ")
         ));
     }
