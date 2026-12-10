@@ -1,0 +1,7 @@
+diff --git a/answer.json b/answer.json
+new file mode 100644
+index 0000000..22e6ce1
+--- /dev/null
++++ b/answer.json
+@@ -0,0 +1 @@
++{"util::command_prelude::get_target_tuples_with_all": true, "context::GlobalContext::acquire_package_cache_lock": true, "workspace::package::PackageSet::get_one": true, "sources::registry::index::RegistryIndex::query_inner": true, "context::GlobalContext::assert_package_cache_locked": false, "ops::cargo_install::Transaction::success": true, "compiler::shared_storage::is_same_filesystem": false, "sources::registry::http_remote::HttpRegistry::config_from_filesystem": true}

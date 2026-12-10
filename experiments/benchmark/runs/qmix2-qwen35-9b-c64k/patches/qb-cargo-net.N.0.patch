@@ -1,0 +1,16 @@
+diff --git a/src/output.json b/src/output.json
+new file mode 100644
+index 0000000..d411695
+--- /dev/null
++++ b/src/output.json
+@@ -0,0 +1,10 @@
++{
++  "sources::git::utils::GitDatabase::copy_to": true,
++  "sources::git::source::GitSource::download": false,
++  "compiler::future_incompat::save_and_display_report": false,
++  "sources::replaced::ReplacedSource::query": true,
++  "util::network::http::http_handle": true,
++  "sources::registry::RegistrySource::remote": true,
++  "sources::registry::git_remote::GitRegistry::config": false,
++  "context::GlobalContext::http": true
++}

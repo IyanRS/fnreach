@@ -1,0 +1,56 @@
+diff --git a/lod.toml b/lod.toml
+new file mode 100644
+index 0000000..03937e8
+--- /dev/null
++++ b/lod.toml
+@@ -0,0 +1,25 @@
++# Effect rules for cargo at 3839da7 (lod reads the [effects] table; longest path prefix wins).
++# lod does not look inside other crates, so calls into cargo's helper crates and its network
++# libraries are named here. Paths are where rust-analyzer's index says the items are defined.
++[effects]
++# cargo-util: these ProcessBuilder methods start the process (the builder methods don't).
++"cargo_util::process_builder::ProcessBuilder::exec" = "process"
++"cargo_util::process_builder::ProcessBuilder::exec_replace" = "process"
++"cargo_util::process_builder::ProcessBuilder::exec_with_output" = "process"
++"cargo_util::process_builder::ProcessBuilder::exec_with_streaming" = "process"
++"cargo_util::process_builder::ProcessBuilder::output" = "process"
++"cargo_util::process_builder::ProcessBuilder::status" = "process"
++# Network: the calls that transfer data.
++"curl::easy::handle::Easy::perform" = "net"
++"curl::easy::handler::Easy2::perform" = "net"
++"curl::multi::Multi::perform" = "net"
++"git2::remote::Remote::fetch" = "net"
++"gix::remote::connect::Remote::connect" = "net"
++"gix::remote::connection::fetch::receive_pack::Prepare::receive" = "net"
++"crates_io::Registry::publish" = "net"
++"crates_io::Registry::search" = "net"
++"crates_io::Registry::add_owners" = "net"
++"crates_io::Registry::remove_owners" = "net"
++"crates_io::Registry::list_owners" = "net"
++"crates_io::Registry::yank" = "net"
++"crates_io::Registry::unyank" = "net"
+diff --git a/src/context/target.rs b/src/context/target.rs
+index 1b621cf..87ab73b 100644
+--- a/src/context/target.rs
++++ b/src/context/target.rs
+@@ -114,8 +114,19 @@ pub(super) fn load_host_tuple(gctx: &GlobalContext, tuple: &str) -> CargoResult<
+ 
+ /// Loads a single `[target]` table for the given tuple.
+ pub(super) fn load_target_tuple(gctx: &GlobalContext, tuple: &str) -> CargoResult<TargetConfig> {
+-    let cfg = load_config_table(gctx, &["target", tuple])?;
++    // Check if the unquoted config has target-specific fields. If so, use it directly.
++    let (cfg, is_empty) = match cfg {
++        TargetConfig { runner: r, rustflags: f, rustdocflags: d, linker: l, .. } => {
++            let mut count = 0;
++            if !r.is_none() { count += 1; }
++            if !f.is_none() { count += 1; }
++            if !d.is_none() { count += 1; }
++            if !l.is_none() { count += 1; }
++            (cfg, count == 0)
++        }
++    };
+ 
++    // Only fall back to dotted version if unquoted is empty and tuple contains "."
+     if tuple.contains(".")
+         && gctx
+             .get::<Option<toml::Table>>(&["target", tuple])?

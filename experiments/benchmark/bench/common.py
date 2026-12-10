@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -158,6 +159,17 @@ def make_workspace(commit: str, dest: Path, repo: str = "just") -> Path:
     data = sh(["git", "archive", "--format=tar", commit], cwd=REPO.parent / repo).stdout
     with tarfile.open(fileobj=io.BytesIO(data)) as t:
         t.extractall(dest, filter="data")
+    # `git archive` gives every file its commit's date. Cargo decides what to rebuild by mtime,
+    # and a worker's target dir is shared across tasks, so an older commit's sources would look
+    # older than what another task built there and be skipped: a stale build script or crate.
+    # Files dated now are newer than every earlier build.
+    now = time.time()
+    for root, _, files in os.walk(dest):
+        for f in files:
+            try:
+                os.utime(os.path.join(root, f), (now, now))
+            except OSError:   # a dangling symlink
+                pass
     if RUN_AS and not WIN_AGENT:   # the "data" filter drops group write; the agent's group needs it
         sh(["chmod", "-R", "g+rwX", str(dest)])
     for a in (["init", "-q"], ["add", "-A"],

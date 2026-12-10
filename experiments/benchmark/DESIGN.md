@@ -469,6 +469,21 @@ tests out of F2P and P2P, so the tasks were gradable; dropping them only cost ta
   candidate is removed for its size.
 - At about 1.3 hours a candidate, validating all 40 takes about two days.
 
+**Stale builds during validation, 2026-12-10, after 8 of the 40 candidates were run.** A fix to
+the harness, not to a rule. `make_workspace` extracts each commit with `git archive`, which
+dates every file at the commit's time, and a worker's cargo target dir is shared across
+candidates. Cargo rebuilds a local crate only when a source is newer than its last build, so a
+candidate's sources could be skipped in favour of what an earlier candidate built there. It
+showed in 17204 and 17220, "parent does not build": cargo's build script that ran was one
+compiled for a later commit, reading `etc/man` where the parent has `src/etc/man`. A "before"
+run could likewise have tested another commit's library; gold runs rebuild the crates the patch
+touches, but not the workspace's other crates.
+- **Fix.** Every extracted file is dated at extraction time, so it is newer than any earlier
+  build. Agent runs use the same function and get the fix too.
+- **Rerun.** Validation restarted with 17204 and 17220, then the candidates not yet run, then the
+  6 already marked valid (16632, 16807, 16927, 17071, 17135, 17208), whose results are
+  replaced by the rerun's.
+
 ### Fixed in advance
 
 - **Task pool.** `python -m bench.cargo_prs list --since 2026-06-01 --until 2026-12-07` on cargo
