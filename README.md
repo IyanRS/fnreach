@@ -47,9 +47,12 @@ fxmap). The full method and every run are in
 
 | Model | Without fxmap | With fxmap |
 |---|---|---|
-| Qwen 3.5 9B (local, 64k context) | 0.33 of items right, 45 turns a run | **0.96** right, 4 turns |
+| Qwen 3.5 9B, uncensored fine-tune (local, 64k context)¹ | 0.33 of items right, 45 turns a run | **0.96** right, 4 turns |
 | Claude Haiku 5.5 | 5 of 6 runs all right, $0.71 in total | 6 of 6, **$0.05** (13x cheaper) |
 | Claude Sonnet 5.5 | 6/6, 29 turns, $0.27 a run | 6/6, 4 turns, $0.064 a run |
+
+¹ A community fine-tune of Qwen 3.5 9B (`Qwen3.5-9B-Uncensored-HauhauCS-Aggressive`, Q4_K_M), not
+Qwen's own release. 9B runs from 2026-12-10 on use the official `qwen/qwen3.5-9b` (Q4_K_M).
 
 The first two rows have fxmap built into read and grep, plus one paragraph on when to trust it
 (arm T). The Sonnet row is an earlier run with fxmap as separate tools.

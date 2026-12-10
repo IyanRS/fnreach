@@ -54,7 +54,7 @@
 > accepting a unique tail of a path).
 >
 > **Small models, 2026-12-09.** `runs/qmix-qwen35-9b-c64k` (Qwen 3.5 9B in LM Studio, 64k
-> context) and `runs/qmix-haiku55` (Haiku 5.5): 3 cargo question tasks (`q-cargo-process`,
+> context; an uncensored community fine-tune, see below) and `runs/qmix-haiku55` (Haiku 5.5): 3 cargo question tasks (`q-cargo-process`,
 > `qb-cargo-net`, `qb2-cargo-fswrite`), 2 samples, arms A, L (fxmap inside read and grep), T (L
 > plus a paragraph on when to trust fxmap) and T2 (T with other words for uncertain answers).
 > 9B, mean share of items right: A 0.33 (45 turns a run), L 0.60 (25), T 0.96 (4), T2 0.96 (25).
@@ -139,10 +139,15 @@ Studio:
 
 ```
 lms server start
-lms load qwen3.5-uncensored --context-length 32768 --identifier qwen3.5-9b -y
+lms get qwen/qwen3.5-9b@q4_k_m --gguf -y
+lms load qwen/qwen3.5-9b --context-length 65536 --identifier qwen3.5-9b -y
 python -m bench run --out q-local --model local:qwen3.5-9b --arms A,B --ids q-cargo-net --samples 3
 ```
 
+- **Which 9B.** Until 2026-12-10 the model loaded as `qwen3.5-9b` was a community fine-tune,
+  `Qwen3.5-9B-Uncensored-HauhauCS-Aggressive` (Q4_K_M): every `runs/*-qwen35-9b-*` folder up to
+  `loc-qwen35-9b-c64k`. From then on it is Qwen's own `qwen/qwen3.5-9b` (Q4_K_M, with its vision
+  part, about 10 GB at a 64k context on an 8 GB GPU), in folders named `*-qwen35-9b-official-*`.
 - **Tokens and cost.** Tokens are counted from the server's `usage`, and the cost is 0.
   `context_tokens` in each result is the loaded context length, when the server reports it
   (LM Studio does).
