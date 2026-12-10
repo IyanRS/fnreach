@@ -336,8 +336,11 @@ pub fn path_ext(k: &Crate, from: &str, to: &str) -> Result<String, String> {
         .collect();
     let Some(chain) = bfs(k, &src, &dst) else {
         return Ok(format!(
-            "no call path from {from} to {to} that fxmap can see: only calls into other crates that have an \
-             effect are recorded\n({SCOPE_NOTE}; calls through function pointers are not followed)\n"
+            "not recorded: fxmap has no chain from {from} to {to}. This is not a proof that there is none. \r
+             Inside a dependency fxmap keeps only the chains to where effects happen, so it finds `{to}` \r
+             only on one of those, or where this crate calls it directly and the call has an effect. \r
+             `show {to}` gives its own chains; read the dependency's code for its other callers.
+"
         ));
     };
     let first = &k.fns[&chain[0].0];

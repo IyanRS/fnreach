@@ -181,6 +181,8 @@ pub struct Func {
     pub col: usize,
     /// (path, line, 0-based column of the last segment)
     pub refs: Vec<(Segs, usize, usize)>,
+    /// The last segment of each struct literal's path (`LookBehind { .. }`): types it makes.
+    pub structs: BTreeSet<String>,
     /// (method name, line, 0-based column of the name, receiver is `self`)
     pub method_calls: Vec<(String, usize, usize, bool)>,
     /// Method call (line, column of the name) -> the field or variable its receiver comes from

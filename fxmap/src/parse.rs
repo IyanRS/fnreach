@@ -444,6 +444,7 @@ impl Func {
             end_line: 0,
             col: 0,
             refs: b.refs,
+            structs: b.structs,
             method_calls: b.methods,
             recv_heads: b.recv_heads,
             recv_direct: b.recv_direct,
@@ -752,6 +753,7 @@ fn ident_of(p: &syn::Pat) -> Option<String> {
 struct Body {
     recv_rtys: BTreeMap<(usize, usize), RTy>,
     refs: Vec<(Segs, usize, usize)>,
+    structs: BTreeSet<String>,
     methods: Vec<(String, usize, usize, bool)>,
     recv_heads: BTreeMap<(usize, usize), (String, usize, usize)>,
     recv_direct: BTreeSet<(usize, usize)>,
@@ -1002,6 +1004,9 @@ impl<'ast> Visit<'ast> for BodyVisitor {
     }
 
     fn visit_expr_struct(&mut self, e: &'ast syn::ExprStruct) {
+        if let Some(s) = e.path.segments.last() {
+            self.body.structs.insert(s.ident.to_string());
+        }
         if e.qself.is_none() {
             for f in &e.fields {
                 self.sink(&f.expr, Sink::Struct(path_segs(&e.path)));
@@ -1162,7 +1167,10 @@ impl<'ast> Visit<'ast> for BodyVisitor {
     fn visit_expr_path(&mut self, e: &'ast syn::ExprPath) {
         // Covers both calls `f(x)` and function references `map(f)`.
         // A bare `self` is the receiver, not a path to the enclosing module.
-        if e.qself.is_none() && !e.path.is_ident("self") {
+        // A local variable or parameter is not the function of the same name (`config` passed
+        // on is not `fn config`).
+        let local = e.path.get_ident().is_some_and(|i| self.env.contains_key(&i.to_string()));
+        if e.qself.is_none() && !e.path.is_ident("self") && !local {
             let segs = e.path.segments.iter().map(|s| s.ident.to_string()).collect();
             let at = e.path.segments.last().map_or(e.span().start(), |s| s.ident.span().start());
             self.body.refs.push((segs, at.line, at.column));

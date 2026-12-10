@@ -221,7 +221,8 @@ const IMMEDIATE_CLOSURE_FNS: &[&str] = &[
     "get_or_init", "get_or_try_init", "map_or_else", "fold", "try_fold", "reduce", "for_each", "retain_mut",
     "extract_if", "dedup_by_key", "sort_by_cached_key", "is_none_or", "zip_with", "chunk_by", "split",
     "splitn", "rsplit", "trim_matches", "trim_start_matches", "trim_end_matches", "matches", "replace",
-    "in_scope", "with_borrow", "with_borrow_mut", "with_subscriber",
+    "in_scope", "with_borrow", "with_borrow_mut", "with_subscriber", "try_borrow_with", "borrow_with",
+    "get_or_try_insert_with", "or_try_insert_with", "or_insert_with_key", "get_or_insert_with_key",
 ];
 
 /// The hops of `witness`, each with the call site that leads to it (`file:line` in the

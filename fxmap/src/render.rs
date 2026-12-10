@@ -839,6 +839,16 @@ pub fn show_ext(ext: &crate::analyze::Extern, id: &str, effect: Option<&str>) ->
     );
     let shown = |e: &str| fx.iter().filter(|(x, _, _)| x == e).map(|(_, c, u)| (c.clone(), *u)).next();
     if let Some(e) = effect {
+        let places: Vec<String> = ext
+            .get(&format!("places {id}"))
+            .into_iter()
+            .flatten()
+            .filter(|(x, _, _)| x == e)
+            .map(|(_, p, u)| format!("  - {}{p}\n", if *u { "maybe: " } else { "" }))
+            .collect();
+        if !places.is_empty() {
+            out.push_str(&format!("Distinct places where it does `{e}` (certain ones first):\n{}", places.concat()));
+        }
         match (shown(e), shown(&format!("?{e}"))) {
             (Some((c, false)), _) => out.push_str(&format!("yes, {e}: {c}\n")),
             (Some((c, true)), _) => out.push_str(&format!("not certain, `{e}` is possible but unproven: {c}\n")),
@@ -865,6 +875,12 @@ pub fn show_ext(ext: &crate::analyze::Extern, id: &str, effect: Option<&str>) ->
     }
     for (x, c, u) in fx.iter().filter(|(x, _, _)| !x.starts_with('?')) {
         out.push_str(&format!("  {x}{}: {c}\n", if *u { " (possible)" } else { "" }));
+    }
+    if let Some(ps) = ext.get(&format!("places {id}")) {
+        out.push_str("Distinct places where it does them (certain ones first):\n");
+        for (x, p, u) in ps {
+            out.push_str(&format!("  {x}: {}{p}\n", if *u { "maybe: " } else { "" }));
+        }
     }
     out
 }

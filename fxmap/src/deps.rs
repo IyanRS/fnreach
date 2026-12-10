@@ -218,9 +218,13 @@ fn load_dep(dir: &Path, base: &Base, done: &mut BTreeMap<PathBuf, String>, ext: 
     analyze::analyze(&mut k, base.rules, base.index, ext);
     let prefix = format!("{name}::");
     let mut fx = Extern::new();
+    let mut at = places(&k);
     for (id, f) in k.fns.iter().filter(|(_, f)| f.owner.is_none()) {
         let Some(rest) = id.strip_prefix("crate::") else { continue };
         fx.insert(format!("{prefix}{rest}"), summary(&k, id, f, &prefix));
+        if let Some(v) = at.remove(id) {
+            fx.insert(format!("places {prefix}{rest}"), v);
+        }
     }
     fx.extend(analyze::alias_entries(&k, &prefix));
     fx.insert(format!("crate {name}"), vec![]);
@@ -242,6 +246,77 @@ fn summary(k: &crate::model::Crate, id: &str, f: &crate::model::Func, prefix: &s
         f.effects.keys().map(|e| (e.clone(), witness(k, id, e).replace("crate::", prefix), f.unsure.contains(e))).collect();
     v.extend(f.unknown.keys().map(|e| (format!("?{}", e.replace("crate::", prefix)), crate::check::unknown_witness(k, id, e).replace("crate::", prefix), true)));
     v
+}
+
+/// Most distinct places kept per function and effect in a summary.
+const PLACES: usize = 8;
+
+/// For each function of `k` that does an effect in more than one place: the distinct places
+/// (the std or library call, with its site), certain ones and those under fewer conditions
+/// first, as (effect, place, possible only). Its callers in other crates list them.
+fn places(k: &crate::model::Crate) -> BTreeMap<String, Vec<(String, String, bool)>> {
+    use crate::model::Hop;
+    type Set = Vec<(bool, usize, String)>;
+    let key = |s: &str| s.split(" (").next().unwrap_or(s).to_string();
+    let add = |set: &mut Set, item: (bool, usize, String)| -> bool {
+        let kk = key(&item.2);
+        if let Some(i) = set.iter().position(|x| key(&x.2) == kk) {
+            if (item.0, item.1) < (set[i].0, set[i].1) {
+                set[i] = item;
+                return true;
+            }
+            return false;
+        }
+        set.push(item);
+        set.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        set.truncate(PLACES);
+        set.iter().any(|x| key(&x.2) == kk)
+    };
+    let mut at: BTreeMap<(String, String), Set> = BTreeMap::new();
+    for (id, f) in &k.fns {
+        let file = k.rel(&f.file);
+        let mut own: Vec<(String, (bool, usize, String))> = vec![];
+        for (e, p, line, unsure, chain) in &f.ext_sites {
+            let place = match chain.rsplit(" -> ").find(|h| h.contains(" at ")) {
+                Some(end) if !chain.is_empty() => end.to_string(),
+                _ => format!("{p} at {file}:{line}"),
+            };
+            own.push((e.clone(), (*unsure, place.matches("(under ").count(), place)));
+        }
+        for (e, source, line) in &f.direct {
+            own.push((e.clone(), (false, 0, format!("{source} at {file}:{line}"))));
+        }
+        for (e, item) in own {
+            if f.effects.contains_key(&e) {
+                add(at.entry((id.clone(), e)).or_default(), item);
+            }
+        }
+    }
+    for _ in 0..20 {
+        let mut changed = false;
+        for (id, f) in &k.fns {
+            for (t, _, hop) in &f.calls {
+                let Some(g) = k.fns.get(t) else { continue };
+                for e in g.effects.keys().filter(|e| f.effects.contains_key(*e)) {
+                    let Some(theirs) = at.get(&(t.clone(), e.clone())).cloned() else { continue };
+                    let mine = at.entry((id.clone(), e.clone())).or_default();
+                    for (u, c, p) in theirs {
+                        changed |= add(mine, (u || *hop != Hop::Call, c, p));
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut out: BTreeMap<String, Vec<(String, String, bool)>> = BTreeMap::new();
+    for ((id, e), set) in at {
+        if set.len() > 1 {
+            out.entry(id).or_default().extend(set.into_iter().map(|(u, _, p)| (e.clone(), p, u)));
+        }
+    }
+    out
 }
 
 /// A hash of the Rust sources and manifest of the package in `dir` (not of nested packages
@@ -374,7 +449,7 @@ fn read_toml(p: &Path) -> Option<toml::Value> {
 }
 
 /// Bumped when what a summary holds or how it is made changes, so old cache files are not used.
-const SUMMARY_VERSION: &str = "23";
+const SUMMARY_VERSION: &str = "25";
 
 /// The `Extern` key, while a dependency is analyzed, of the crates it depends on (directly or
 /// not): the code its calls can reach.
@@ -529,12 +604,16 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
         ext.remove(SCOPE);
         let prefix = format!("{name}::");
         let mut fx = Extern::new();
+        let mut at = places(&k);
         for (id, f) in k.fns.iter().filter(|(_, f)| f.owner.is_none()) {
             let Some(rest) = id.strip_prefix("crate::") else { continue };
             if f.effects.is_empty() && f.unknown.is_empty() {
                 continue;
             }
             fx.insert(format!("{prefix}{rest}"), summary(&k, id, f, &prefix));
+            if let Some(v) = at.remove(id) {
+                fx.insert(format!("places {prefix}{rest}"), v);
+            }
         }
         fx.extend(analyze::alias_entries(&k, &prefix));
         fx.insert(format!("crate {name}"), vec![]);

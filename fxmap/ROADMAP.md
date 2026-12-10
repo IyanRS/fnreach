@@ -125,7 +125,14 @@ have ideas worth taking.
    methods of that name are shown to do, not what their own holes might. On cargo, `unknown`
    fell by more than half (net 594 to 321, fs.write 515 to 199). The chain shown is the best
    one, not the first found, and the answer lists each distinct place the effect happens.
-   `show` and `path` take a dependency's functions, and chains never loop. Left to do:
+   `show` and `path` take a dependency's functions, and chains never loop.
+   A third rerun found `std::process::id` counted as `process`, a parameter named `config`
+   taken for `fn gix::config`, one chain per effect inside dependencies hiding gix's `git`
+   calls, and `.map(..).collect()` on `ws.members()` linked to every `Iterator` impl. *Done the
+   same day*: `process` is starting, ending or waiting on one; local names are not functions;
+   summaries keep up to 8 distinct places per effect; a value returned by the crate's function
+   is one of the types that function names. `LazyCell::try_borrow_with` runs its closure now,
+   so `prepare_target`'s chain is the `rustc --crate-type` call. Left to do:
    - Dependencies have no index, so their method calls on values of unknown type are holes.
      Index the dependencies a question reaches, or type more receivers from syntax.
    - Calls that std makes into the crate's trait impls (`Display` in `format!`, `Ord` in a sort,
@@ -135,6 +142,11 @@ have ideas worth taking.
      goes through `-Zbuild-std` (one condition, as the common `rustc -vV` call under a cache
      miss); the list of distinct places shows both.
    - `path` to a dependency's function sees only calls into it that have an effect.
+   - Platform checks (`cfg!(windows)`) and options off by default (gix's `git_binary`) are not
+     shown as such; nor that a call goes through a cache (`check_collisions` fills `outputs`
+     before fingerprints are computed).
+   - Asked for by agents: effects of one branch (`output_metadata` with `no_deps`), who builds
+     or reads a struct's fields, and the `match`es an enum's new variant touches.
    - Constant arguments that rule a branch out (`TrackRenames::Disabled`), and `cfg` branches
      for other targets, could prune holes and effects.
 

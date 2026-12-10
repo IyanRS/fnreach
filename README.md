@@ -335,7 +335,15 @@ to the crate's own iterators (a possible effect), not made a hole.
 
 `show` and `path` also take a dependency's function (`show walkdir::IntoIter::next --effect
 fs.read`, `path package gix::discover`). `show` gives what its summary says; `path` finds the
-shortest chain to a call of it that has an effect, and the chain inside the dependency. A dependency's summary carries its unknown effects
+shortest chain to a call of it that has an effect, and the chain inside the dependency. When it
+finds none, it says the chain is not recorded: inside a dependency fxmap keeps only the chains to
+where effects happen, so that is not a proof that there is none.
+
+A dependency's summary keeps up to 8 distinct places per effect (the std or library calls, with
+their sites), so the list of distinct places reaches inside dependencies: for `cargo package`,
+gix-path's `git` calls, not only the one chain fxmap picked. `process` means starting, ending or
+waiting on a process: reading this process's id, or building the `Stdio` a `Command` takes, is
+not `process`. A dependency's summary carries its unknown effects
 (`?net` with the chain to the hole), so they cross crates.
 
 `show FN` lists them on an `unknown:` line.
@@ -356,7 +364,7 @@ On cargo's 3,039 functions, with the index:
 
 | Effect | yes | possible | unknown | no |
 |---|---|---|---|---|
-| process | 158 | 131 | 197 | 2,553 |
+| process | 158 | 131 | 196 | 2,554 |
 | net | 130 | 64 | 321 | 2,524 |
 | fs.write | 370 | 64 | 199 | 2,406 |
 | fs.read | 722 | 45 | 193 | 2,079 |

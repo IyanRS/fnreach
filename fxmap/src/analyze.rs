@@ -90,6 +90,13 @@ pub(crate) const RULES: &[(&str, &str)] = &[
     ("libgit2_sys::git_remote_upload", "net"),
     ("libgit2_sys::git_clone", "net"),
     ("std::process", "process"),
+    // `process` is starting, ending or waiting on a process: not reading this one's id or
+    // building the values a `Command` takes.
+    ("std::process::id", ""),
+    ("std::process::Stdio", ""),
+    ("std::process::ExitStatus", ""),
+    ("std::process::ExitCode", ""),
+    ("std::process::Output", ""),
     ("std::env", "env"),
     ("std::time::SystemTime::now", "time"),
     ("std::time::Instant::now", "time"),
@@ -163,6 +170,10 @@ const COMMON_STD_METHODS: &[&str] = &[
 /// `crate NAME` for each crate summarized, with none, and `calls P` for a function `P` of
 /// another crate that holes wait on (see `Hole::via`) and that it calls.
 pub type Extern = HashMap<String, Vec<(String, String, bool)>>;
+
+/// How the chain of an `ExtSite` starts when only the place is known: one of the distinct
+/// places a dependency's function does the effect (from its `places P` key).
+pub const PLACE_ONLY: &str = "(...) -> ";
 
 /// The `Extern` entries for the type aliases of `k`, a dependency named `prefix` (`name::`).
 pub fn alias_entries(k: &Crate, prefix: &str) -> Vec<(String, Vec<(String, String, bool)>)> {
@@ -486,6 +497,17 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                                 unsure_direct.remove(e);
                             }
                         }
+                        // The other places it does them, for the list of distinct places
+                        // (never a witness: the chain to them is not known here).
+                        for (e, place, unsure) in ext.get(&format!("places {p}")).into_iter().flatten() {
+                            ext_sites.borrow_mut().entry(id.clone()).or_default().push((
+                                e.clone(),
+                                p.to_string(),
+                                line,
+                                *unsure || maybe,
+                                format!("{PLACE_ONLY}{place}"),
+                            ));
+                        }
                         return Some(fx.iter().filter(|(e, _, _)| !e.starts_with('?')).map(|(e, _, _)| e.clone()).collect());
                     }
                     if let Some(e) = match_rule(rules, p) {
@@ -674,7 +696,36 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                             }
                         }
                         // A method of a trait from elsewhere may run this crate's implementations.
-                        let (impls, how) = trait_impl_targets(k, &impls_of, x.ix, sym, recv);
+                        let (mut impls, how) = trait_impl_targets(k, &impls_of, x.ix, sym, recv);
+                        if how == How::Impl {
+                            // A value returned by this crate's function (`ws.members().map(..)`)
+                            // is one of the types that function or this one names.
+                            // Through std adapters (`.map(..).collect()`) to the call they start from.
+                            let mut from = (*line, *col);
+                            let mut gs = vec![];
+                            for _ in 0..8 {
+                                let Some((m, l, c)) = f.recv_call.get(&from) else { break };
+                                let Some(s) = x.ix.at(file, *l, *c, m) else { break };
+                                gs = x.targets(k, s);
+                                if !gs.is_empty() || x.ix.path(s).is_none_or(|p| !p.starts_with("core::") && !p.starts_with("std::")) {
+                                    break;
+                                }
+                                from = (*l, *c);
+                            }
+                            if !gs.is_empty() {
+                                let mut named: BTreeSet<String> = f.refs.iter().flat_map(|(s, _, _)| s.iter().cloned()).collect();
+                                named.extend(f.structs.iter().cloned());
+                                for g in &gs {
+                                    let g = &k.fns[g];
+                                    named.extend(g.refs.iter().flat_map(|(s, _, _)| s.iter().cloned()));
+                                    named.extend(g.structs.iter().cloned());
+                                    named.extend(type_words(&g.display).into_iter().map(String::from));
+                                }
+                                impls.retain(|id| {
+                                    k.fns[id].self_ty.as_deref().is_some_and(|t| named.contains(last_seg(t.split('<').next().unwrap_or(t))))
+                                });
+                            }
+                        }
                         site(impls, *line, *col, &mut srcs, how);
                         continue;
                     }
@@ -906,11 +957,14 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                 }
             }
             for (e, p, line, unsure, chain) in &f.ext_sites {
-                if !f.effects.contains_key(e) {
+                if !f.effects.contains_key(e) || chain.starts_with(PLACE_ONLY) {
                     continue;
                 }
                 let hops = if chain.is_empty() { 1 } else { 2 + chain.matches(" -> ").count() };
-                let s = (*unsure, cl.contains(line) as usize + chain.matches("(under ").count(), hops);
+                // A closure in the dependency's chain that runs only if what it is passed to
+                // calls it: as uncertain as one here.
+                let later = chain.contains(": it runs when and if ");
+                let s = (*unsure || later, cl.contains(line) as usize + chain.matches("(under ").count(), hops);
                 let r = if chain.is_empty() {
                     Reason::Direct { source: p.clone(), line: *line }
                 } else {
@@ -2389,6 +2443,9 @@ mod tests {
         assert_eq!(match_rule(&rules, "std::fsx::read"), None);
         assert_eq!(match_rule(&rules, "std::env::args").as_deref(), Some("env"));
         assert_eq!(match_rule(&rules, "std::process::Command::new").as_deref(), Some("process"));
+        assert_eq!(match_rule(&rules, "std::process::id"), None);
+        assert_eq!(match_rule(&rules, "std::process::Stdio::piped"), None);
+        assert_eq!(match_rule(&rules, "std::process::exit").as_deref(), Some("process"));
         let mut exact = rules.clone();
         exact.extend(EXACT_RULES.iter().map(|(a, b)| (a.to_string(), b.to_string())));
         assert_eq!(match_rule(&exact, "std::process::Command::new"), None);
