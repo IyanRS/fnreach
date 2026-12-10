@@ -640,6 +640,7 @@ fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, Strin
     } else if let Some((i, (h, site))) =
         steps.iter().enumerate().find(|(_, (h, _))| {
             h.contains("possible targets)")
+                || h.contains("possible targets: `#[cfg]")
                 || h.contains("(if the value is dropped")
                 || h.contains("(linked by name only")
                 || h.contains("(possible only)")
@@ -649,6 +650,13 @@ fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, Strin
         // Name the step that makes it uncertain: that is the one call worth reading.
         let callee = h.split(" (").next().unwrap_or(h);
         let at = site.as_deref().map(|s| format!(" at {s}")).unwrap_or_default();
+        if h.contains("possible targets: `#[cfg]") {
+            out.push_str(&format!(
+                "The answer turns on step {}: `{callee}` is defined more than once, and the call{at} runs the one the build has. \
+                 Read the `#[cfg(..)]` on each definition: with the features or platform that pick one without `{e}`, the answer is no.\n",
+                i + 1
+            ));
+        } else {
         out.push_str(&format!(
             "The answer turns on step {}: the call{at} reaches `{callee}` only if {}. Read that call and \
              find which type it is made on: if that type's own function does not lead to `{e}`, the answer is no.\n",
@@ -666,6 +674,7 @@ fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, Strin
             }
         }
         out.push_str(&receiver_hint(k, id, &steps, i, e));
+        }
     }
     Ok(out)
 }

@@ -276,7 +276,17 @@ fn steps_in(k: &Crate, node: &str, effect: &str, unknown: bool) -> Vec<(String, 
             Some(Reason::Via { callee, hop, line }) => {
                 let mut h = match hop {
                     Hop::Call => callee.clone(),
-                    Hop::OneOf(n) => format!("{callee} (one of {n} possible targets)"),
+                    Hop::OneOf(n) => {
+                        // The same function defined more than once (`#[cfg(feature = "color")]` and
+                        // `#[cfg(not(..))]`): the build decides, not the value's type.
+                        let base = callee.split('#').next().unwrap_or(&callee);
+                        let defs = k.fns.keys().filter(|id| *id == base || id.strip_prefix(base).is_some_and(|r| r.starts_with('#'))).count();
+                        if defs == n {
+                            format!("{callee} (one of {n} definitions of it, possible targets: `#[cfg]` variants, which the build picks, or impls for different type parameters)")
+                        } else {
+                            format!("{callee} (one of {n} possible targets)")
+                        }
+                    }
                     Hop::Name(n) => format!(
                         "{callee} (linked by name only: the type `.{}()` is called on is not known{})",
                         callee.rsplit("::").next().unwrap_or(&callee),

@@ -459,7 +459,7 @@ fn read_toml(p: &Path) -> Option<toml::Value> {
 }
 
 /// Bumped when what a summary holds or how it is made changes, so old cache files are not used.
-const SUMMARY_VERSION: &str = "33";
+const SUMMARY_VERSION: &str = "34";
 
 /// The `Extern` key, while a dependency is analyzed, of the crates it depends on (directly or
 /// not): the code its calls can reach.
@@ -793,6 +793,18 @@ fn export_aliases(k: &crate::model::Crate, prefix: &str, fx: &mut Extern, ext: &
                 if let Some(v) = found {
                     if !fx.contains_key(&a) {
                         add.push((a.clone(), v.clone()));
+                    }
+                }
+                // A re-exported type (`pub use auto::AutoStream`): its methods under the new
+                // name too (`anstream::AutoStream::new`).
+                let under = format!("{t}::");
+                for (kk, v) in fx.iter() {
+                    let Some(rest) = kk.strip_prefix(&under) else { continue };
+                    if !rest.contains("::") {
+                        let n = format!("{a}::{rest}");
+                        if !fx.contains_key(&n) {
+                            add.push((n, v.clone()));
+                        }
                     }
                 }
                 // A re-exported type alias (`pub use manifest::TomlLints`).
