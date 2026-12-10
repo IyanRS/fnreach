@@ -200,7 +200,10 @@ pub struct Report {
 
 /// Compare `old` (the crate at `base`) with `new` (the working tree).
 pub fn compare(old: &Crate, new: &Crate, base: &str, files: Vec<String>, note: Option<String>) -> Report {
-    let ids: BTreeSet<&String> = old.fns.keys().chain(new.fns.keys()).collect();
+    // Closures are named by line, so an edit above one renames it: they count as part of the
+    // function they are written in, whose body and effects include theirs.
+    let ids: BTreeSet<&String> =
+        old.fns.values().chain(new.fns.values()).filter(|f| f.owner.is_none()).map(|f| &f.id).collect();
     let (mut edited, mut added, mut removed) = (vec![], vec![], vec![]);
     for id in &ids {
         match (old.fns.get(*id), new.fns.get(*id)) {

@@ -46,7 +46,7 @@ pub fn find_node(k: &Crate, name: &str) -> Result<String, String> {
         0 => {
             // Suggest nodes with the same last segment, then ones that contain it.
             let last = name.rsplit("::").next().unwrap_or(name);
-            let all = || k.modules.keys().chain(k.fns.keys());
+            let all = || k.modules.keys().chain(k.fns.values().filter(|f| f.owner.is_none()).map(|f| &f.id));
             let mut near: Vec<&String> = all().filter(|id| id.rsplit("::").next() == Some(last)).collect();
             if near.is_empty() {
                 let l = last.to_lowercase();
@@ -300,7 +300,7 @@ pub fn path(k: &Crate, from: &str, to: &str) -> Result<String, String> {
             if bfs(k, &dst.iter().cloned().collect::<Vec<_>>(), &back).is_some() {
                 out.push_str(&format!(" (but {to} reaches {from}; ask for that path)"));
             }
-            out.push_str(&format!("\n({SCOPE_NOTE}; calls through closures stored in fields are not followed)\n"));
+            out.push_str(&format!("\n({SCOPE_NOTE}; calls through function pointers are not followed)\n"));
         }
     }
     Ok(out)

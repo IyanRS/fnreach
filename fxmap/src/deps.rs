@@ -177,7 +177,7 @@ fn load_dep(
     k.root = index_root.to_path_buf();
     analyze::analyze(&mut k, rules, index, ext);
     let prefix = format!("{name}::");
-    for (id, f) in &k.fns {
+    for (id, f) in k.fns.iter().filter(|(_, f)| f.owner.is_none()) {
         let Some(rest) = id.strip_prefix("crate::") else { continue };
         let fx = f
             .effects
@@ -282,7 +282,7 @@ fn read_toml(p: &Path) -> Option<toml::Value> {
 }
 
 /// Bumped when what a summary holds or how it is made changes, so old cache files are not used.
-const SUMMARY_VERSION: &str = "8";
+const SUMMARY_VERSION: &str = "9";
 
 struct LockPkg {
     name: String,
@@ -425,7 +425,7 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
         analyze::analyze(&mut k, rules, None, ext);
         let prefix = format!("{name}::");
         let mut fx = Extern::new();
-        for (id, f) in &k.fns {
+        for (id, f) in k.fns.iter().filter(|(_, f)| f.owner.is_none()) {
             let Some(rest) = id.strip_prefix("crate::") else { continue };
             if f.effects.is_empty() {
                 continue;

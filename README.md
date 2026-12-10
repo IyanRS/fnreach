@@ -237,11 +237,30 @@ use the network / run a process / write files?"), without an index, fxmap's answ
 uncertain for 43 items by name (35 of them uncertain) and for 25 with receiver types (21
 uncertain); with the index, for 10 (8 uncertain).
 
+### Closures
+
+A closure is a function of its own, named after the function it is written in and its line
+(`build_work::{closure@542}`). That function is linked to it, so it keeps the closure's effects,
+since it runs the closure or hands it on. Closures are not listed as their module's functions,
+but they show up in call chains.
+
+A closure can also be kept in a struct and called later. Cargo's `Work` keeps a
+`Box<dyn FnOnce(..)>`, and `Work::call` runs it with `(self.inner)(tx)`. A call like that
+reaches every closure that may be in the struct. A closure counts as possibly in the struct if
+it is passed to one of the struct's functions or to a function that returns the struct
+(`Work::new(move |state| ..)`), written in a literal of the struct, assigned to one of its
+fields, or pushed or inserted into one. Which field it lands in is not followed, so these effects
+are possible ones (`process?`). On cargo, `Job::run` used to have no effects; it now has
+`process?`, `fs.write?`, `fs.read?` and four more, through 29 closures. 7 functions gain effects
+and none lose one.
+
 ### Limits
 
-- Calls through closures stored in fields or passed into other crates (`(self.work)()`, a
-  callback a library calls later) are not followed. `Display` impls invoked implicitly are not
-  tracked either. `Drop` impls only give possible effects.
+- Calls through closures stored and called later are followed only within the crate and
+  as described above: a closure forwarded through another function's parameter before it is
+  stored, or a callback a library calls later, is not. Calls through function pointers are not
+  followed. `Display` impls invoked implicitly are not tracked either. `Drop` impls only give
+  possible effects.
 - A SCIP index is a snapshot for one target and has to be remade after edits. Without one,
   method calls whose receiver's type is not written down are matched by name, and the graph
   has false edges.

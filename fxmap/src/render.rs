@@ -357,7 +357,7 @@ fn call_sites<'a>(
 fn siblings<'a>(k: &'a Crate, f: &Func) -> Vec<&'a Func> {
     let prefix = |id: &str| id.rsplit_once("::").map(|(p, _)| p.to_string()).unwrap_or_default();
     let mine = prefix(&f.id);
-    let mut v: Vec<&Func> = k.fns.values().filter(|g| g.id != f.id && prefix(&g.id) == mine).collect();
+    let mut v: Vec<&Func> = k.fns.values().filter(|g| g.owner.is_none() && g.id != f.id && prefix(&g.id) == mine).collect();
     v.sort_by(|a, b| (k.rel(&a.file), a.line).cmp(&(k.rel(&b.file), b.line)));
     v
 }
@@ -388,7 +388,7 @@ pub fn in_json(k: &Crate, path: Option<&str>) -> String {
     let rows: Vec<_> = k
         .fns
         .values()
-        .filter(|f| want.as_ref().is_none_or(|w| &k.rel(&f.file) == w))
+        .filter(|f| f.owner.is_none() && want.as_ref().is_none_or(|w| &k.rel(&f.file) == w))
         .map(|f| {
             // The first few call sites; a tool drops those inside the lines it shows.
             let sites: Vec<_> = call_sites(k, &f.id, &mut cache)
@@ -416,7 +416,7 @@ pub fn in_file(k: &Crate, path: &str, range: Option<(usize, usize)>) -> Result<S
     let mut fns: Vec<&Func> = k
         .fns
         .values()
-        .filter(|f| k.rel(&f.file) == want)
+        .filter(|f| f.owner.is_none() && k.rel(&f.file) == want)
         .filter(|f| range.is_none_or(|(a, b)| f.line <= b && f.end_line >= a))
         .collect();
     if fns.is_empty() {
@@ -591,8 +591,8 @@ fn no_effect(k: &Crate, id: &str, e: &str, have: &[&str]) -> String {
          and none of them does `{e}`, directly or through a call into another crate that the effect \
          rules cover.{} Its effects are {} (what it can cause through what it calls; what its \
          callers do is not part of it).\n\
-         fxmap does not see calls through function pointers or closures stored and called later, \
-         or code that macros generate.\n",
+         fxmap does not see calls through function pointers, closures that a library keeps and \
+         calls later, or code that macros generate.\n",
         seen.len(),
         if dynamic > 0 {
             format!(" {dynamic} of the calls on the way can run one of several functions (trait objects, generics); every possible target was followed.")

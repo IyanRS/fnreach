@@ -80,6 +80,19 @@ pub enum RTy {
     Part(Box<RTy>, usize),
 }
 
+/// Where a closure goes when it is written as an argument or a value (through `Box::new`,
+/// `Arc::new`, `Some(..)`): what may keep it and call it later.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Sink {
+    /// An argument of the call whose name is at (line, column); for a method call, what
+    /// syntax says about its receiver.
+    Call { at: (usize, usize), recv: Option<RTy> },
+    /// A field value in a struct literal of this path.
+    Struct(Segs),
+    /// Assigned to this place (`self.on_done = Box::new(|..| ..)`).
+    Assign(RTy),
+}
+
 #[derive(Debug)]
 #[allow(dead_code)]
 pub struct Module {
@@ -159,6 +172,17 @@ pub struct Func {
     /// (argument position, value), and whether it is a path call `T::f(x, ..)`, where a
     /// receiver would be the first argument.
     pub const_args: BTreeMap<(usize, usize), (Vec<(usize, bool)>, bool)>,
+    /// Calls of a value rather than a named function (`(self.work)(state)`, `f(x)` for a
+    /// variable `f`): what syntax says about the value's type, line, column.
+    pub fn_calls: Vec<(RTy, usize, usize)>,
+    /// Closures written directly in this body: (id, line, column). Each is a function of its
+    /// own (see `owner`); this body is linked to it, since it runs it or hands it on.
+    pub closures: Vec<(String, usize, usize)>,
+    /// For a closure: the named function it is written in. Closures are not listed in their
+    /// module.
+    pub owner: Option<String>,
+    /// For a closure: where it goes.
+    pub sink: Option<Sink>,
     // derived
     pub callees: BTreeMap<String, usize>,
     /// Every call edge: (target, line of the call site, how it was found). Includes `Drop`

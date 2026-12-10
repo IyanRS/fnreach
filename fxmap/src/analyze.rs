@@ -98,6 +98,7 @@ const COMMON_STD_METHODS: &[&str] = &[
     "min_by_key", "zip", "rev", "enumerate", "replace", "to_lowercase", "to_uppercase", "chain", "fold",
     "for_each", "position", "borrow", "borrow_mut", "lock", "send", "recv", "split_at", "chunks",
     "windows", "is_dir", "is_file", "exists", "file_name", "extension", "parent", "to_path_buf",
+    "then", "then_some", "then_with",
     "with_capacity", "capacity", "truncate", "clear", "append", "deref", "deref_mut", "drop", "index",
 ];
 
@@ -157,6 +158,117 @@ fn type_text(r: &Resolver, module: &str, d: &DTy, params: &[String], prefix: &st
 /// `bool` arguments (see `Func::const_args`).
 type Site = (Vec<String>, usize, Hop, Option<(Vec<(usize, bool)>, bool)>);
 
+/// What the first pass finds for one function: its call sites, the effects of its own code
+/// (and which of those are only possible), where each effect comes from, and the targets of
+/// each call by the position of its name.
+type Link = (Vec<Site>, EffectMap, BTreeSet<String>, Vec<(Guard, Src)>, BTreeMap<(usize, usize), Vec<String>>);
+
+/// Per function: the closures each call of a stored closure may run, line, column.
+type StoredCalls = BTreeMap<String, Vec<(Vec<String>, usize, usize)>>;
+
+/// The struct a field-rooted value comes from, and the field: `self.work` -> (`Self`, "work");
+/// `self.hooks.iter()`'s elements -> (`Self`, "hooks").
+fn field_root(t: &RTy) -> Option<(&RTy, &str)> {
+    match t {
+        RTy::Field(b, n) => Some((b, n.as_str())),
+        RTy::Elem(b) | RTy::Unwrap(b) | RTy::Part(b, _) | RTy::MRet(b, _) => field_root(b),
+        _ => None,
+    }
+}
+
+/// Does a type have a closure in it (`Box<dyn FnOnce(..)>`, `Vec<Arc<dyn Fn(..)>>`)?
+fn holds_closure(t: &Ty) -> bool {
+    match t {
+        Ty::Trait(p) => matches!(last_seg(p), "Fn" | "FnMut" | "FnOnce"),
+        Ty::P { args, .. } => args.iter().flatten().any(holds_closure),
+        Ty::Iter(t) => holds_closure(t),
+        Ty::ExtAny(_) => false,
+    }
+}
+
+/// Std methods that keep a value given to them in their receiver.
+const STORING_METHODS: &[&str] =
+    &["push", "push_back", "push_front", "insert", "or_insert", "set", "replace", "get_or_insert", "extend"];
+
+/// `crate::a::Work<T>` -> `Work`.
+fn short_ty(p: &str) -> &str {
+    last_seg(p.split('<').next().unwrap_or(p).trim())
+}
+
+/// Calls of closures kept in struct fields (`(self.work)(state)` in `Work::call`): for each
+/// function, (the closures each such call may run, line, column). A closure may be in a
+/// struct's field if it is handed to one of the struct's functions or to one that returns
+/// the struct (`Work::new(move |state| ..)`), written in a literal of the struct, or put
+/// in one of its fields. Which field it ends up in is not followed.
+fn stored_closure_calls(
+    k: &Crate,
+    guess: &Guess,
+    ids: &[String],
+    links: &[Link],
+) -> StoredCalls {
+    let mut out: StoredCalls = BTreeMap::new();
+    if !k.fns.values().any(|f| !f.fn_calls.is_empty()) {
+        return out;
+    }
+    let at: HashMap<&str, &BTreeMap<(usize, usize), Vec<String>>> =
+        ids.iter().zip(links).map(|(id, l)| (id.as_str(), &l.4)).collect();
+    // The struct a field-rooted value belongs to, if that field can hold a closure.
+    let holder = |f: &Func, t: &RTy, need_closure: bool| -> Option<String> {
+        let (base, name) = field_root(t)?;
+        let Ty::P { path, .. } = guess.ty(f, base, 0)? else { return None };
+        let short = short_ty(&path).to_string();
+        if need_closure {
+            let (m, d) = guess.fields.get(&(short.clone(), name.to_string()))?.as_ref()?;
+            if !guess.decl(d, m, Some(&short)).is_some_and(|t| holds_closure(&t)) {
+                return None;
+            }
+        }
+        Some(short)
+    };
+    // Closure -> the body it is written in: its owner or an enclosing closure.
+    let parent_of: HashMap<&str, &str> =
+        k.fns.values().flat_map(|g| g.closures.iter().map(move |(c, _, _)| (c.as_str(), g.id.as_str()))).collect();
+    // Struct -> the closures that may be stored in it.
+    let mut stored: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for c in k.fns.values() {
+        let (Some(sink), Some(&parent)) = (&c.sink, parent_of.get(c.id.as_str())) else { continue };
+        let pf = &k.fns[parent];
+        let mut into: Vec<String> = vec![];
+        match sink {
+            Sink::Call { at: pos, recv } => {
+                let targets = at.get(parent).and_then(|m| m.get(pos)).cloned().unwrap_or_default();
+                for t in &targets {
+                    let g = &k.fns[t];
+                    into.extend(g.self_ty.as_deref().map(|s| short_ty(s).to_string()));
+                    into.extend(g.ret_types.iter().map(|r| short_ty(r).to_string()));
+                }
+                // `self.hooks.push(Box::new(|..| ..))`: into the struct the field is in. Other
+                // std methods (`self.v.iter().map(|x| ..)`) call the closure there and then.
+                let method = pf.method_calls.iter().find(|(_, l, c, _)| (*l, *c) == *pos).map(|(m, ..)| m.as_str());
+                if targets.is_empty() && method.is_some_and(|m| STORING_METHODS.contains(&m)) {
+                    into.extend(recv.as_ref().and_then(|r| holder(pf, r, false)));
+                }
+            }
+            Sink::Struct(segs) => into.push(short_ty(&guess.r.resolve(&pf.module, pf.self_ty.as_deref(), segs)).to_string()),
+            Sink::Assign(t) => into.extend(holder(pf, t, false)),
+        }
+        for s in into {
+            stored.entry(s).or_default().insert(c.id.clone());
+        }
+    }
+    for id in ids {
+        let f = &k.fns[id];
+        for (t, line, col) in &f.fn_calls {
+            let Some(s) = holder(f, t, true) else { continue };
+            let targets: Vec<String> = stored.get(&s).into_iter().flatten().filter(|c| *c != id).cloned().collect();
+            if !targets.is_empty() {
+                out.entry(id.clone()).or_default().push((targets, *line, *col));
+            }
+        }
+    }
+    out
+}
+
 /// Where a function's effects come from, and the `bool` parameter values they need.
 enum Src {
     /// Effects of a std call, a macro or a call into another crate.
@@ -193,11 +305,12 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
     }
     let exact = scip.map(|ix| Exact::new(k, ix));
     if let Some(x) = &exact {
-        let missed = k.fns.len() - x.covered.len();
+        // Closures count as part of the function they are written in.
+        let named = k.fns.values().filter(|f| f.owner.is_none());
+        let (all, missed) = named.fold((0, 0), |(a, m), f| (a + 1, m + !x.covered.contains_key(&f.id) as usize));
         if missed > 0 {
             k.warnings.push(format!(
-                "scip: {missed} of {} functions are not in the index (cfg'd out for the indexed target, or the index is stale); their calls are resolved by name",
-                k.fns.len()
+                "scip: {missed} of {all} functions are not in the index (cfg'd out for the indexed target, or the index is stale); their calls are resolved by name"
             ));
         }
     }
@@ -206,7 +319,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
     // Method calls in indexed functions that rust-analyzer could not resolve: they are not
     // linked, so an effect behind one would be missed. `LOD_DEBUG_UNRESOLVED=1` lists them.
     let unresolved: RefCell<Vec<String>> = RefCell::new(vec![]);
-    let links: Vec<(Vec<Site>, EffectMap, BTreeSet<String>, Vec<(Guard, Src)>)> = {
+    let (links, stored_calls): (Vec<Link>, StoredCalls) = {
         let r = Resolver::new(k);
         let guess = Guess::new(k, &r, &by_type, &by_name, ext);
         if let Some(x) = &exact {
@@ -214,10 +327,12 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                 eval_resolution(k, x, &guess);
             }
         }
-        ids.iter()
+        let links: Vec<Link> = ids.iter()
             .map(|id| {
                 let f = &k.fns[id];
                 let mut sites: Vec<Site> = vec![];
+                // Targets of each call, by the position of its name: where closures go.
+                let mut at: BTreeMap<(usize, usize), Vec<String>> = BTreeMap::new();
                 let mut srcs: Vec<(Guard, Src)> = vec![];
                 let mut effects = EffectMap::new();
                 // Effects of calls into other crates that are only possible there.
@@ -225,6 +340,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                 let guard = |line: usize, col: usize| f.guards.get(&(line, col)).cloned().unwrap_or_default();
                 let mut site = |targets: Vec<String>, line: usize, col: usize, srcs: &mut Vec<(Guard, Src)>| {
                     let t: Vec<String> = targets.into_iter().filter(|t| t != id).collect();
+                    at.entry((line, col)).or_default().extend(t.iter().cloned());
                     if !t.is_empty() {
                         let hop = if t.len() > 1 { Hop::OneOf(t.len()) } else { Hop::Call };
                         srcs.push((guard(line, col), Src::Site(sites.len())));
@@ -259,6 +375,9 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                     }
                     None
                 };
+                for (c, line, col) in &f.closures {
+                    site(vec![c.clone()], *line, *col, &mut srcs);
+                }
                 for (e, src, line) in &f.direct {
                     effects.entry(e.clone()).or_insert(Reason::Direct { source: src.clone(), line: *line });
                     srcs.push((vec![], Src::Fx(vec![e.clone()])));
@@ -303,11 +422,11 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                         srcs.push((guard(*line, *col), Src::Fx(fx)));
                     }
                 }
+                // The first `.unwrap()`-like call: a certain `panic`.
+                let mut unwrap_at: Option<(String, usize)> = None;
                 for (m, line, col, on_self) in &f.method_calls {
-                    if PANIC_METHODS.contains(&m.as_str()) {
-                        effects
-                            .entry("panic".into())
-                            .or_insert(Reason::Direct { source: format!(".{m}()"), line: *line });
+                    if PANIC_METHODS.contains(&m.as_str()) && unwrap_at.is_none() {
+                        unwrap_at = Some((format!(".{m}()"), *line));
                     }
                     if let Some((x, file)) = covered {
                         // Covered by the index: a method call it could not
@@ -344,9 +463,17 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                     }
                     site(targets, *line, *col, &mut srcs);
                 }
-                (sites, effects, unsure_direct, srcs)
+                if let Some((source, line)) = unwrap_at {
+                    // Certain, even if a call into another crate made `panic` only possible.
+                    if unsure_direct.remove("panic") || !effects.contains_key("panic") {
+                        effects.insert("panic".into(), Reason::Direct { source, line });
+                    }
+                }
+                (sites, effects, unsure_direct, srcs, at)
             })
-            .collect()
+            .collect();
+        let stored_calls = stored_closure_calls(k, &guess, &ids, &links);
+        (links, stored_calls)
     };
     let unresolved = unresolved.into_inner();
     if !unresolved.is_empty() {
@@ -393,7 +520,13 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
     let mut sites: BTreeMap<String, Vec<Site>> = BTreeMap::new();
     let mut srcs: BTreeMap<String, Vec<(Guard, Src)>> = BTreeMap::new();
     let mut unsure_direct: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for (id, (s, effects, ud, sr)) in ids.iter().zip(links) {
+    for (id, (mut s, effects, ud, mut sr, _)) in ids.iter().zip(links) {
+        // Calls of a closure kept in a field: every closure that may have been put there.
+        for (targets, line, col) in stored_calls.get(id).into_iter().flatten() {
+            let hop = if targets.len() > 1 { Hop::OneOf(targets.len()) } else { Hop::Call };
+            sr.push((k.fns[id].guards.get(&(*line, *col)).cloned().unwrap_or_default(), Src::Site(s.len())));
+            s.push((targets.clone(), *line, hop, None));
+        }
         let f = k.fns.get_mut(id).unwrap();
         f.callees = BTreeMap::new();
         srcs.insert(id.clone(), sr);
@@ -521,10 +654,30 @@ fn allowed(
     if fixed.is_empty() {
         return true;
     }
+    guarded_has(k, sites, srcs, callee, &fixed, effect)
+}
+
+/// Does `f` have `effect` with its `bool` parameters fixed as in `fixed`? A closure written in
+/// `f` is part of its body: its `if create { .. }` tests `f`'s parameter.
+fn guarded_has(
+    k: &Crate,
+    sites: &BTreeMap<String, Vec<Site>>,
+    srcs: &BTreeMap<String, Vec<(Guard, Src)>>,
+    f: &str,
+    fixed: &[(&str, bool)],
+    effect: &str,
+) -> bool {
     let ruled_out = |guard: &Guard| guard.iter().any(|(n, v)| fixed.iter().any(|(m, w)| m == n && v != w));
-    srcs[callee].iter().filter(|(guard, _)| !ruled_out(guard)).any(|(_, src)| match src {
+    let own = |t: &String| k.fns[f].closures.iter().any(|(c, _, _)| c == t);
+    srcs[f].iter().filter(|(guard, _)| !ruled_out(guard)).any(|(_, src)| match src {
         Src::Fx(fx) => fx.iter().any(|e| e == effect),
-        Src::Site(i) => sites[callee][*i].0.iter().any(|t| k.fns[t].effects.contains_key(effect)),
+        Src::Site(i) => sites[f][*i].0.iter().any(|t| {
+            if own(t) {
+                guarded_has(k, sites, srcs, t, fixed, effect)
+            } else {
+                k.fns[t].effects.contains_key(effect)
+            }
+        }),
     })
 }
 
@@ -1155,6 +1308,12 @@ impl<'a> Exact<'a> {
             covered.insert(f.id.clone(), file);
             by_sym.entry(sym).or_insert_with(Vec::new).push(f.id.clone());
         }
+        // A closure is in the index if the function it is written in is.
+        for f in k.fns.values() {
+            if let Some(&file) = f.owner.as_ref().and_then(|o| covered.get(o)) {
+                covered.insert(f.id.clone(), file);
+            }
+        }
         Exact { ix, covered, by_sym }
     }
 
@@ -1545,6 +1704,73 @@ impl S {
         assert!(!k.modules.contains_key("crate::debug") && k.warnings.is_empty(), "{:?}", k.warnings);
         // Without features, nothing is left out.
         assert!(all.fns.contains_key("crate::never") && all.fns.contains_key("crate::S::gone"));
+    }
+
+    #[test]
+    fn stored_closures_are_followed() {
+        let dir = std::env::temp_dir().join(format!("fxmap-test-closures-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]
+name = \"demo\"
+version = \"0.1.0\"
+").unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            r#"
+pub struct Work { inner: Box<dyn FnOnce(u8) -> u8 + Send> }
+impl Work {
+    pub fn new<F: FnOnce(u8) -> u8 + Send + 'static>(f: F) -> Work { Work { inner: Box::new(f) } }
+    pub fn call(self, x: u8) -> u8 { (self.inner)(x) }
+}
+pub struct Job { work: Work }
+impl Job { pub fn run(self) -> u8 { self.work.call(1) } }
+pub fn build() -> Work { Work::new(move |x| { std::fs::write("out", "").ok(); x }) }
+pub fn spawn() -> Work {
+    Work::new(|x| { std::process::Command::new("rustc").spawn().ok(); x })
+}
+pub struct Hooks { all: Vec<Box<dyn Fn()>>, done: Option<Box<dyn Fn()>>, n: u8 }
+impl Hooks {
+    pub fn add(&mut self) { self.all.push(Box::new(|| { std::env::var("A").ok(); })); }
+    pub fn finish(&mut self) { self.done = Some(Box::new(|| { println!("done"); })); }
+    pub fn fire(&self) { for h in &self.all { h(); } }
+    pub fn end(&self) { if let Some(d) = &self.done { d(); } }
+    pub fn count(&self) -> u8 { self.n }
+}
+pub fn local() { let v = vec![1u8]; v.iter().for_each(|_| { std::fs::read("x").ok(); }); }
+pub fn nested() { let f = || { let g = || { std::env::set_var("B", "1"); }; g(); }; f(); }
+pub fn open(p: &str, create: bool) -> Option<Vec<u8>> {
+    std::fs::read(p).ok().or_else(|| { if create { std::fs::create_dir_all(p).ok(); } None })
+}
+pub fn open_ro(p: &str) { open(p, false); }
+"#,
+        )
+        .unwrap();
+        let mut k = crate::parse::load_crate(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        analyze(&mut k, &BTreeMap::new(), None, &Default::default());
+        let fx = |id: &str| -> Vec<String> {
+            let f = &k.fns[&format!("crate::{id}")];
+            f.effects.keys().map(|e| if f.unsure.contains(e) { format!("{e}?") } else { e.clone() }).collect()
+        };
+        // The creator of a closure keeps its effects, as before.
+        assert_eq!(fx("build"), ["fs.write"]);
+        assert_eq!(fx("local"), ["fs.read"]);
+        assert_eq!(fx("nested"), ["env"]);
+        // A call through the field runs one of the closures handed to `Work`.
+        assert_eq!(fx("Work::call"), ["fs.write?", "process?"]);
+        assert_eq!(fx("Job::run"), ["fs.write?", "process?"]);
+        // Pushed into a field, assigned to one: which field is not followed.
+        assert_eq!(fx("Hooks::fire"), ["env?", "stdout?"]);
+        assert_eq!(fx("Hooks::end"), ["env?", "stdout?"]);
+        assert!(fx("Hooks::count").is_empty());
+        // A closure's `if create` tests its function's parameter: `open(p, false)` creates nothing.
+        assert_eq!(fx("open"), ["fs.read", "fs.write"]);
+        assert_eq!(fx("open_ro"), ["fs.read"]);
+        // Closures are functions of their own, but not listed as the module's.
+        assert!(k.fns.contains_key("crate::build::{closure@9}"));
+        assert!(k.modules["crate"].fns.iter().all(|f| !f.contains("{closure")));
+        let listing = crate::render::in_file(&k, "src/lib.rs", None).unwrap();
+        assert!(!listing.contains("{closure"), "{listing}");
     }
 
     #[test]

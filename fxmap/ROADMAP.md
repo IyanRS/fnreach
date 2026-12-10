@@ -59,6 +59,18 @@ have ideas worth taking.
    cargo-capslock, which instruments the compiler and std test suites): a way to check `fxmap`'s
    effect rules for std against what the functions really do.
 
+6. **Closures stored and called later**: `Job::run` in cargo runs `(self.inner)(state)`, a
+   boxed closure that `Work::new(move |state| ..)` stored, and fxmap said it had no effects.
+   *Done 2026-12-10*: closures are functions of their own (`f::{closure@line}`); a call of a
+   closure kept in a struct's field reaches every closure handed to that struct (README,
+   "Closures"). On cargo, the 7 functions of the job queue's run path gain possible effects
+   (`process?`, `fs.write?`, ..) and no function loses one, with or without an index. A
+   function's `bool` parameter still rules out what a closure in it does under `if create`.
+   Found on the way: a `.unwrap()` after a call that made `panic` only possible left it only
+   possible; it is certain now (10 functions on cargo, 15 with the index). Left to do: closures
+   forwarded through a parameter before they are stored (`fn spawn(f: F) -> Job {
+   Job::new(Work::new(f)) }`), and function pointers.
+
 ## What the literature agrees with
 
 - Agents ignore tools they have: in CodeCompass (arXiv 2602.20048) the graph tool was used in

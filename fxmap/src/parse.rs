@@ -82,7 +82,7 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
         todo: 0,
     };
     let mut subs: Vec<&syn::ItemMod> = vec![];
-    let add_fn = |k: &mut Crate, m: &mut Module, mut f: Func| {
+    let add_fn = |k: &mut Crate, m: &mut Module, (mut f, cls): (Func, Vec<ClosureBody>)| {
         if k.fns.contains_key(&f.id) {
             // e.g. two `From` impls for one type: keep both, distinctly named.
             let mut n = 2;
@@ -91,6 +91,7 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
             }
             f.id = format!("{}#{n}", f.id);
         }
+        add_closures(k, &mut f, cls);
         m.fns.push(f.id.clone());
         k.fns.insert(f.id.clone(), f);
     };
@@ -177,8 +178,8 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
                                 continue;
                             }
                             let mut func = make_fn(&path, Some(&tr), None, Some(&s.generics), &f.attrs, &s.vis, &f.sig, block, &cx.file);
-                            func.display = format!("{}  (default in trait)", func.display);
-                            func.trait_default = true;
+                            func.0.display = format!("{}  (default in trait)", func.0.display);
+                            func.0.trait_default = true;
                             add_fn(k, &mut m, func);
                         }
                     }
@@ -276,7 +277,7 @@ fn make_fn(
     sig: &syn::Signature,
     block: &syn::Block,
     file: &Path,
-) -> Func {
+) -> (Func, Vec<ClosureBody>) {
     let name = match self_ty {
         Some(t) => format!("{t}::{}", sig.ident),
         None => sig.ident.to_string(),
@@ -323,7 +324,7 @@ fn make_fn(
     } else if is_pub {
         display = format!("pub {display}");
     }
-    Func {
+    let f = Func {
         id: format!("{module}::{name}"),
         module: module.to_string(),
         name,
@@ -343,22 +344,98 @@ fn make_fn(
         line: sig.ident.span().start().line,
         end_line: block.span().end().line,
         col: sig.ident.span().start().column,
-        refs: v.refs,
-        method_calls: v.methods,
-        recv_heads: v.recv_heads,
-        recv_rtys: v.recv_rtys,
         ret,
-        direct: v.direct,
         errors: error_types(sig),
         ret_types: ret_types(sig, self_ty),
         bool_params,
-        guards: v.guards,
-        const_args: v.const_args,
-        callees: BTreeMap::new(),
-        calls: vec![],
-        effects: BTreeMap::new(),
-        unsure: BTreeSet::new(),
-        recv_types: BTreeMap::new(),
+        ..Func::from_body(v.body)
+    };
+    (f, v.closures)
+}
+
+impl Func {
+    /// A function with what `body` does, and nothing else known yet. Its closures are linked
+    /// by `add_closures`: `closures` holds their indices until then.
+    fn from_body(b: Body) -> Func {
+        Func {
+            id: String::new(),
+            module: String::new(),
+            name: String::new(),
+            self_ty: None,
+            trait_impl: None,
+            trait_default: false,
+            is_pub: false,
+            is_method: false,
+            sig_norm: String::new(),
+            display: String::new(),
+            doc: String::new(),
+            body_hash: String::new(),
+            todo: false,
+            file: PathBuf::new(),
+            line: 0,
+            end_line: 0,
+            col: 0,
+            refs: b.refs,
+            method_calls: b.methods,
+            recv_heads: b.recv_heads,
+            recv_rtys: b.recv_rtys,
+            ret: None,
+            direct: b.direct,
+            errors: BTreeSet::new(),
+            ret_types: vec![],
+            bool_params: vec![],
+            guards: b.guards,
+            const_args: b.const_args,
+            fn_calls: b.fn_calls,
+            closures: b.closures.into_iter().map(|(i, l, c)| (i.to_string(), l, c)).collect(),
+            owner: None,
+            sink: None,
+            callees: BTreeMap::new(),
+            calls: vec![],
+            effects: BTreeMap::new(),
+            unsure: BTreeSet::new(),
+            recv_types: BTreeMap::new(),
+        }
+    }
+}
+
+/// Add the closures written in `f` (which has its final id) to the crate, as functions of
+/// their own named `{f}::{closure@line}`, and link each body to the closures it holds.
+fn add_closures(k: &mut Crate, f: &mut Func, cls: Vec<ClosureBody>) {
+    let mut ids: Vec<String> = Vec::with_capacity(cls.len());
+    for cb in &cls {
+        let base = format!("{}::{{closure@{}}}", f.id, cb.line);
+        let mut id = base.clone();
+        let mut n = 2;
+        while ids.contains(&id) {
+            id = format!("{base}#{n}");
+            n += 1;
+        }
+        ids.push(id);
+    }
+    let link = |v: &mut Vec<(String, usize, usize)>| {
+        for e in v.iter_mut() {
+            e.0 = ids[e.0.parse::<usize>().unwrap()].clone();
+        }
+    };
+    link(&mut f.closures);
+    for (cb, id) in cls.into_iter().zip(&ids) {
+        let mut c = Func::from_body(cb.body);
+        link(&mut c.closures);
+        c.name = format!("{}::{}", f.name, last_seg(id));
+        c.display = format!("closure in {}", f.name);
+        c.id = id.clone();
+        c.module = f.module.clone();
+        c.self_ty = f.self_ty.clone();
+        c.trait_default = f.trait_default;
+        c.body_hash = cb.hash;
+        c.file = f.file.clone();
+        c.line = cb.line;
+        c.col = cb.col;
+        c.end_line = cb.end_line;
+        c.owner = Some(f.id.clone());
+        c.sink = cb.sink;
+        k.fns.insert(c.id.clone(), c);
     }
 }
 
@@ -507,25 +584,108 @@ fn ident_of(p: &syn::Pat) -> Option<String> {
     }
 }
 
+/// What one body (a function's, or a closure's) does, as `Func` keeps it.
 #[derive(Default)]
-struct BodyVisitor {
-    /// Local variables and parameters in scope -> what is known of their type (None: nothing).
-    env: BTreeMap<String, Option<RTy>>,
-    generics: Generics,
+struct Body {
     recv_rtys: BTreeMap<(usize, usize), RTy>,
     refs: Vec<(Segs, usize, usize)>,
     methods: Vec<(String, usize, usize, bool)>,
     recv_heads: BTreeMap<(usize, usize), (String, usize, usize)>,
     direct: Vec<(String, String, usize)>,
+    guards: BTreeMap<(usize, usize), Guard>,
+    const_args: BTreeMap<(usize, usize), (Vec<(usize, bool)>, bool)>,
+    fn_calls: Vec<(RTy, usize, usize)>,
+    /// Closures written directly in this body: (index in `BodyVisitor::closures`, line, column).
+    closures: Vec<(usize, usize, usize)>,
+}
+
+/// A closure's body, which becomes a function of its own (see `Func::owner`).
+struct ClosureBody {
+    body: Body,
+    line: usize,
+    col: usize,
+    end_line: usize,
+    hash: String,
+    sink: Option<Sink>,
+}
+
+#[derive(Default)]
+struct BodyVisitor {
+    /// Local variables and parameters in scope -> what is known of their type (None: nothing).
+    env: BTreeMap<String, Option<RTy>>,
+    generics: Generics,
+    /// The body being visited: the function's, or the innermost closure's.
+    body: Body,
+    closures: Vec<ClosureBody>,
+    /// Closures (by the position of their first `|`) -> where they go.
+    sinks: BTreeMap<(usize, usize), Sink>,
     todo: bool,
     bool_params: Vec<String>,
     /// The `bool` parameter values the code being visited runs under.
     guard: Guard,
-    guards: BTreeMap<(usize, usize), Guard>,
-    const_args: BTreeMap<(usize, usize), (Vec<(usize, bool)>, bool)>,
+}
+
+/// The closure `e` is, through wrappers that keep it as it is (`Box::new(|..| ..)`,
+/// `Arc::new`, `Some`, a block or parentheses).
+fn closure_arg(e: &syn::Expr) -> Option<&syn::ExprClosure> {
+    match e {
+        syn::Expr::Closure(c) => Some(c),
+        syn::Expr::Paren(p) => closure_arg(&p.expr),
+        syn::Expr::Group(g) => closure_arg(&g.expr),
+        syn::Expr::Call(c) if c.args.len() == 1 => {
+            let syn::Expr::Path(p) = &*c.func else { return None };
+            let segs = path_segs(&p.path);
+            let ok = match segs.as_slice() {
+                [one] => matches!(one.as_str(), "Some" | "Ok"),
+                [.., ty, f] => matches!(ty.as_str(), "Box" | "Arc" | "Rc") && matches!(f.as_str(), "new" | "pin" | "from"),
+                _ => false,
+            };
+            if ok { closure_arg(&c.args[0]) } else { None }
+        }
+        _ => None,
+    }
+}
+
+fn closure_at(c: &syn::ExprClosure) -> (usize, usize) {
+    let at = c.or1_token.span.start();
+    (at.line, at.column)
 }
 
 impl BodyVisitor {
+    /// Visit closure `c` as a body of its own; `bind` binds its parameters first.
+    fn closure(&mut self, c: &syn::ExprClosure, bind: impl FnOnce(&mut Self)) {
+        let (line, col) = closure_at(c);
+        let saved_env = self.env.clone();
+        let outer = std::mem::take(&mut self.body);
+        for p in &c.inputs {
+            self.visit_pat(p);
+        }
+        bind(self);
+        self.visit_expr(&c.body);
+        let body = std::mem::replace(&mut self.body, outer);
+        self.env = saved_env;
+        let i = self.closures.len();
+        self.closures.push(ClosureBody {
+            body,
+            line,
+            col,
+            end_line: c.body.span().end().line,
+            hash: hash_str(&c.to_token_stream().to_string().replace("\r\n", "\n")),
+            sink: self.sinks.remove(&(line, col)),
+        });
+        self.body.closures.push((i, line, col));
+        // Code here that the closure's effects come from runs under the current guard.
+        self.at(line, col);
+    }
+
+    /// Note where closure `arg` goes. The outermost place wins: in `v.push(Box::new(|| ..))`,
+    /// `push`, not `Box::new`.
+    fn sink(&mut self, arg: &syn::Expr, s: Sink) {
+        if let Some(c) = closure_arg(arg) {
+            self.sinks.entry(closure_at(c)).or_insert(s);
+        }
+    }
+
     /// Bind the names in pattern `p` to what is known of a value of type `t`: a name, or the
     /// names in a tuple (`(k, v)`, `&(k, v)`).
     fn bind(&mut self, p: &syn::Pat, t: RTy) {
@@ -587,7 +747,7 @@ impl BodyVisitor {
 
     fn at(&mut self, line: usize, col: usize) {
         if !self.guard.is_empty() {
-            self.guards.insert((line, col), self.guard.clone());
+            self.body.guards.insert((line, col), self.guard.clone());
         }
     }
 
@@ -638,9 +798,26 @@ impl<'ast> Visit<'ast> for BodyVisitor {
     }
 
     fn visit_expr_closure(&mut self, c: &'ast syn::ExprClosure) {
-        let saved = self.env.clone();
-        visit::visit_expr_closure(self, c);
-        self.env = saved;
+        for a in &c.attrs {
+            self.visit_attribute(a);
+        }
+        self.closure(c, |_| {});
+    }
+
+    fn visit_expr_struct(&mut self, e: &'ast syn::ExprStruct) {
+        if e.qself.is_none() {
+            for f in &e.fields {
+                self.sink(&f.expr, Sink::Struct(path_segs(&e.path)));
+            }
+        }
+        visit::visit_expr_struct(self, e);
+    }
+
+    fn visit_expr_assign(&mut self, e: &'ast syn::ExprAssign) {
+        if let Some(t) = self.rty(&e.left) {
+            self.sink(&e.right, Sink::Assign(t));
+        }
+        visit::visit_expr_assign(self, e);
     }
 
     fn visit_expr_for_loop(&mut self, e: &'ast syn::ExprForLoop) {
@@ -746,21 +923,31 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         if e.qself.is_none() && !e.path.is_ident("self") {
             let segs = e.path.segments.iter().map(|s| s.ident.to_string()).collect();
             let at = e.path.segments.last().map_or(e.span().start(), |s| s.ident.span().start());
-            self.refs.push((segs, at.line, at.column));
+            self.body.refs.push((segs, at.line, at.column));
             self.at(at.line, at.column);
         }
         visit::visit_expr_path(self, e);
     }
 
     fn visit_expr_call(&mut self, e: &'ast syn::ExprCall) {
-        if let syn::Expr::Path(p) = &*e.func {
-            if let Some(last) = p.path.segments.last() {
-                let c = const_bools(e.args.iter());
-                if !c.is_empty() {
-                    let at = last.ident.span().start();
-                    self.const_args.insert((at.line, at.column), (c, true));
-                }
+        let named = match &*e.func {
+            syn::Expr::Path(p) => p.path.segments.last().map(|s| s.ident.span().start()),
+            _ => None,
+        };
+        if let Some(at) = named {
+            let c = const_bools(e.args.iter());
+            if !c.is_empty() {
+                self.body.const_args.insert((at.line, at.column), (c, true));
             }
+            for a in &e.args {
+                self.sink(a, Sink::Call { at: (at.line, at.column), recv: None });
+            }
+        }
+        // A call of a value: a variable or a field holding a closure (`(self.work)(state)`).
+        if let Some(t) = self.rty(&e.func) {
+            let at = named.unwrap_or_else(|| e.func.span().start());
+            self.body.fn_calls.push((t, at.line, at.column));
+            self.at(at.line, at.column);
         }
         visit::visit_expr_call(self, e);
     }
@@ -769,16 +956,16 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         let on_self = matches!(&*e.receiver, syn::Expr::Path(p) if p.path.is_ident("self"));
         let at = e.method.span().start();
         if let Some(t) = self.rty(&e.receiver) {
-            self.recv_rtys.insert((at.line, at.column), t);
+            self.body.recv_rtys.insert((at.line, at.column), t);
         }
-        self.methods.push((e.method.to_string(), at.line, at.column, on_self));
+        self.body.methods.push((e.method.to_string(), at.line, at.column, on_self));
         if let Some(h) = recv_head(&e.receiver) {
-            self.recv_heads.insert((at.line, at.column), h);
+            self.body.recv_heads.insert((at.line, at.column), h);
         }
         self.at(at.line, at.column);
         let c = const_bools(e.args.iter());
         if !c.is_empty() {
-            self.const_args.insert((at.line, at.column), (c, false));
+            self.body.const_args.insert((at.line, at.column), (c, false));
         }
         self.visit_expr(&e.receiver);
         let elem = if ELEM_CLOSURE_METHODS.contains(&e.method.to_string().as_str()) {
@@ -786,20 +973,18 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         } else {
             None
         };
+        let recv = self.rty(&e.receiver);
         for a in &e.args {
+            self.sink(a, Sink::Call { at: (at.line, at.column), recv: recv.clone() });
             match (a, &elem) {
                 (syn::Expr::Closure(c), Some(t)) => {
-                    let saved = self.env.clone();
-                    for p in &c.inputs {
-                        self.visit_pat(p);
-                    }
                     // Comparators (`sort_by(|a, b| ..)`) take two elements.
                     let two = e.method.to_string().ends_with("_by") && !e.method.to_string().ends_with("_by_key");
-                    for p in c.inputs.iter().take(if two { 2 } else { 1 }) {
-                        self.bind(p, t.clone());
-                    }
-                    self.visit_expr(&c.body);
-                    self.env = saved;
+                    self.closure(c, |v| {
+                        for p in c.inputs.iter().take(if two { 2 } else { 1 }) {
+                            v.bind(p, t.clone());
+                        }
+                    });
                 }
                 _ => self.visit_expr(a),
             }
@@ -824,7 +1009,7 @@ impl<'ast> Visit<'ast> for BodyVisitor {
     }
 
     fn visit_expr_unsafe(&mut self, e: &'ast syn::ExprUnsafe) {
-        self.direct.push(("unsafe".into(), "unsafe block".into(), e.span().start().line));
+        self.body.direct.push(("unsafe".into(), "unsafe block".into(), e.span().start().line));
         visit::visit_expr_unsafe(self, e);
     }
 
@@ -844,7 +1029,7 @@ impl<'ast> Visit<'ast> for BodyVisitor {
             _ => None,
         };
         if let Some(e) = effect {
-            self.direct.push((e.into(), format!("{name}!"), line));
+            self.body.direct.push((e.into(), format!("{name}!"), line));
         }
         // Macro arguments are opaque tokens to syn; most macros take
         // comma-separated expressions, so try that and look inside.
