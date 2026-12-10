@@ -309,6 +309,55 @@ pub fn path(k: &Crate, from: &str, to: &str) -> Result<String, String> {
     Ok(out)
 }
 
+/// The function of a dependency that `name` names, in the summaries of `ext`: the full path,
+/// or one path that ends in `::name`.
+pub fn find_ext(ext: &crate::analyze::Extern, name: &str) -> Option<String> {
+    if ext.contains_key(name) {
+        return Some(name.to_string());
+    }
+    let tail = format!("::{name}");
+    let mut hits = ext.keys().filter(|p| !p.contains(' ') && p.ends_with(&tail));
+    let first = hits.next()?;
+    hits.next().is_none().then(|| first.clone())
+}
+
+/// `path` to a function of a dependency: the shortest chain to a call of it that has an
+/// effect (calls without effects are not recorded), as `path` prints it.
+pub fn path_ext(k: &Crate, from: &str, to: &str) -> Result<String, String> {
+    let from = find_node(k, from)?;
+    let src = members(k, &from);
+    // A call of `to` itself, or of a function whose chain in its own crate goes through it.
+    let hit = |p: &str, chain: &str| p == to || chain.split(" -> ").any(|h| h.split(' ').next() == Some(to));
+    let dst: BTreeSet<String> = k
+        .fns
+        .values()
+        .filter(|f| f.ext_sites.iter().any(|(_, p, _, _, c)| hit(p, c)))
+        .map(|f| f.id.clone())
+        .collect();
+    let Some(chain) = bfs(k, &src, &dst) else {
+        return Ok(format!(
+            "no call path from {from} to {to} that fxmap can see: only calls into other crates that have an \
+             effect are recorded\n({SCOPE_NOTE}; calls through function pointers are not followed)\n"
+        ));
+    };
+    let first = &k.fns[&chain[0].0];
+    let mut out = format!("{}  ({}:{})\n", first.id, k.rel(&first.file), first.line);
+    for w in chain.windows(2) {
+        let (prev, _, _) = &w[0];
+        let (cur, line, hop) = &w[1];
+        out.push_str(&format!("  -> {cur}  (call at {}){}\n", site(k, prev, *line), hop_note(*hop)));
+    }
+    let last = &chain[chain.len() - 1].0;
+    let (_, p, line, _, c) = k.fns[last].ext_sites.iter().find(|(_, p, _, _, c)| hit(p, c)).unwrap();
+    out.push_str(&format!("  -> {p}  (call at {})\n", site(k, last, *line)));
+    if p != to {
+        let inside: Vec<&str> = c.split(" -> ").take_while(|h| h.split(' ').next() != Some(to)).collect();
+        out.push_str(&format!("  -> {} -> {to}  (inside the dependency)\n", inside.join(" -> ")));
+    }
+    out.push_str(&format!("{} calls in this crate (a shortest chain; there may be others)\n", chain.len()));
+    Ok(out)
+}
+
 /// Shortest chain of (function, line of the call that reached it, hop) from any of `src`
 /// to any of `dst`. Certain calls are preferred: `Drop` edges are only used when there is
 /// no chain without them.

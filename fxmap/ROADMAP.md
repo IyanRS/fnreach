@@ -116,18 +116,25 @@ have ideas worth taking.
    `unknown`, and the answer lists those calls (README, "Yes, no and unknown"). Statics are
    functions of their own, trait methods from other crates link to the crate's impls, and
    function pointers in struct literals are followed. On cargo, 191 functions that answered
-   "no `process`" now answer `unknown`. Left to do:
-   - Fewer unknowns from `dyn Write`: follow what is put in a `Box<dyn Write>` (cargo's `Shell`
-     holds stdout or stderr), as for closures stored in a struct.
+   "no `process`" now answer `unknown`.
+   A rerun of the three subagent tests found one wrong "no" (`list_files_walk` reads files
+   through `Path::is_dir` and walkdir's iterator in a `for` loop) and much `unknown` noise.
+   *Done the same day*: `Path` methods that read the file system are rules; `for` loops call
+   `into_iter`/`next`; writers are traced to what they hold (cargo's `Shell` writes to stdout
+   or stderr, or to what a caller of `from_write` gives it); a call by name does what the
+   methods of that name are shown to do, not what their own holes might. On cargo, `unknown`
+   fell by more than half (net 594 to 321, fs.write 515 to 199). The chain shown is the best
+   one, not the first found, and the answer lists each distinct place the effect happens.
+   `show` and `path` take a dependency's functions, and chains never loop. Left to do:
    - Dependencies have no index, so their method calls on values of unknown type are holes.
      Index the dependencies a question reaches, or type more receivers from syntax.
    - Calls that std makes into the crate's trait impls (`Display` in `format!`, `Ord` in a sort,
-     `Iterator::next` in a `for` loop, `From` in `?`) and a library's generic code calling its
-     caller's impls are assumed to do nothing. Link the obvious ones: `for` loops and `?`.
-   - The witness is the first chain found, not the most telling one (a `-Zbuild-std` path where
-     the common one is a plain `cargo` call). Prefer chains under no condition and without
-     unstable flags.
-   - Library functions (`gix::open`) cannot be given to `show` or `path`.
+     `From` in `?`) and a library's generic code calling its caller's impls are assumed to do
+     nothing.
+   - Which condition is the usual case cannot be told from the code: `package`'s chain still
+     goes through `-Zbuild-std` (one condition, as the common `rustc -vV` call under a cache
+     miss); the list of distinct places shows both.
+   - `path` to a dependency's function sees only calls into it that have an effect.
    - Constant arguments that rule a branch out (`TrackRenames::Disabled`), and `cfg` branches
      for other targets, could prune holes and effects.
 

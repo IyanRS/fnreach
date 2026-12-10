@@ -224,6 +224,8 @@ fn load_dep(dir: &Path, base: &Base, done: &mut BTreeMap<PathBuf, String>, ext: 
     }
     fx.extend(analyze::alias_entries(&k, &prefix));
     fx.insert(format!("crate {name}"), vec![]);
+    fx.extend(k.activated.iter().map(|p| (format!("calls {p}"), vec![])));
+    export_aliases(&k, &prefix, &mut fx, ext);
     if let Some((f, _)) = &file {
         let _ = std::fs::create_dir_all(f.parent().unwrap());
         let _ = std::fs::write(f, serde_json::to_string(&fx).unwrap_or_default());
@@ -238,7 +240,7 @@ fn load_dep(dir: &Path, base: &Base, done: &mut BTreeMap<PathBuf, String>, ext: 
 fn summary(k: &crate::model::Crate, id: &str, f: &crate::model::Func, prefix: &str) -> Vec<(String, String, bool)> {
     let mut v: Vec<(String, String, bool)> =
         f.effects.keys().map(|e| (e.clone(), witness(k, id, e).replace("crate::", prefix), f.unsure.contains(e))).collect();
-    v.extend(f.unknown.keys().map(|e| (format!("?{e}"), crate::check::unknown_witness(k, id, e).replace("crate::", prefix), true)));
+    v.extend(f.unknown.keys().map(|e| (format!("?{}", e.replace("crate::", prefix)), crate::check::unknown_witness(k, id, e).replace("crate::", prefix), true)));
     v
 }
 
@@ -372,7 +374,7 @@ fn read_toml(p: &Path) -> Option<toml::Value> {
 }
 
 /// Bumped when what a summary holds or how it is made changes, so old cache files are not used.
-const SUMMARY_VERSION: &str = "16";
+const SUMMARY_VERSION: &str = "23";
 
 /// The `Extern` key, while a dependency is analyzed, of the crates it depends on (directly or
 /// not): the code its calls can reach.
@@ -536,7 +538,8 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
         }
         fx.extend(analyze::alias_entries(&k, &prefix));
         fx.insert(format!("crate {name}"), vec![]);
-        export_aliases(&k, &prefix, &mut fx);
+        fx.extend(k.activated.iter().map(|p| (format!("calls {p}"), vec![])));
+        export_aliases(&k, &prefix, &mut fx, ext);
         if let Some(f) = &file {
             let _ = std::fs::create_dir_all(f.parent().unwrap());
             let _ = std::fs::write(f, serde_json::to_string(&fx).unwrap_or_default());
@@ -605,7 +608,7 @@ fn cache_dir() -> Option<PathBuf> {
 /// Other crates name a function by the path they import it from, which is often a re-export
 /// (`pub use connect::function::connect`). So the summary also holds every `use` alias of the
 /// crate whose target has a summary, chased through chains of re-exports.
-fn export_aliases(k: &crate::model::Crate, prefix: &str, fx: &mut Extern) {
+fn export_aliases(k: &crate::model::Crate, prefix: &str, fx: &mut Extern, ext: &Extern) {
     let key = |abs: &[String]| -> Option<String> {
         (abs.first().map(String::as_str) == Some("crate")).then(|| format!("{prefix}{}", abs[1..].join("::")))
     };
@@ -631,7 +634,16 @@ fn export_aliases(k: &crate::model::Crate, prefix: &str, fx: &mut Extern) {
                     }
                     // `use function::connect`: relative to this module when it names a child.
                     _ if k.modules.contains_key(&format!("{mpath}::{first}")) => here.iter().chain(segs).cloned().collect(),
-                    _ => continue,
+                    // Another crate's type alias (`pub use rustc_hash::FxHashMap as HashMap`).
+                    _ => {
+                        let a = key(&here.iter().cloned().chain([alias.clone()]).collect::<Vec<_>>());
+                        if let (Some(v), Some(a)) = (ext.get(&format!("type {}", segs.join("::"))), a) {
+                            if !fx.contains_key(&format!("type {a}")) {
+                                add.push((format!("type {a}"), v.clone()));
+                            }
+                        }
+                        continue;
+                    }
                 };
                 let (Some(t), Some(a)) = (key(&abs), key(&here.iter().cloned().chain([alias.clone()]).collect::<Vec<_>>())) else {
                     continue;

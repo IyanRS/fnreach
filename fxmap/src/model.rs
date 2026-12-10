@@ -57,6 +57,11 @@ pub struct Hole {
     pub name: Option<String>,
     /// The effects it could have (derived).
     pub fx: BTreeSet<String>,
+    /// The functions of this crate through a parameter of which the value the call is on
+    /// comes in (`Shell::from_write(out)` for a write to the `Box<dyn Write>` it keeps): the
+    /// call can do something only once the program calls one of them. Empty: no such
+    /// condition, or one of them is called.
+    pub via: Vec<String>,
 }
 
 pub type EffectMap = BTreeMap<String, Reason>;
@@ -184,6 +189,16 @@ pub struct Func {
     /// The method calls whose receiver is that field or variable itself (`x.m()`,
     /// `self.a.b.m()`, `(*x).m()`), not a value computed from it (`x.get().m()`).
     pub recv_direct: BTreeSet<(usize, usize)>,
+    /// Method calls that the syntax makes without writing them: a `for` loop's `into_iter`
+    /// (at `for`) and `next` (at `in`).
+    pub implicit: BTreeSet<(usize, usize)>,
+    /// Method call (line, column of the name) -> the method call its receiver is the result
+    /// of (`self.stderr()` in `self.stderr().write_all(..)`): name, line, column.
+    pub recv_call: BTreeMap<(usize, usize), (String, usize, usize)>,
+    /// The variables and fields this function returns (its tail, the tails of its branches,
+    /// its `return`s): name, line, column; `.name` for what a method call returns, `?` for a
+    /// value that is neither.
+    pub rets: Vec<(String, usize, usize)>,
     /// Method call (line, column of the name) -> what syntax says about its receiver's type,
     /// for linking it without an index.
     pub recv_rtys: BTreeMap<(usize, usize), RTy>,
@@ -254,6 +269,9 @@ pub struct Crate {
     pub warnings: Vec<String>,
     /// Lines of `#[cfg(test)]`/`#[test]` code per file (skipped by the analysis).
     pub test_lines: BTreeMap<PathBuf, usize>,
+    /// Functions of other crates that this crate calls and that a dependency's holes wait on
+    /// (see `Hole::via`): calling them makes those holes count.
+    pub activated: BTreeSet<String>,
 }
 
 /// The summary of a node: what a reader one level up needs to know.

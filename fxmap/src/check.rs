@@ -244,12 +244,26 @@ fn steps_in(k: &Crate, node: &str, effect: &str, unknown: bool) -> Vec<(String, 
     let mut hops: Vec<(String, Option<String>)> = vec![];
     let site = |cur: &str, line: usize| k.fns.get(cur).map(|f| format!("{}:{line}", k.rel(&f.file)));
     let mut cur = node.to_string();
+    let mut seen: std::collections::BTreeSet<(bool, String)> = std::collections::BTreeSet::new();
+    // After a call, `cur` is a function, even where a module has the same path (`fn config`
+    // next to `mod config`).
+    let mut called = false;
     for _ in 0..64 {
-        let reasons = if unknown { k.unknown_of(&cur) } else { k.effects_of(&cur) };
+        if !seen.insert((called, cur.clone())) {
+            // Each witness is chosen so that its chain ends; this only guards the output.
+            hops.push((format!("(back to `{cur}`: the chain loops here)"), None));
+            break;
+        }
+        let reasons = match (called, k.fns.get(&cur)) {
+            (true, Some(f)) => Some(if unknown { &f.unknown } else { &f.effects }),
+            _ if unknown => k.unknown_of(&cur),
+            _ => k.effects_of(&cur),
+        };
         match reasons.and_then(|m| m.get(effect)).cloned() {
             Some(Reason::Child { node }) => {
                 hops.push((node.clone(), None));
                 cur = node;
+                called = false;
             }
             Some(Reason::Via { callee, hop, line }) => {
                 let mut h = match hop {
@@ -269,6 +283,7 @@ fn steps_in(k: &Crate, node: &str, effect: &str, unknown: bool) -> Vec<(String, 
                 h.push_str(&call_note(k, &cur, line, &callee));
                 hops.push((h, site(&cur, line)));
                 cur = callee;
+                called = true;
             }
             Some(Reason::Extern { path, line, chain }) => {
                 let file = k.fns.get(&cur).map(|f| k.rel(&f.file)).unwrap_or_default();

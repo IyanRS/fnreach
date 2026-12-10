@@ -37,7 +37,7 @@ pub fn load_crate_with(root: &Path, features: Option<&BTreeSet<String>>) -> Resu
     if let Some(f) = &features {
         CfgFilter(f).visit_file_mut(&mut file);
     }
-    let mut k = Crate { root: root.to_path_buf(), modules: BTreeMap::new(), fns: BTreeMap::new(), warnings: vec![], test_lines: BTreeMap::new() };
+    let mut k = Crate { root: root.to_path_buf(), modules: BTreeMap::new(), fns: BTreeMap::new(), warnings: vec![], test_lines: BTreeMap::new(), activated: BTreeSet::new() };
     let cx = ModCtx { path: "crate".into(), parent: None, file: entry, child_dir: src, inline: false, is_pub: true, features };
     walk_module(&mut k, cx, &file.attrs, &file.items)?;
     Ok(k)
@@ -328,6 +328,7 @@ fn make_fn(
     };
     v.generics = generics;
     v.visit_block(block);
+    block_tail(block, &mut v.body.rets);
     let is_pub = trait_impl.is_some() || is_pub_vis(vis);
     let mut display = pretty_sig(sig);
     if let Some(t) = self_ty {
@@ -446,6 +447,9 @@ impl Func {
             method_calls: b.methods,
             recv_heads: b.recv_heads,
             recv_direct: b.recv_direct,
+            implicit: b.implicit,
+            recv_call: b.recv_call,
+            rets: b.rets,
             recv_rtys: b.recv_rtys,
             ret: None,
             direct: b.direct,
@@ -527,6 +531,76 @@ fn is_place(e: &syn::Expr) -> bool {
         Expr::Reference(r) => is_place(&r.expr),
         Expr::Unary(u) => matches!(u.op, syn::UnOp::Deref(_)) && is_place(&u.expr),
         _ => false,
+    }
+}
+
+/// The method call a receiver is the result of (`self.stderr()` in `self.stderr().write_all(..)`):
+/// its name and position.
+fn inner_call(e: &syn::Expr) -> Option<(String, usize, usize)> {
+    use syn::Expr;
+    match e {
+        Expr::MethodCall(m) => {
+            let at = m.method.span().start();
+            Some((m.method.to_string(), at.line, at.column))
+        }
+        Expr::Paren(p) => inner_call(&p.expr),
+        Expr::Group(g) => inner_call(&g.expr),
+        Expr::Reference(r) => inner_call(&r.expr),
+        Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => inner_call(&u.expr),
+        _ => None,
+    }
+}
+
+/// What a block gives back, as `ret_places` says.
+fn block_tail(b: &syn::Block, out: &mut Vec<(String, usize, usize)>) {
+    if let Some(syn::Stmt::Expr(e, None)) = b.stmts.last() {
+        ret_places(e, out);
+    }
+}
+
+/// The variables and fields a returned value is, through branches: `match self { A { out, .. }
+/// => out, B(w) => w }` gives `out` and `w`; a method call, `.name` at the name. Anything else
+/// gives `("?", 0, 0)`; arms that do
+/// not give a value (`return`, `panic!`) give nothing.
+fn ret_places(e: &syn::Expr, out: &mut Vec<(String, usize, usize)>) {
+    use syn::Expr;
+    let mut push = |i: &syn::Ident| {
+        let at = i.span().start();
+        out.push((i.to_string(), at.line, at.column));
+    };
+    match e {
+        Expr::Path(p) if p.path.get_ident().is_some() => push(p.path.get_ident().unwrap()),
+        Expr::Field(f) if matches!(f.member, syn::Member::Named(_)) => {
+            if let syn::Member::Named(i) = &f.member {
+                push(i)
+            }
+        }
+        Expr::Paren(p) => ret_places(&p.expr, out),
+        Expr::Group(g) => ret_places(&g.expr, out),
+        Expr::Reference(r) => ret_places(&r.expr, out),
+        Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => ret_places(&u.expr, out),
+        Expr::Cast(c) => ret_places(&c.expr, out),
+        Expr::Block(b) => block_tail(&b.block, out),
+        Expr::Unsafe(b) => block_tail(&b.block, out),
+        Expr::If(i) => {
+            block_tail(&i.then_branch, out);
+            if let Some((_, e)) = &i.else_branch {
+                ret_places(e, out);
+            }
+        }
+        Expr::Match(m) => {
+            for a in &m.arms {
+                ret_places(&a.body, out);
+            }
+        }
+        // What that method returns: `.name`.
+        Expr::MethodCall(m) => {
+            let at = m.method.span().start();
+            out.push((format!(".{}", m.method), at.line, at.column));
+        }
+        Expr::Return(_) | Expr::Break(_) | Expr::Continue(_) => {}
+        Expr::Macro(m) if ["panic", "unreachable", "todo", "unimplemented"].iter().any(|n| m.mac.path.is_ident(n)) => {}
+        _ => out.push(("?".into(), 0, 0)),
     }
 }
 
@@ -681,6 +755,9 @@ struct Body {
     methods: Vec<(String, usize, usize, bool)>,
     recv_heads: BTreeMap<(usize, usize), (String, usize, usize)>,
     recv_direct: BTreeSet<(usize, usize)>,
+    implicit: BTreeSet<(usize, usize)>,
+    recv_call: BTreeMap<(usize, usize), (String, usize, usize)>,
+    rets: Vec<(String, usize, usize)>,
     direct: Vec<(String, String, usize)>,
     guards: BTreeMap<(usize, usize), Guard>,
     conds: BTreeMap<(usize, usize), String>,
@@ -954,6 +1031,24 @@ impl<'ast> Visit<'ast> for BodyVisitor {
     fn visit_expr_for_loop(&mut self, e: &'ast syn::ExprForLoop) {
         let elem = self.rty(&e.expr).map(|t| RTy::Elem(Box::new(t)));
         self.visit_expr(&e.expr);
+        // The loop calls `IntoIterator::into_iter` on the value, then `Iterator::next` on what
+        // that returns: a walk of a directory happens there.
+        let (at_for, at_in) = (e.for_token.span.start(), e.in_token.span.start());
+        if let Some(t) = self.rty(&e.expr) {
+            self.body.recv_rtys.insert((at_in.line, at_in.column), RTy::MRet(Box::new(t.clone()), "into_iter".into()));
+            self.body.recv_rtys.insert((at_for.line, at_for.column), t);
+        }
+        if let Some(h) = recv_head(&e.expr) {
+            self.body.recv_heads.insert((at_for.line, at_for.column), h);
+            if is_place(&e.expr) {
+                self.body.recv_direct.insert((at_for.line, at_for.column));
+            }
+        }
+        for (m, at) in [("into_iter", at_for), ("next", at_in)] {
+            self.body.methods.push((m.to_string(), at.line, at.column, false));
+            self.body.implicit.insert((at.line, at.column));
+            self.at(at.line, at.column);
+        }
         let saved = self.env.clone();
         self.visit_pat(&e.pat);
         if let Some(t) = elem {
@@ -1099,6 +1194,13 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         visit::visit_expr_call(self, e);
     }
 
+    fn visit_expr_return(&mut self, r: &'ast syn::ExprReturn) {
+        if let Some(e) = &r.expr {
+            ret_places(e, &mut self.body.rets);
+        }
+        visit::visit_expr_return(self, r);
+    }
+
     fn visit_expr_method_call(&mut self, e: &'ast syn::ExprMethodCall) {
         let on_self = matches!(&*e.receiver, syn::Expr::Path(p) if p.path.is_ident("self"));
         let at = e.method.span().start();
@@ -1111,6 +1213,9 @@ impl<'ast> Visit<'ast> for BodyVisitor {
             if is_place(&e.receiver) {
                 self.body.recv_direct.insert((at.line, at.column));
             }
+        }
+        if let Some(c) = inner_call(&e.receiver) {
+            self.body.recv_call.insert((at.line, at.column), c);
         }
         self.at(at.line, at.column);
         let c = const_bools(e.args.iter());

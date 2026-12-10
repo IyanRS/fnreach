@@ -556,6 +556,16 @@ fn show_effect(k: &Crate, id: &str, e: &str) -> Result<String, String> {
             None => out.push_str(&format!("  {:>2}. {h}\n", i + 1)),
         }
     }
+    let places = sinks(k, id, e);
+    if places.len() > 1 {
+        out.push_str(&format!("Distinct places where `{e}` happens in what `{id}` calls ({}; certain ones first, each with the shortest way there):\n", places.len()));
+        for p in places.iter().take(ENTRIES_SHOWN) {
+            out.push_str(&format!("  - {p}\n"));
+        }
+        if places.len() > ENTRIES_SHOWN {
+            out.push_str(&format!("  ({} more)\n", places.len() - ENTRIES_SHOWN));
+        }
+    }
     let all = entries(k, id, e, true);
     if all.len() > 1 {
         out.push_str(&format!(
@@ -573,7 +583,11 @@ fn show_effect(k: &Crate, id: &str, e: &str) -> Result<String, String> {
         out.push_str("To check it, read just the call sites above.\n");
     } else if let Some((i, (h, site))) =
         steps.iter().enumerate().find(|(_, (h, _))| {
-            h.contains("possible targets)") || h.contains("(if the value is dropped") || h.contains("(linked by name only")
+            h.contains("possible targets)")
+                || h.contains("(if the value is dropped")
+                || h.contains("(linked by name only")
+                || h.contains("(possible only)")
+                || h.contains("of a trait from elsewhere")
         })
     {
         // Name the step that makes it uncertain: that is the one call worth reading.
@@ -598,6 +612,47 @@ fn show_effect(k: &Crate, id: &str, e: &str) -> Result<String, String> {
         out.push_str(&receiver_hint(k, id, &steps, i, e));
     }
     Ok(out)
+}
+
+/// The distinct places effect `e` happens in what `id` reaches: each call into std or another
+/// crate that does it (for a dependency, where its own chain ends), with the shortest chain of
+/// this crate's calls to it.
+fn sinks(k: &Crate, id: &str, e: &str) -> Vec<String> {
+    let mut seen: BTreeSet<String> = BTreeSet::from([id.to_string()]);
+    let mut queue: std::collections::VecDeque<(String, Vec<String>)> = std::collections::VecDeque::from([(id.to_string(), vec![])]);
+    let mut out: Vec<(bool, usize, String)> = vec![];
+    let mut found: BTreeSet<String> = BTreeSet::new();
+    while let Some((g, path)) = queue.pop_front() {
+        let Some(f) = k.fns.get(&g) else { continue };
+        let file = k.rel(&f.file);
+        for (fx, p, line, unsure, chain) in &f.ext_sites {
+            if fx != e {
+                continue;
+            }
+            // Where it happens: the end of the dependency's chain, or the call itself.
+            let place = match chain.rsplit(" -> ").find(|h| h.contains(" at ")).or(chain.rsplit(" -> ").next()).filter(|_| !chain.is_empty()) {
+                Some(end) => end.to_string(),
+                None => format!("{p} at {file}:{line}"),
+            };
+            let key = place.split(" (").next().unwrap_or(&place).to_string();
+            if !found.insert(key) {
+                continue;
+            }
+            let via: Vec<String> = path.iter().cloned().chain([format!("{}:{line}", f.id.trim_start_matches("crate::"))]).collect();
+            let conds = place.matches("(under ").count() + chain.matches("(under ").count();
+            out.push((*unsure, conds, format!("{}{place}  (via {})", if *unsure { "maybe: " } else { "" }, via.join(" -> "))));
+        }
+        for (t, line, _) in &f.calls {
+            if k.fns.get(t).is_some_and(|c| c.effects.contains_key(e)) && seen.insert(t.clone()) {
+                let mut p = path.clone();
+                p.push(format!("{}:{line}", f.id.trim_start_matches("crate::")));
+                queue.push_back((t.clone(), p));
+            }
+        }
+    }
+    // Certain ones first, then those under fewer conditions; else nearest first.
+    out.sort_by_key(|(u, c, _)| (*u, *c));
+    out.into_iter().map(|(_, _, s)| s).collect()
 }
 
 /// For the uncertain step `i` of a chain: the declared type of the value the call is made on
@@ -660,12 +715,14 @@ fn receiver_hint(k: &Crate, id: &str, steps: &[(String, Option<String>)], i: usi
 
 /// `unknown:` in `show`: effects neither proven nor ruled out.
 fn unknown_line(u: &EffectMap, out: &mut String) {
-    if no_effects() || u.is_empty() {
+    // `e@P`: waits on a call of `P` that nothing makes (`Hole::via`).
+    let keys: Vec<&String> = u.keys().filter(|e| !e.contains('@')).collect();
+    if no_effects() || keys.is_empty() {
         return;
     }
     out.push_str(&format!(
         "unknown:   {} (not ruled out: a reachable call fxmap cannot follow could do it; --effect NAME names the calls)\n",
-        fmt_set(&u.keys().collect::<Vec<_>>())
+        fmt_set(&keys)
     ));
 }
 
@@ -697,7 +754,7 @@ fn unknown_effect(k: &Crate, id: &str, e: &str) -> String {
             continue;
         }
         let at = |l: usize| format!("{}:{l}", k.rel(&func.file));
-        for h in func.holes.iter().filter(|h| h.fx.contains(e)) {
+        for h in func.holes.iter().filter(|h| h.fx.contains(e) && h.via.is_empty()) {
             found.push(format!("{}  in {}: {}", at(h.line), f.trim_start_matches("crate::"), h.what));
         }
         if let Some(Reason::Extern { path, line, .. }) = func.unknown.get(e) {
@@ -722,7 +779,9 @@ fn unknown_effect(k: &Crate, id: &str, e: &str) -> String {
 pub const NO_ASSUMES: &str = "This is a proof under these assumptions: std, FFI and `*-sys` functions do only \
 what the effect rules say; macros and derives do nothing beyond the arguments fxmap parses; and the calls \
 std or a library makes back into this crate's trait impls (`Display` in `format!`, `Ord` in a sort, \
-a callback a library keeps) are not followed.";
+a callback a library keeps) are not followed; a call fxmap cannot resolve to one function (a method on \
+a value of unknown type) does at most what the methods of that name are shown to do; and a `for` loop \
+over a value of unknown type walks a std collection or one of this crate's iterators.";
 
 /// The answer when `id` lacks effect `e`: what was searched, so that "no" can be trusted.
 fn no_effect(k: &Crate, id: &str, e: &str, have: &[&str]) -> String {
@@ -753,7 +812,61 @@ fn no_effect(k: &Crate, id: &str, e: &str, have: &[&str]) -> String {
             String::new()
         },
         fmt_set(have)
+    ) + &closure_params(k, id, e)
+}
+
+/// For a function that takes a closure or function value: that what it does is not part of
+/// the answer (a closure this function makes and passes on is).
+fn closure_params(k: &Crate, id: &str, e: &str) -> String {
+    let Some(f) = k.fns.get(id) else { return String::new() };
+    let d = f.display.replace(' ', "");
+    if !["Fn(", "FnMut(", "FnOnce(", "fn("].iter().any(|t| d.contains(t)) {
+        return String::new();
+    }
+    format!(
+        "It takes a closure or function as an argument: what that one does is up to each caller and \
+         is not part of this answer. A caller that passes one doing `{e}` has `{e}` itself.\n"
     )
+}
+
+/// `show` for a function of a dependency: what its summary says (its effects and one chain
+/// each), as `show` does for this crate's functions.
+pub fn show_ext(ext: &crate::analyze::Extern, id: &str, effect: Option<&str>) -> String {
+    let fx = &ext[id];
+    let mut out = format!(
+        "{id}: a function of a dependency. From its summary: its effects with one chain each, not its own calls \
+         (`path` and `callers` work on this crate's calls into it).\n"
+    );
+    let shown = |e: &str| fx.iter().filter(|(x, _, _)| x == e).map(|(_, c, u)| (c.clone(), *u)).next();
+    if let Some(e) = effect {
+        match (shown(e), shown(&format!("?{e}"))) {
+            (Some((c, false)), _) => out.push_str(&format!("yes, {e}: {c}\n")),
+            (Some((c, true)), _) => out.push_str(&format!("not certain, `{e}` is possible but unproven: {c}\n")),
+            (None, Some((c, _))) => out.push_str(&format!(
+                "unknown, `{e}` is neither proven nor ruled out: it reaches a call fxmap cannot follow: {c}\n"
+            )),
+            (None, None) => out.push_str(&format!(
+                "no `{e}`: its summary has every effect of what it reaches, and not this one.\n{NO_ASSUMES}\n"
+            )),
+        }
+        return out;
+    }
+    let kinds = |unknown: bool, unsure: bool| -> Vec<&str> {
+        fx.iter()
+            .filter(|(x, _, u)| x.starts_with('?') == unknown && !x.contains('@') && (unknown || *u == unsure))
+            .map(|(x, _, _)| x.trim_start_matches('?'))
+            .collect()
+    };
+    out.push_str(&format!("effects: {}\n", fmt_set(&kinds(false, false))));
+    for (name, v) in [("possible", kinds(false, true)), ("unknown", kinds(true, false))] {
+        if !v.is_empty() {
+            out.push_str(&format!("{name}: {}\n", fmt_set(&v)));
+        }
+    }
+    for (x, c, u) in fx.iter().filter(|(x, _, _)| !x.starts_with('?')) {
+        out.push_str(&format!("  {x}{}: {c}\n", if *u { " (possible)" } else { "" }));
+    }
+    out
 }
 
 pub fn json_dump(k: &Crate, spec: &Spec, issues: &[Issue]) -> String {

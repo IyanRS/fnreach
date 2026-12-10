@@ -259,7 +259,17 @@ fn run() -> Result<ExitCode, String> {
             }
         }
         "show" => {
-            let id = query::find_node(&k, positional.first().ok_or("show needs a NODE")?)?;
+            let name = positional.first().ok_or("show needs a NODE")?;
+            let id = match query::find_node(&k, name) {
+                Ok(id) => id,
+                Err(e) => match query::find_ext(&ext, name) {
+                    Some(p) => {
+                        print!("{}", render::show_ext(&ext, &p, opt("--effect").as_deref()));
+                        return Ok(ExitCode::SUCCESS);
+                    }
+                    None => return Err(e),
+                },
+            };
             let o = render::ShowOpts { full: flag("--full"), effect: opt("--effect") };
             print!("{}", render::show(&k, &spec, &issues, &id, &o)?);
         }
@@ -288,7 +298,10 @@ fn run() -> Result<ExitCode, String> {
         }
         "path" => {
             let [from, to] = positional[..] else { return Err("path needs FROM and TO".into()) };
-            print!("{}", query::path(&k, from, to)?);
+            match (query::find_node(&k, to), query::find_ext(&ext, to)) {
+                (Err(_), Some(p)) => print!("{}", query::path_ext(&k, from, &p)?),
+                _ => print!("{}", query::path(&k, from, to)?),
+            }
         }
         "check" if flag("--sarif") => {
             println!("{}", sarif::check(&k, &issues, &sarif::repo_prefix(&root)));
