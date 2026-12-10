@@ -69,6 +69,62 @@ pub(crate) const RULES: &[(&str, &str)] = &[
     ("std::os::windows::fs::symlink_file", "fs.write"),
     ("std::os::windows::fs::symlink_dir", "fs.write"),
     // The C library's calls by name (what `std` itself calls): a crate that calls them directly.
+    // rustix wraps the same system calls as libc (`rustix::fs::rename` is rename(2)).
+    ("rustix::fs::rename", "fs.write"),
+    ("rustix::fs::renameat", "fs.write"),
+    ("rustix::fs::renameat_with", "fs.write"),
+    ("rustix::fs::unlink", "fs.write"),
+    ("rustix::fs::unlinkat", "fs.write"),
+    ("rustix::fs::remove_dir", "fs.write"),
+    ("rustix::fs::mkdir", "fs.write"),
+    ("rustix::fs::mkdirat", "fs.write"),
+    ("rustix::fs::symlink", "fs.write"),
+    ("rustix::fs::symlinkat", "fs.write"),
+    ("rustix::fs::link", "fs.write"),
+    ("rustix::fs::linkat", "fs.write"),
+    ("rustix::fs::chmod", "fs.write"),
+    ("rustix::fs::fchmod", "fs.write"),
+    ("rustix::fs::chmodat", "fs.write"),
+    ("rustix::fs::chown", "fs.write"),
+    ("rustix::fs::fchown", "fs.write"),
+    ("rustix::fs::chownat", "fs.write"),
+    ("rustix::fs::ftruncate", "fs.write"),
+    ("rustix::fs::fallocate", "fs.write"),
+    ("rustix::fs::utimensat", "fs.write"),
+    ("rustix::fs::futimens", "fs.write"),
+    ("rustix::fs::setxattr", "fs.write"),
+    ("rustix::fs::lsetxattr", "fs.write"),
+    ("rustix::fs::fsetxattr", "fs.write"),
+    ("rustix::fs::removexattr", "fs.write"),
+    ("rustix::fs::lremovexattr", "fs.write"),
+    ("rustix::fs::fremovexattr", "fs.write"),
+    ("rustix::fs::mknodat", "fs.write"),
+    ("rustix::fs::copy_file_range", "fs.write"),
+    ("rustix::fs::memfd_create", "fs.write"),
+    ("rustix::fs::stat", "fs.read"),
+    ("rustix::fs::lstat", "fs.read"),
+    ("rustix::fs::fstat", "fs.read"),
+    ("rustix::fs::statat", "fs.read"),
+    ("rustix::fs::statx", "fs.read"),
+    ("rustix::fs::statfs", "fs.read"),
+    ("rustix::fs::fstatfs", "fs.read"),
+    ("rustix::fs::readlink", "fs.read"),
+    ("rustix::fs::readlinkat", "fs.read"),
+    ("rustix::fs::access", "fs.read"),
+    ("rustix::fs::accessat", "fs.read"),
+    ("rustix::fs::getxattr", "fs.read"),
+    ("rustix::fs::lgetxattr", "fs.read"),
+    ("rustix::fs::fgetxattr", "fs.read"),
+    ("rustix::fs::listxattr", "fs.read"),
+    ("rustix::fs::llistxattr", "fs.read"),
+    ("rustix::fs::flistxattr", "fs.read"),
+    ("rustix::fs::Dir", "fs.read"),
+    ("rustix::fs::open", "fs.read"),
+    ("rustix::fs::openat", "fs.read"),
+    ("rustix::net", "net"),
+    ("rustix::process::kill_process", "process"),
+    ("rustix::process::kill_process_group", "process"),
+    ("rustix::process::kill_current_process_group", "process"),
     ("libc::chown", "fs.write"),
     ("libc::fchown", "fs.write"),
     ("libc::lchown", "fs.write"),
@@ -1073,7 +1129,8 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         for (targets, line, _, _) in &sites[id] {
             for t in targets {
                 let g = &k.fns[t];
-                if g.owner.is_some() && g.line == *line && crate::check::runs_later(&crate::check::call_note(k, id, *line, t)) {
+                let note = crate::check::call_note(k, id, *line, t);
+                if g.owner.is_some() && g.line == *line && crate::check::runs_later(&note)  {
                     later.insert((id.clone(), *line, t.clone()));
                 }
             }
@@ -1195,9 +1252,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                                 continue;
                             }
                             // A closure made here that runs only if what it is passed to calls it.
-                            let later = k.fns[t].owner.is_some()
-                                && k.fns[t].line == *line
-                                && crate::check::runs_later(&crate::check::call_note(k, id, *line, t));
+                            let later = later.contains(&(id.clone(), *line, t.clone()));
                             let certain = matches!(hop, Hop::Call | Hop::OneOf(_))
                                 && !later
                                 && !ts.0

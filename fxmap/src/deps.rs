@@ -459,7 +459,7 @@ fn read_toml(p: &Path) -> Option<toml::Value> {
 }
 
 /// Bumped when what a summary holds or how it is made changes, so old cache files are not used.
-const SUMMARY_VERSION: &str = "34";
+const SUMMARY_VERSION: &str = "35";
 
 /// The `Extern` key, while a dependency is analyzed, of the crates it depends on (directly or
 /// not): the code its calls can reach.

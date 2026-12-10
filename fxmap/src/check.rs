@@ -200,6 +200,17 @@ pub fn call_note(k: &Crate, caller: &str, line: usize, callee: &str) -> String {
                     (Some(n), false) if last == Some("spawn") => {
                         out.push_str(&format!(" (a closure passed to `{n}`: it runs on a new thread or task)"))
                     }
+                    // A function of this crate that calls the function values it is given
+                    // (`f(path)`): it runs there.
+                    (Some(n), false)
+                        if {
+                            let mut same = k.fns.values().filter(|g| g.owner.is_none() && g.id.rsplit("::").next() == last);
+                            let first = same.next();
+                            first.is_some_and(|g| !g.fn_calls.is_empty()) && same.all(|g| !g.fn_calls.is_empty())
+                        } =>
+                    {
+                        out.push_str(&format!(" (a closure passed to `{n}`, which calls the function it is given)"))
+                    }
                     (Some(n), false) => out.push_str(&format!(" (a closure passed to `{n}`: it runs when and if `{n}` calls it)")),
                     _ => {}
                 }

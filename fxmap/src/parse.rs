@@ -251,10 +251,15 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
                 None => cx.child_dir.join(format!("{name}.rs")),
             };
             let b = child_dir.join("mod.rs");
+            // Only under a `cfg_attr`: the first of those files there is (fxmap reads one
+            // platform's: on others, the module's functions may do differently).
+            let by_cfg = cfg_paths(&im.attrs).into_iter().map(|p| cx.file.parent().unwrap_or(Path::new(".")).join(p)).find(|p| p.exists());
             let file_path = if a.exists() {
                 a
             } else if b.exists() {
                 b
+            } else if let Some(c) = by_cfg {
+                c
             } else {
                 // Generated or platform-specific files: skip, don't abort.
                 k.warnings.push(format!("{}: `mod {name};` but neither {} nor {} exists", k.rel(&cx.file), k.rel(&a), k.rel(&b)));
@@ -1666,6 +1671,23 @@ fn path_attr(attrs: &[syn::Attribute]) -> Option<String> {
         },
         _ => None,
     })
+}
+
+/// The files a module is read from on one platform or another:
+/// `#[cfg_attr(unix, path = "unix.rs")] #[cfg_attr(windows, path = "windows.rs")] mod platform;`.
+fn cfg_paths(attrs: &[syn::Attribute]) -> Vec<String> {
+    let mut out = vec![];
+    for a in attrs.iter().filter(|a| a.path().is_ident("cfg_attr")) {
+        let Ok(args) = a.parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated) else { continue };
+        for m in args.iter().skip(1) {
+            if let syn::Meta::NameValue(nv) = m {
+                if let (true, syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. })) = (nv.path.is_ident("path"), &nv.value) {
+                    out.push(s.value());
+                }
+            }
+        }
+    }
+    out
 }
 
 fn is_pub_vis(v: &syn::Visibility) -> bool {
