@@ -78,6 +78,7 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
         aliases: BTreeMap::new(),
         effects: BTreeMap::new(),
         unsure: BTreeSet::new(),
+        unknown: BTreeMap::new(),
         errors: BTreeSet::new(),
         todo: 0,
     };
@@ -183,6 +184,19 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
                             add_fn(k, &mut m, func);
                         }
                     }
+                }
+            }
+            // A static's initializer runs when it is first used (`LazyLock::new(|| ..)`, the
+            // initializer of a `thread_local!`); a constant one does nothing at run time.
+            syn::Item::Static(st) => {
+                if !is_cfg_test(&st.attrs) {
+                    add_fn(k, &mut m, make_static(&path, st, &cx.file));
+                }
+            }
+            syn::Item::Macro(im) if is_cfg_test(&im.attrs) => {}
+            syn::Item::Macro(im) if im.mac.path.segments.last().is_some_and(|s| s.ident == "lazy_static" || s.ident == "thread_local") => {
+                for st in macro_statics(&im.mac) {
+                    add_fn(k, &mut m, make_static(&path, &st, &cx.file));
                 }
             }
             syn::Item::Type(s) => {
@@ -353,6 +367,59 @@ fn make_fn(
     (f, v.closures)
 }
 
+/// The initializer of a `static` as a function of its own, named like the static: a use of
+/// the static is a call of it.
+fn make_static(module: &str, st: &syn::ItemStatic, file: &Path) -> (Func, Vec<ClosureBody>) {
+    let mut v = BodyVisitor::default();
+    v.visit_expr(&st.expr);
+    let name = st.ident.to_string();
+    let is_pub = is_pub_vis(&st.vis);
+    let ty = compact(&st.ty.to_token_stream().to_string());
+    let f = Func {
+        id: format!("{module}::{name}"),
+        module: module.to_string(),
+        name: name.clone(),
+        is_pub,
+        sig_norm: format!("static {name} : {ty}"),
+        display: format!("{}static {name}: {ty}  (its initializer: it runs when the static is first used)", if is_pub { "pub " } else { "" }),
+        doc: doc_of(&st.attrs),
+        body_hash: hash_str(&st.expr.to_token_stream().to_string().replace("
+", "
+")),
+        todo: v.todo,
+        file: file.to_path_buf(),
+        line: st.ident.span().start().line,
+        end_line: st.expr.span().end().line,
+        col: st.ident.span().start().column,
+        is_static: true,
+        ..Func::from_body(v.body)
+    };
+    (f, v.closures)
+}
+
+/// The statics declared in a `lazy_static! { static ref X: T = e; }` or `thread_local! { static
+/// X: T = e; }`: the same syntax as a `static` item, but for `ref` and `const { e }`.
+fn macro_statics(mac: &syn::Macro) -> Vec<syn::ItemStatic> {
+    use proc_macro2::TokenTree;
+    let mut out: Vec<TokenTree> = vec![];
+    for t in mac.tokens.clone() {
+        let after_static = matches!(out.last(), Some(TokenTree::Ident(i)) if i == "static");
+        if matches!(&t, TokenTree::Ident(i) if i == "ref") && after_static {
+            continue;
+        }
+        out.push(t);
+    }
+    let ts: proc_macro2::TokenStream = out.into_iter().collect();
+    let Ok(f) = syn::parse2::<syn::File>(ts) else { return vec![] };
+    f.items
+        .into_iter()
+        .filter_map(|i| match i {
+            syn::Item::Static(s) => Some(s),
+            _ => None,
+        })
+        .collect()
+}
+
 impl Func {
     /// A function with what `body` does, and nothing else known yet. Its closures are linked
     /// by `add_closures`: `closures` holds their indices until then.
@@ -378,6 +445,7 @@ impl Func {
             refs: b.refs,
             method_calls: b.methods,
             recv_heads: b.recv_heads,
+            recv_direct: b.recv_direct,
             recv_rtys: b.recv_rtys,
             ret: None,
             direct: b.direct,
@@ -388,15 +456,19 @@ impl Func {
             conds: b.conds,
             const_args: b.const_args,
             fn_calls: b.fn_calls,
+            struct_fns: b.struct_fns,
             closures: b.closures.into_iter().map(|(i, l, c)| (i.to_string(), l, c)).collect(),
             owner: None,
             sink: None,
+            is_static: false,
+            holes: vec![],
             callees: BTreeMap::new(),
             calls: vec![],
             effects: BTreeMap::new(),
             unsure: BTreeSet::new(),
             recv_types: BTreeMap::new(),
             ext_sites: vec![],
+            unknown: BTreeMap::new(),
         }
     }
 }
@@ -443,6 +515,21 @@ fn add_closures(k: &mut Crate, f: &mut Func, cls: Vec<ClosureBody>) {
 
 /// The field or variable a receiver expression starts from, through method calls, `?`,
 /// `.await`, derefs, borrows and indexing: `self.a.b.get(x)?` -> `b`, `(**self)` -> `self`.
+/// A variable or a field of one, maybe borrowed or dereferenced: its declared type is the
+/// receiver's (up to references).
+fn is_place(e: &syn::Expr) -> bool {
+    use syn::Expr;
+    match e {
+        Expr::Path(p) => p.path.get_ident().is_some(),
+        Expr::Field(f) => is_place(&f.base),
+        Expr::Paren(p) => is_place(&p.expr),
+        Expr::Group(g) => is_place(&g.expr),
+        Expr::Reference(r) => is_place(&r.expr),
+        Expr::Unary(u) => matches!(u.op, syn::UnOp::Deref(_)) && is_place(&u.expr),
+        _ => false,
+    }
+}
+
 fn recv_head(e: &syn::Expr) -> Option<(String, usize, usize)> {
     use syn::Expr;
     match e {
@@ -593,11 +680,13 @@ struct Body {
     refs: Vec<(Segs, usize, usize)>,
     methods: Vec<(String, usize, usize, bool)>,
     recv_heads: BTreeMap<(usize, usize), (String, usize, usize)>,
+    recv_direct: BTreeSet<(usize, usize)>,
     direct: Vec<(String, String, usize)>,
     guards: BTreeMap<(usize, usize), Guard>,
     conds: BTreeMap<(usize, usize), String>,
     const_args: BTreeMap<(usize, usize), (Vec<(usize, bool)>, bool)>,
     fn_calls: Vec<(RTy, usize, usize)>,
+    struct_fns: Vec<(Segs, Segs)>,
     /// Closures written directly in this body: (index in `BodyVisitor::closures`, line, column).
     closures: Vec<(usize, usize, usize)>,
 }
@@ -839,6 +928,17 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         if e.qself.is_none() {
             for f in &e.fields {
                 self.sink(&f.expr, Sink::Struct(path_segs(&e.path)));
+                // A function (not a local) as the value: `drop: object_drop::<E> as unsafe fn(..)`.
+                let mut v = &f.expr;
+                while let syn::Expr::Cast(c) = v {
+                    v = &c.expr;
+                }
+                if let syn::Expr::Path(p) = v {
+                    let local = p.path.get_ident().is_some_and(|i| self.env.contains_key(&i.to_string()));
+                    if p.qself.is_none() && !local {
+                        self.body.struct_fns.push((path_segs(&e.path), path_segs(&p.path)));
+                    }
+                }
             }
         }
         visit::visit_expr_struct(self, e);
@@ -1008,6 +1108,9 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         self.body.methods.push((e.method.to_string(), at.line, at.column, on_self));
         if let Some(h) = recv_head(&e.receiver) {
             self.body.recv_heads.insert((at.line, at.column), h);
+            if is_place(&e.receiver) {
+                self.body.recv_direct.insert((at.line, at.column));
+            }
         }
         self.at(at.line, at.column);
         let c = const_bools(e.args.iter());

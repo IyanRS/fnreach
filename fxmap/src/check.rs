@@ -175,6 +175,9 @@ pub fn witness_hops(k: &Crate, node: &str, effect: &str) -> Vec<String> {
 pub fn call_note(k: &Crate, caller: &str, line: usize, callee: &str) -> String {
     let mut out = String::new();
     let Some(f) = k.fns.get(caller) else { return out };
+    if k.fns.get(callee).is_some_and(|g| g.is_static) {
+        out.push_str(" (the static's initializer: it runs the first time the static is used)");
+    }
     if let Some(g) = k.fns.get(callee).filter(|g| g.owner.is_some() && g.line == line) {
         // The closure is made here; when its body runs depends on where it goes.
         match &g.sink {
@@ -224,11 +227,26 @@ const IMMEDIATE_CLOSURE_FNS: &[&str] = &[
 /// The hops of `witness`, each with the call site that leads to it (`file:line` in the
 /// previous hop's function), where there is one.
 pub fn witness_steps(k: &Crate, node: &str, effect: &str) -> Vec<(String, Option<String>)> {
+    steps_in(k, node, effect, false)
+}
+
+/// Like `witness_steps`, for an effect that is unknown (see `Func::unknown`): the chain to the
+/// call fxmap could not follow.
+pub fn unknown_steps(k: &Crate, node: &str, effect: &str) -> Vec<(String, Option<String>)> {
+    steps_in(k, node, effect, true)
+}
+
+pub fn unknown_witness(k: &Crate, node: &str, effect: &str) -> String {
+    unknown_steps(k, node, effect).into_iter().map(|(h, _)| h).collect::<Vec<_>>().join(" -> ")
+}
+
+fn steps_in(k: &Crate, node: &str, effect: &str, unknown: bool) -> Vec<(String, Option<String>)> {
     let mut hops: Vec<(String, Option<String>)> = vec![];
     let site = |cur: &str, line: usize| k.fns.get(cur).map(|f| format!("{}:{line}", k.rel(&f.file)));
     let mut cur = node.to_string();
     for _ in 0..64 {
-        match k.effects_of(&cur).and_then(|m| m.get(effect)).cloned() {
+        let reasons = if unknown { k.unknown_of(&cur) } else { k.effects_of(&cur) };
+        match reasons.and_then(|m| m.get(effect)).cloned() {
             Some(Reason::Child { node }) => {
                 hops.push((node.clone(), None));
                 cur = node;
@@ -243,6 +261,10 @@ pub fn witness_steps(k: &Crate, node: &str, effect: &str) -> Vec<(String, Option
                         if n > 1 { format!("; one of {n} methods of that name") } else { String::new() }
                     ),
                     Hop::Drop => format!("{callee} (if the value is dropped here)"),
+                    Hop::Impl(n) => format!(
+                        "{callee} (an implementation in this crate of a trait from elsewhere: the type the method is called on is not known{})",
+                        if n > 1 { format!("; one of {n} implementations") } else { String::new() }
+                    ),
                 };
                 h.push_str(&call_note(k, &cur, line, &callee));
                 hops.push((h, site(&cur, line)));

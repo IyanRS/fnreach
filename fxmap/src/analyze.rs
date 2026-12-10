@@ -35,6 +35,21 @@ pub(crate) const RULES: &[(&str, &str)] = &[
     ("std::fs::File::set_permissions", "fs.write"),
     ("std::fs::File::set_times", "fs.write"),
     ("std::fs::File::set_modified", "fs.write"),
+    // `Read` and `Write` on a file (`impl Write for File` and for `&File`).
+    ("std::fs::File::write", "fs.write"),
+    ("std::fs::File::write_all", "fs.write"),
+    ("std::fs::File::write_fmt", "fs.write"),
+    ("std::fs::File::write_vectored", "fs.write"),
+    ("std::fs::File::write_all_vectored", "fs.write"),
+    ("std::fs::&File::write", "fs.write"),
+    ("std::fs::&File::write_vectored", "fs.write"),
+    ("std::fs::File::read", "fs.read"),
+    ("std::fs::File::read_exact", "fs.read"),
+    ("std::fs::File::read_to_end", "fs.read"),
+    ("std::fs::File::read_to_string", "fs.read"),
+    ("std::fs::File::read_vectored", "fs.read"),
+    ("std::fs::&File::read", "fs.read"),
+    ("std::fs::&File::read_vectored", "fs.read"),
     ("std::os::unix::fs::symlink", "fs.write"),
     ("std::os::windows::fs::symlink_file", "fs.write"),
     ("std::os::windows::fs::symlink_dir", "fs.write"),
@@ -178,7 +193,23 @@ type Site = (Vec<String>, usize, Hop, Option<(Vec<(usize, bool)>, bool)>);
 /// What the first pass finds for one function: its call sites, the effects of its own code
 /// (and which of those are only possible), where each effect comes from, and the targets of
 /// each call by the position of its name.
-type Link = (Vec<Site>, EffectMap, BTreeSet<String>, Vec<(Guard, Src)>, BTreeMap<(usize, usize), Vec<String>>);
+type Link = (
+    Vec<Site>,
+    EffectMap,
+    BTreeSet<String>,
+    Vec<(Guard, Src)>,
+    BTreeMap<(usize, usize), Vec<String>>,
+    Vec<Hole>,
+    EffectMap,
+);
+
+/// How a call's targets were found (see `Hop`).
+#[derive(Clone, Copy, PartialEq)]
+enum How {
+    Exact,
+    Name,
+    Impl,
+}
 
 /// Per function: the closures each call of a stored closure may run, line, column.
 type StoredCalls = BTreeMap<String, Vec<(Vec<String>, usize, usize)>>;
@@ -273,11 +304,29 @@ fn stored_closure_calls(
             stored.entry(s).or_default().insert(c.id.clone());
         }
     }
+    // Struct -> the functions named as field values in its literals.
+    let mut stored_fns: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for g in k.fns.values() {
+        for (st, fp) in &g.struct_fns {
+            let p = guess.r.resolve(&g.module, g.self_ty.as_deref(), fp);
+            if k.fns.contains_key(&p) {
+                let s = short_ty(&guess.r.resolve(&g.module, g.self_ty.as_deref(), st)).to_string();
+                stored_fns.entry(s).or_default().insert(p);
+            }
+        }
+    }
     for id in ids {
         let f = &k.fns[id];
         for (t, line, col) in &f.fn_calls {
-            let Some(s) = holder(f, t, true) else { continue };
-            let targets: Vec<String> = stored.get(&s).into_iter().flatten().filter(|c| *c != id).cloned().collect();
+            let fns = holder(f, t, false).and_then(|s| stored_fns.get(&s));
+            let Some(s) = holder(f, t, true) else {
+                if let Some(fns) = fns {
+                    out.entry(id.clone()).or_default().push((fns.iter().cloned().collect(), *line, *col));
+                }
+                continue;
+            };
+            let targets: Vec<String> =
+                stored.get(&s).into_iter().flatten().chain(fns.into_iter().flatten()).filter(|c| *c != id).cloned().collect();
             if !targets.is_empty() {
                 out.entry(id.clone()).or_default().push((targets, *line, *col));
             }
@@ -333,6 +382,13 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
     }
 
     let ids: Vec<String> = k.fns.keys().cloned().collect();
+    // This crate's implementations of each trait, by the trait's name.
+    let mut impls_of: HashMap<String, Vec<String>> = HashMap::new();
+    for f in k.fns.values() {
+        if let Some(t) = &f.trait_impl {
+            impls_of.entry(last_seg(t.split('<').next().unwrap_or(t)).to_string()).or_default().push(f.id.clone());
+        }
+    }
     // Method calls in indexed functions that rust-analyzer could not resolve: they are not
     // linked, so an effect behind one would be missed. `LOD_DEBUG_UNRESOLVED=1` lists them.
     let unresolved: RefCell<Vec<String>> = RefCell::new(vec![]);
@@ -353,15 +409,20 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                 let mut at: BTreeMap<(usize, usize), Vec<String>> = BTreeMap::new();
                 let mut srcs: Vec<(Guard, Src)> = vec![];
                 let mut effects = EffectMap::new();
+                let mut holes: Vec<Hole> = vec![];
+                // Effects a call into another crate may have, that its summary could not rule out.
+                let mut ext_unknown = EffectMap::new();
                 // Effects of calls into other crates that are only possible there.
                 let mut unsure_direct: BTreeSet<String> = BTreeSet::new();
                 let guard = |line: usize, col: usize| f.guards.get(&(line, col)).cloned().unwrap_or_default();
-                let mut site = |targets: Vec<String>, line: usize, col: usize, srcs: &mut Vec<(Guard, Src)>, named: bool| {
+                let mut site = |targets: Vec<String>, line: usize, col: usize, srcs: &mut Vec<(Guard, Src)>, how: How| {
                     let t: Vec<String> = targets.into_iter().filter(|t| t != id).collect();
                     at.entry((line, col)).or_default().extend(t.iter().cloned());
                     if !t.is_empty() {
-                        let hop = if named {
+                        let hop = if how == How::Name {
                             Hop::Name(t.len())
+                        } else if how == How::Impl {
+                            Hop::Impl(t.len())
                         } else if t.len() > 1 {
                             Hop::OneOf(t.len())
                         } else {
@@ -378,6 +439,10 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                 let mut external = |p: &str, rules: &[(String, String)], line: usize, effects: &mut EffectMap, maybe: bool| -> Option<Vec<String>> {
                     if let Some(fx) = ext.get(p) {
                         for (e, chain, unsure) in fx {
+                            if let Some(e) = e.strip_prefix('?') {
+                                ext_unknown.entry(e.to_string()).or_insert(Reason::Extern { path: p.to_string(), line, chain: chain.clone() });
+                                continue;
+                            }
                             let unsure = *unsure || maybe;
                             ext_sites.borrow_mut().entry(id.clone()).or_default().push((e.clone(), p.to_string(), line, unsure, chain.clone()));
                             if !effects.contains_key(e) {
@@ -389,7 +454,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                                 unsure_direct.remove(e);
                             }
                         }
-                        return Some(fx.iter().map(|(e, _, _)| e.clone()).collect());
+                        return Some(fx.iter().filter(|(e, _, _)| !e.starts_with('?')).map(|(e, _, _)| e.clone()).collect());
                     }
                     if let Some(e) = match_rule(rules, p) {
                         ext_sites.borrow_mut().entry(id.clone()).or_default().push((e.clone(), p.to_string(), line, false, String::new()));
@@ -402,7 +467,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                     None
                 };
                 for (c, line, col) in &f.closures {
-                    site(vec![c.clone()], *line, *col, &mut srcs, false);
+                    site(vec![c.clone()], *line, *col, &mut srcs, How::Exact);
                 }
                 for (e, src, line) in &f.direct {
                     effects.entry(e.clone()).or_insert(Reason::Direct { source: src.clone(), line: *line });
@@ -419,7 +484,12 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                         }
                         let targets = x.targets(k, sym);
                         if !targets.is_empty() {
-                            site(targets, *line, *col, &mut srcs, false);
+                            site(targets, *line, *col, &mut srcs, How::Exact);
+                            continue;
+                        }
+                        let (impls, how) = trait_impl_targets(k, &impls_of, x.ix, sym, None);
+                        if !impls.is_empty() {
+                            site(impls, *line, *col, &mut srcs, how);
                             continue;
                         }
                         // External: the defining path, and the path as written
@@ -433,6 +503,8 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                         }
                         if let Some(fx) = fx {
                             srcs.push((guard(*line, *col), Src::Fx(fx)));
+                        } else if let Some(h) = unsummarized(x, sym, ext, *line) {
+                            holes.push(h);
                         }
                         continue;
                     }
@@ -443,7 +515,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                     let builder = p.starts_with("std::fs::OpenOptions") || p == "std::fs::File::options";
                     let rules = if guess.on && builder { &exact_rules } else { rules };
                     if !targets.is_empty() {
-                        site(targets, *line, *col, &mut srcs, false);
+                        site(targets, *line, *col, &mut srcs, How::Exact);
                     } else if let Some(fx) = external(&p, rules, *line, &mut effects, false) {
                         srcs.push((guard(*line, *col), Src::Fx(fx)));
                     }
@@ -454,23 +526,57 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                     if PANIC_METHODS.contains(&m.as_str()) && unwrap_at.is_none() {
                         unwrap_at = Some((format!(".{m}()"), *line));
                     }
-                    if let Some((x, file)) = covered {
-                        // Covered by the index: a method call it could not
-                        // resolve is not linked by name.
-                        let Some(sym) = x.ix.at(file, *line, *col, m) else {
-                            unresolved.borrow_mut().push(format!("{id}:{line} .{m}()"));
-                            continue;
-                        };
+                    // Covered by the index. A method call it could not resolve (in code `cfg`'d
+                    // out for the indexed target, or in a macro) is linked from syntax, as in a
+                    // function the index does not cover.
+                    let sym = covered.and_then(|(x, file)| x.ix.at(file, *line, *col, m));
+                    if covered.is_some() && sym.is_none() {
+                        unresolved.borrow_mut().push(format!("{id}:{line} .{m}()"));
+                    }
+                    if let (Some((x, file)), Some(sym)) = (covered, sym) {
                         let targets = x.targets(k, sym);
-                        if targets.is_empty() {
-                            if let Some(fx) = x.ix.path(sym).and_then(|p| external(&p, rules, *line, &mut effects, false)) {
-                                srcs.push((guard(*line, *col), Src::Fx(fx)));
+                        if !targets.is_empty() {
+                            site(targets, *line, *col, &mut srcs, How::Exact);
+                            continue;
+                        }
+                        let recv = concrete_recv(k, x.ix, f, file, (*line, *col));
+                        let p = x.ix.path(sym);
+                        if let Some(fx) = p.as_ref().and_then(|p| external(p, rules, *line, &mut effects, false)) {
+                            srcs.push((guard(*line, *col), Src::Fx(fx)));
+                        } else if let Some(h) = unsummarized(x, sym, ext, *line) {
+                            holes.push(h);
+                        } else if p.as_ref().is_some_and(|p| p.starts_with("std::io::")) && matches!(x.ix.owner(sym).as_deref(), Some("Read" | "Write")) {
+                            // `Read`/`Write` methods: on a file they read or write it.
+                            match recv {
+                                Some(t) if type_words(t).contains("File") => {
+                                    if let Some(fx) = external(&format!("std::fs::File::{m}"), rules, *line, &mut effects, false) {
+                                        srcs.push((guard(*line, *col), Src::Fx(fx)));
+                                    }
+                                }
+                                Some(_) => {}
+                                // A std reader or writer reads or writes a file, a socket or
+                                // the standard streams; this crate's are linked below.
+                                None => {
+                                    let write = x.ix.owner(sym).as_deref() == Some("Write");
+                                    let fx: &[&str] = if write { &["fs.write", "net", "stdout", "stderr"] } else { &["fs.read", "net", "stdin"] };
+                                    holes.push(Hole {
+                                        line: *line,
+                                        what: format!("`.{m}()` on a {} whose type is not known (a file? a socket?)", if write { "writer" } else { "reader" }),
+                                        name: None,
+                                        fx: fx.iter().map(|e| e.to_string()).collect(),
+                                    })
+                                }
                             }
                         }
-                        site(targets, *line, *col, &mut srcs, false);
+                        // A method of a trait from elsewhere may run this crate's implementations.
+                        let (impls, how) = trait_impl_targets(k, &impls_of, x.ix, sym, recv);
+                        site(impls, *line, *col, &mut srcs, how);
                         continue;
                     }
-                    let (targets, (path, root), named) = guess.method_targets(f, m, *line, *col, *on_self, true);
+                    let (targets, (path, root), named, known) = guess.method_targets(f, m, *line, *col, *on_self, true);
+                    if !known || (path.is_none() && root.is_none() && targets.is_empty() && !PURE_TRAIT_METHODS.contains(&m.as_str())) {
+                        holes.push(Hole { line: *line, what: format!("`.{m}()` on a value whose type is not known"), name: Some(m.clone()), fx: BTreeSet::new() });
+                    }
                     let mut found = false;
                     if let Some(p) = path {
                         if let Some(fx) = external(&p, &exact_rules, *line, &mut effects, false) {
@@ -487,7 +593,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                             }
                         }
                     }
-                    site(targets, *line, *col, &mut srcs, named);
+                    site(targets, *line, *col, &mut srcs, if named { How::Name } else { How::Exact });
                 }
                 if let Some((source, line)) = unwrap_at {
                     // Certain, even if a call into another crate made `panic` only possible.
@@ -495,7 +601,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                         effects.insert("panic".into(), Reason::Direct { source, line });
                     }
                 }
-                (sites, effects, unsure_direct, srcs, at)
+                (sites, effects, unsure_direct, srcs, at, holes, ext_unknown)
             })
             .collect();
         let stored_calls = stored_closure_calls(k, &guess, &ids, &links);
@@ -504,7 +610,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
     let unresolved = unresolved.into_inner();
     if !unresolved.is_empty() {
         k.warnings.push(format!(
-            "scip: {} method calls in indexed functions were not resolved by rust-analyzer and are not linked",
+            "scip: {} method calls in indexed functions were not resolved by rust-analyzer; they are linked from syntax",
             unresolved.len()
         ));
         if std::env::var_os("LOD_DEBUG_UNRESOLVED").is_some() {
@@ -546,13 +652,31 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
     let mut sites: BTreeMap<String, Vec<Site>> = BTreeMap::new();
     let mut srcs: BTreeMap<String, Vec<(Guard, Src)>> = BTreeMap::new();
     let mut unsure_direct: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for (id, (mut s, effects, ud, mut sr, _)) in ids.iter().zip(links) {
+    let mut unknown: BTreeMap<String, EffectMap> = BTreeMap::new();
+    for (id, (mut s, effects, ud, mut sr, _, holes, ext_unknown)) in ids.iter().zip(links) {
+        unknown.insert(id.clone(), ext_unknown);
         // Calls of a closure kept in a field: every closure that may have been put there.
         for (targets, line, col) in stored_calls.get(id).into_iter().flatten() {
             let hop = if targets.len() > 1 { Hop::OneOf(targets.len()) } else { Hop::Call };
             sr.push((k.fns[id].guards.get(&(*line, *col)).cloned().unwrap_or_default(), Src::Site(s.len())));
             s.push((targets.clone(), *line, hop, None));
         }
+        // Other calls of a value from a field: what was put there is not known. (A value the
+        // function is given, such as a closure parameter, is the caller's: its body is linked
+        // where it is written.)
+        let traced: BTreeSet<(usize, usize)> = stored_calls.get(id).into_iter().flatten().map(|(_, l, c)| (*l, *c)).collect();
+        let mut holes = holes;
+        for (t, line, col) in &k.fns[id].fn_calls {
+            if !traced.contains(&(*line, *col)) && field_root(t).is_some() {
+                holes.push(Hole {
+                    line: *line,
+                    what: "a call of a function value kept in a field (a closure or function pointer) that fxmap could not trace".into(),
+                    name: None,
+                    fx: BTreeSet::new(),
+                });
+            }
+        }
+        k.fns.get_mut(id).unwrap().holes = holes;
         let f = k.fns.get_mut(id).unwrap();
         f.ext_sites = ext_sites.remove(id).unwrap_or_default();
         f.callees = BTreeMap::new();
@@ -601,7 +725,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
             for (targets, line, hop, consts) in &sites[id] {
                 let has = |t: &String, e: &String| sure[t].contains(e) && allowed(k, &sites, &srcs, t, consts, e);
                 let add: Vec<(String, String)> = match hop {
-                    Hop::Drop | Hop::Name(_) => continue,
+                    Hop::Drop | Hop::Name(_) | Hop::Impl(_) => continue,
                     Hop::Call | Hop::OneOf(_) => sure[&targets[0]]
                         .iter()
                         .filter(|e| targets.iter().all(|t| has(t, e)))
@@ -650,9 +774,220 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         f.unsure = f.effects.keys().filter(|e| !sure[id].contains(*e)).cloned().collect();
     }
 
+    // Effects that calls fxmap cannot follow (`Hole`s) might have: whatever some function of
+    // the name called can do, or anything when the name is not known.
+    let mut all_fx: BTreeSet<String> = exact_rules.iter().chain(&name_rules).map(|(_, e)| e.clone()).filter(|e| !e.is_empty()).collect();
+    all_fx.extend(["panic".to_string(), "unsafe".to_string()]);
+    let mut name_fx: HashMap<String, BTreeSet<String>> = HashMap::new();
+    // Holes with a name are method calls: what methods of that name can do.
+    for f in k.fns.values().filter(|f| f.self_ty.is_some()) {
+        name_fx.entry(last_seg(&f.name).to_string()).or_default().extend(f.effects.keys().cloned());
+    }
+    let is_method = |p: &str| {
+        let segs: Vec<&str> = p.split("::").collect();
+        segs.len() >= 2 && segs[segs.len() - 2].starts_with(|c: char| c.is_ascii_uppercase())
+    };
+    let scope: Option<BTreeSet<&str>> = ext.get(crate::deps::SCOPE).map(|v| v.iter().map(|(n, _, _)| n.as_str()).collect());
+    let in_scope = |p: &str| scope.as_ref().is_none_or(|s| s.contains(p.split("::").next().unwrap_or(p)));
+    for (p, fx) in ext.iter().filter(|(p, _)| !p.contains(' ') && is_method(p) && in_scope(p)) {
+        name_fx.entry(last_seg(p).to_string()).or_default().extend(fx.iter().map(|(e, _, _)| e.trim_start_matches('?').to_string()));
+    }
+    // Methods of std types with an effect (`Command::output`), but not the modes set on an
+    // `OpenOptions`, which do nothing until it opens a file.
+    for (p, e) in exact_rules.iter().chain(&name_rules) {
+        let segs: Vec<&str> = p.split("::").collect();
+        let method = segs.len() >= 3 && segs[segs.len() - 2].starts_with(|c: char| c.is_ascii_uppercase());
+        if method && !e.is_empty() && !p.starts_with("std::fs::OpenOptions") {
+            name_fx.entry(segs[segs.len() - 1].to_string()).or_default().insert(e.clone());
+        }
+    }
+    for id in &ids {
+        let u = unknown.get_mut(id).unwrap();
+        for h in k.fns.get_mut(id).unwrap().holes.iter_mut() {
+            if h.fx.is_empty() {
+                h.fx = match &h.name {
+                    Some(n) => name_fx.get(n).cloned().unwrap_or_default(),
+                    None => all_fx.clone(),
+                };
+            }
+            for e in &h.fx {
+                u.entry(e.clone()).or_insert(Reason::Direct { source: h.what.clone(), line: h.line });
+            }
+        }
+    }
+    if std::env::var_os("FXMAP_DEBUG_HOLES").is_some() && scip.is_some() {
+        let mut kinds: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+        for f in k.fns.values() {
+            for h in &f.holes {
+                let kind = match h.what.split_once("`, in `") {
+                    Some((_, r)) => format!("no summary: {}", r.split('`').next().unwrap_or("")),
+                    None => h.what.split(['`', ',']).filter(|s| !s.is_empty()).last().unwrap_or("").trim().to_string(),
+                };
+                let e = kinds.entry(kind).or_default();
+                e.0 += 1;
+                e.1 += !h.fx.is_empty() as usize;
+            }
+        }
+        for (kind, (n, live)) in &kinds {
+            eprintln!("holes: {n:>6} ({live:>6} could do something)  {kind}");
+        }
+        if std::env::var_os("FXMAP_DEBUG_HOLES").is_some_and(|v| v == "2") {
+            for f in k.fns.values() {
+                for h in &f.holes {
+                    eprintln!("hole {}:{} {}", f.id, h.line, h.what);
+                }
+            }
+        }
+        let mut names: BTreeMap<&str, usize> = BTreeMap::new();
+        for f in k.fns.values() {
+            for h in f.holes.iter().filter(|h| !h.fx.is_empty()) {
+                *names.entry(h.name.as_deref().unwrap_or("-")).or_default() += 1;
+            }
+        }
+        let mut v: Vec<_> = names.into_iter().collect();
+        v.sort_by_key(|x| std::cmp::Reverse(x.1));
+        eprintln!("holes by name: {:?}", &v[..v.len().min(40)]);
+    }
+    loop {
+        let mut changed = false;
+        for id in &ids {
+            for (targets, line, hop, _) in &sites[id] {
+                for t in targets {
+                    let new: Vec<String> = unknown[t].keys().filter(|e| !unknown[id].contains_key(*e)).cloned().collect();
+                    for e in new {
+                        unknown.get_mut(id).unwrap().insert(e, Reason::Via { callee: t.clone(), line: *line, hop: *hop });
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    for id in &ids {
+        let f = k.fns.get_mut(id).unwrap();
+        let mut u = unknown.remove(id).unwrap_or_default();
+        u.retain(|e, _| !f.effects.contains_key(e));
+        f.unknown = u;
+    }
+    if std::env::var_os("FXMAP_DEBUG_HOLES").is_some() && scip.is_some() {
+        for e in ["process", "net", "fs.write", "fs.read", "env"] {
+            let named = k.fns.values().filter(|f| f.owner.is_none());
+            let (mut yes, mut maybe, mut unk, mut no) = (0, 0, 0, 0);
+            for f in named {
+                if f.effects.contains_key(e) {
+                    if f.unsure.contains(e) { maybe += 1 } else { yes += 1 }
+                } else if f.unknown.contains_key(e) {
+                    unk += 1
+                } else {
+                    no += 1
+                }
+            }
+            eprintln!("answers {e:<9} yes {yes:>5}  maybe {maybe:>5}  unknown {unk:>5}  no {no:>5}");
+            let mut ends: BTreeMap<String, usize> = BTreeMap::new();
+            for f in k.fns.values().filter(|f| f.owner.is_none() && f.unknown.contains_key(e)) {
+                let steps = crate::check::unknown_steps(k, &f.id, e);
+                let last = steps.last().map(|(h, _)| h.split(" at ").next().unwrap_or(h).to_string()).unwrap_or_default();
+                *ends.entry(last).or_default() += 1;
+            }
+            let mut v: Vec<_> = ends.into_iter().collect();
+            v.sort_by_key(|x| std::cmp::Reverse(x.1));
+            for (s, n) in v.iter().take(12) {
+                eprintln!("    {n:>5}  {}", s.chars().take(200).collect::<String>());
+            }
+        }
+    }
+
     if k.modules.contains_key("crate") {
         rollup(k, "crate");
     }
+}
+
+/// For a call the index resolves to a method of a trait from another crate (`Hash::hash`,
+/// `Write::write_all`): this crate's implementations it may run (every method of the trait's
+/// impls, for a provided method that none overrides). With the declared type of the receiver,
+/// those of that type, exactly; otherwise all of them, as possible targets only.
+fn trait_impl_targets(
+    k: &Crate,
+    impls_of: &HashMap<String, Vec<String>>,
+    ix: &scip::Index,
+    sym: scip::Sym,
+    recv: Option<&str>,
+) -> (Vec<String>, How) {
+    let s = ix.symbol(sym);
+    if !s.ends_with(").") || s.contains("impl#") || !ix.defs(sym).is_empty() {
+        return (vec![], How::Exact);
+    }
+    let Some(all) = ix.owner(sym).and_then(|t| impls_of.get(&t)) else { return (vec![], How::Exact) };
+    let m = ix.name(sym);
+    let named: Vec<String> = all.iter().filter(|id| last_seg(&k.fns[*id].name) == m).cloned().collect();
+    let out = if named.is_empty() { all.clone() } else { named };
+    if let Some(d) = recv {
+        let words = type_words(d);
+        let typed: Vec<String> = out
+            .iter()
+            .filter(|id| k.fns[*id].self_ty.as_deref().is_some_and(|t| words.contains(last_seg(t.split('<').next().unwrap_or(t)))))
+            .cloned()
+            .collect();
+        // A concrete type that none of them is for: none of them runs.
+        return (typed, How::Exact);
+    }
+    (out, How::Impl)
+}
+
+/// The names in a declared type (`w: &mut BufWriter<File>` -> `w`, `mut`, `BufWriter`, `File`).
+fn type_words(d: &str) -> BTreeSet<&str> {
+    d.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).collect()
+}
+
+/// The declared type of a method call's receiver, when the receiver is a variable or field
+/// itself and its type is concrete: not a type parameter, `Self` of a trait, `dyn` or `impl`.
+fn concrete_recv<'a>(k: &Crate, ix: &'a scip::Index, f: &Func, file: usize, at: (usize, usize)) -> Option<&'a str> {
+    if !f.recv_direct.contains(&at) {
+        return None;
+    }
+    let (h, l, c) = f.recv_heads.get(&at)?;
+    let d = ix.decl(file, *l, *c, h)?;
+    let ty = d.split_once(": ").map_or(d, |(_, t)| t);
+    let words = type_words(ty);
+    if words.contains("dyn") || words.contains("impl") || (words.contains("Self") && f.self_ty.is_none()) {
+        return None;
+    }
+    // A type parameter: one capital letter, or a name the signature declares as one (of the
+    // function, or of the functions it is a closure in).
+    let mut sigs = vec![f.display.as_str()];
+    let mut o = f.owner.as_deref();
+    while let Some(g) = o.and_then(|o| k.fns.get(o)) {
+        sigs.push(g.display.as_str());
+        o = g.owner.as_deref();
+    }
+    let param = |w: &str| {
+        (w.len() == 1 && w.starts_with(|c: char| c.is_ascii_uppercase()))
+            || sigs.iter().any(|s| s.contains(&format!("<{w}")) || s.contains(&format!(", {w}")) || s.contains(&format!("{w}:")))
+    };
+    if words.iter().any(|w| w.starts_with(|c: char| c.is_ascii_uppercase()) && param(w)) {
+        return None;
+    }
+    Some(ty)
+}
+
+/// A call into a crate there is no summary of (and no rule for): a hole, unless it is std or a
+/// binding crate (`*-sys`, `libc`, `windows*`: their effects are what the rules name).
+fn unsummarized(x: &Exact, sym: scip::Sym, ext: &Extern, line: usize) -> Option<Hole> {
+    let ix = x.ix;
+    let s = ix.symbol(sym);
+    if !s.ends_with(").") || !ix.defs(sym).is_empty() {
+        return None;
+    }
+    let p = ix.path(sym)?;
+    let root = p.split("::").next()?;
+    // This crate's own code that the index has no definition of is generated: derives
+    // (`Clone::clone`) and macros, which the effect rules leave out.
+    if root == "std" || x.own.contains(root) || ext.contains_key(&format!("crate {root}")) || crate::deps::skipped(root) {
+        return None;
+    }
+    Some(Hole { line, what: format!("`{p}`, in `{root}`, which fxmap has no summary of"), name: None, fx: BTreeSet::new() })
 }
 
 /// Can `callee` have `effect` when called with these literal `bool` arguments? Not if every
@@ -747,9 +1082,21 @@ fn rollup(k: &mut Crate, path: &str) {
         }
     }
     let unsure = eff.keys().filter(|e| !sure.contains(*e)).cloned().collect();
+    let mut unknown = EffectMap::new();
+    for fid in &k.modules[path].fns {
+        for e in k.fns[fid].unknown.keys().filter(|e| !eff.contains_key(*e)) {
+            unknown.entry(e.clone()).or_insert(Reason::Child { node: fid.clone() });
+        }
+    }
+    for c in &children {
+        for e in k.modules[c].unknown.keys().filter(|e| !eff.contains_key(*e)) {
+            unknown.entry(e.clone()).or_insert(Reason::Child { node: c.clone() });
+        }
+    }
     let m = k.modules.get_mut(path).unwrap();
     m.effects = eff;
     m.unsure = unsure;
+    m.unknown = unknown;
     m.errors = errors;
     m.todo = todo;
 }
@@ -1290,26 +1637,26 @@ impl<'a> Guess<'a> {
         col: usize,
         on_self: bool,
         typed: bool,
-    ) -> (Vec<String>, (Option<String>, Option<String>), bool) {
+    ) -> (Vec<String>, (Option<String>, Option<String>), bool, bool) {
         if let (true, Some(ty)) = (on_self, &f.self_ty) {
             if let Some(own) = self.by_type.get(&(ty.clone(), m.to_string())).filter(|v| !v.is_empty()) {
-                return (own.clone(), (None, None), false);
+                return (own.clone(), (None, None), false, true);
             }
         }
         if typed && self.on {
             if let Some(t) = f.recv_rtys.get(&(line, col)) {
                 match self.recv(f, t, m) {
-                    Recv::Fns(ts) => return (ts, (None, None), false),
-                    Recv::Outside(p, root) => return (vec![], (p, root), false),
+                    Recv::Fns(ts) => return (ts, (None, None), false, true),
+                    Recv::Outside(p, root) => return (vec![], (p, root), false, true),
                     Recv::Unknown => {}
                 }
             }
         }
         if COMMON_STD_METHODS.contains(&m) {
-            return (vec![], (None, None), false);
+            return (vec![], (None, None), false, false);
         }
         // The last resort: every method of this crate with that name.
-        (self.by_name.get(m).cloned().unwrap_or_default(), (None, None), true)
+        (self.by_name.get(m).cloned().unwrap_or_default(), (None, None), true, false)
     }
 }
 
@@ -1320,6 +1667,8 @@ struct Exact<'a> {
     covered: HashMap<String, usize>,
     /// Symbol -> the functions it defines (usually one).
     by_sym: HashMap<scip::Sym, Vec<String>>,
+    /// The package names of the crate's functions in the index.
+    own: BTreeSet<String>,
 }
 
 impl<'a> Exact<'a> {
@@ -1342,7 +1691,8 @@ impl<'a> Exact<'a> {
                 covered.insert(f.id.clone(), file);
             }
         }
-        Exact { ix, covered, by_sym }
+        let own = by_sym.keys().filter_map(|s| ix.path(*s)).filter_map(|p| p.split("::").next().map(String::from)).collect();
+        Exact { ix, covered, by_sym, own }
     }
 
     /// The crate functions a symbol can run: the function itself, or for a
@@ -1951,5 +2301,51 @@ impl Hooks { pub fn finish(&mut self) { self.done = Some(Box::new(|| { std::fs::
         assert_eq!(fx("times"), ["fs.read"]);
         // A closure stored for later.
         assert!(chain("Hooks::finish", "fs.write").contains("a closure stored here"), "{}", chain("Hooks::finish", "fs.write"));
+    }
+
+    #[test]
+    fn statics_fn_pointers_and_unknown_answers() {
+        let dir = std::env::temp_dir().join(format!("fxmap-test-unknown-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"u\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            r#"use std::sync::LazyLock;
+static PATHS: LazyLock<Vec<u8>> = LazyLock::new(|| std::process::Command::new("git").output().unwrap().stdout);
+pub fn paths() -> usize { PATHS.len() }
+lazy_static::lazy_static! { static ref HOME: String = std::env::var("HOME").unwrap(); }
+pub fn home() -> usize { HOME.len() }
+pub struct VTable { drop: fn() }
+fn remove() { std::fs::remove_file("x").ok(); }
+pub fn vtable() -> VTable { VTable { drop: remove } }
+pub fn drop_it(v: &VTable) { (v.drop)() }
+pub struct Hook { run: Box<dyn Fn()> }
+pub fn fire(h: &Hook) { (h.run)() }
+pub fn fire_twice(h: &Hook) { fire(h); fire(h); }
+pub fn pure() -> u8 { 1 }
+"#,
+        )
+        .unwrap();
+        let mut k = crate::parse::load_crate(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        analyze(&mut k, &BTreeMap::new(), None, &Default::default());
+        let f = |id: &str| &k.fns[&format!("crate::{id}")];
+        // A static's initializer runs when the static is first used.
+        assert!(f("paths").effects.contains_key("process"), "{:?}", f("paths").effects);
+        assert!(f("home").effects.contains_key("env"), "{:?}", f("home").effects);
+        // A function named as a field's value in a struct literal is what a call through the
+        // field may run.
+        assert!(f("drop_it").effects.contains_key("fs.write"));
+        assert!(f("drop_it").unknown.is_empty(), "{:?}", f("drop_it").unknown);
+        // A closure kept in a field that nothing visible puts there: neither yes nor no.
+        for id in ["fire", "fire_twice"] {
+            assert!(f(id).effects.is_empty());
+            assert!(f(id).unknown.contains_key("process") && f(id).unknown.contains_key("fs.write"));
+        }
+        let ans = |id: &str, e: &str| crate::render::show(&k, &crate::spec::Spec { effect_rules: BTreeMap::new(), nodes: BTreeMap::new() }, &[], &format!("crate::{id}"), &crate::render::ShowOpts { effect: Some(e.into()), ..Default::default() }).unwrap();
+        assert!(ans("fire_twice", "net").contains("unknown, `net` is neither proven nor ruled out"), "{}", ans("fire_twice", "net"));
+        assert!(ans("fire_twice", "net").contains("src/lib.rs:11"), "{}", ans("fire_twice", "net"));
+        assert!(ans("pure", "net").contains("no `net`"));
+        assert!(ans("drop_it", "net").contains("no `net`"));
     }
 }

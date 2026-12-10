@@ -95,6 +95,7 @@ fn hop_note(hop: Hop) -> String {
         Hop::OneOf(n) => format!("  [dynamic call: one of {n} possible targets]"),
         Hop::Name(n) => format!("  [linked by method name only: one of {n}; the receiver's type is not known]"),
         Hop::Drop => "  [drop of a returned value]".into(),
+        Hop::Impl(n) => format!("  [one of {n} implementations of a trait from elsewhere; the receiver's type is not known]"),
     }
 }
 
@@ -124,7 +125,7 @@ fn rank(h: Hop) -> u8 {
     match h {
         Hop::Call => 0,
         Hop::OneOf(_) => 1,
-        Hop::Name(_) => 2,
+        Hop::Name(_) | Hop::Impl(_) => 2,
         Hop::Drop => 3,
     }
 }

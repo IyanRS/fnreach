@@ -38,6 +38,9 @@ The answer turns on step 2 [...]
 At src/util/auth/mod.rs:365, `.perform()` is called on a value that comes from `provider`, declared `provider: Box<dyn Credential + 'static>`.
 ```
 
+When a call fxmap cannot follow is reachable, it does not answer "no" either. It answers
+`unknown` and lists those calls (see [Yes, no and unknown](#yes-no-and-unknown)).
+
 ## Does it help agents?
 
 Measured on cargo (105k lines), with questions like "can this function, through anything it
@@ -201,6 +204,7 @@ Each function is shown once per session. Install instructions are at the top of 
 | Exact resolution | `scip.rs` | rust-analyzer's index: calls, trait implementations, declared types of receivers |
 | Dependencies | `deps.rs` | Workspace path crates are analysed with the same index; registry crates are summarized from source and cached |
 | Possible effects | `analyze.rs`, `render.rs` | An effect is `?` when every chain to it goes through a call with several possible targets, a method linked by name only, or a `Drop` |
+| Unknown effects | `analyze.rs`, `render.rs` | Calls fxmap cannot follow, and what each could do; an effect they leave open is neither yes nor no |
 | Graph queries | `query.rs` | `callers` and `path` over the same call edges |
 | Output for agents | `render.rs` | Effects with a short chain (first call, where it happens), `--effect` for the whole chain with every call site and condition, and every other call that leads to the effect |
 
@@ -274,13 +278,80 @@ it runs when it is called later, not here)`, `(a closure stored in a `Work` valu
 `(a closure passed to `Work::new`: it runs when and if `Work::new` calls it)`. The function still
 keeps the closure's effects; under `--effect` such a call is listed as `maybe`.
 
+### Statics and trait impls
+
+A `static` (also in `lazy_static!` and `thread_local!`) is a function of its own: its
+initializer. A use of the static is a call of it, so `LazyLock::new(|| ..)` and friends are
+linked where the static is used. Cargo's `list_files` reaches gix-path's `GIT_CONFIG_PATHS`,
+whose initializer runs `git`. fxmap used to answer "no `process`"; now it answers `process?`.
+
+rust-analyzer does not link a call of a trait method from another crate (`hasher.write`,
+`f.write_all(..)`, `x.hash(state)`) to the crate's own impls of that trait. fxmap does: to the
+impls of the receiver's declared type when it is known, and otherwise to all of them as possible
+targets. `write_all` on cargo's `FileLock` now reaches `FileLock::write`, and
+`Fingerprint::hash` has callers. A function named as a field's value in a struct literal
+(`VTable { drop: object_drop::<E> }`) is what a call through that field may run, as closures
+stored in a struct are.
+
+### Yes, no and unknown
+
+`show FN --effect E` gives one of four answers:
+
+- **yes**: a call chain in which every call names its exact target, ending at a call a rule
+  names. The site of each call is given; the conditions on the way are shown, not proven.
+- **possible** (`E?`): a chain exists, but it goes through a call that can run one of several
+  functions, a method linked by name only, or a `Drop`.
+- **unknown**: no chain fxmap can follow does `E`, but it reaches calls it cannot follow
+  (*holes*) that could. Each one is listed with its site.
+- **no**: no chain does `E`, and no reachable hole could.
+
+A hole is one of:
+
+- a method call whose receiver's type is not known (without an index, in dependencies);
+- a call into a crate with no summary (not std, not a binding crate such as `*-sys`, `libc` or
+  `windows*`);
+- a call of a function value kept in a field when fxmap found nothing that puts one there;
+- `Read`/`Write` methods on a reader or writer whose type is not known (it could be a file,
+  a socket or a standard stream).
+
+What a hole could do is narrowed when that can be proven. A method call by name can only do what
+methods of that name in the crate or its dependencies can do: other crates' types are out of its
+reach. A reader or writer can only read or write files, sockets or the standard streams. A hole
+with nothing to narrow it could do anything. A dependency's summary carries its unknown effects
+(`?net` with the chain to the hole), so they cross crates.
+
+`show FN` lists them on an `unknown:` line.
+
+A "no" is a proof under these assumptions, which the answer states:
+
+- std, FFI and `*-sys` functions do only what the effect rules say;
+- macros and derives do nothing beyond the arguments fxmap parses;
+- calls that std or a library makes back into the crate's trait impls are not followed. These
+  are `Display` in `format!`, `Ord` in a sort, and a library's generic code calling its caller's
+  impls.
+
+On cargo's 3,039 functions, with the index:
+
+| Effect | yes | possible | unknown | no |
+|---|---|---|---|---|
+| process | 158 | 131 | 191 | 2,559 |
+| net | 130 | 64 | 594 | 2,251 |
+| fs.write | 370 | 44 | 515 | 2,110 |
+| fs.read | 630 | 40 | 264 | 2,105 |
+| env | 742 | 37 | 54 | 2,206 |
+
+Before, every function in the `unknown` column was answered "no". Most unknown answers come from
+writing to a `dyn Write` (cargo's `Shell` could write to a file or a socket) and from
+dependencies, which have no index. `FXMAP_DEBUG_HOLES=1` prints these counts, with the holes that
+most answers end at.
+
 ### Limits
 
 - Calls through closures stored and called later are followed only within the crate and
   as described above: a closure forwarded through another function's parameter before it is
-  stored, or a callback a library calls later, is not. Calls through function pointers are not
-  followed. `Display` impls invoked implicitly are not tracked either. `Drop` impls only give
-  possible effects.
+  stored, or a callback a library calls later, is not. When such a call is in the crate, its
+  answer is `unknown` rather than "no". `Display` impls invoked implicitly are not tracked.
+  `Drop` impls only give possible effects.
 - A SCIP index is a snapshot for one target and has to be remade after edits. Without one,
   method calls whose receiver's type is not written down are matched by name, and the graph
   has false edges (marked `linked by name only`; their effects are possible ones).

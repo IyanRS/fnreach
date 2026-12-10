@@ -109,6 +109,28 @@ have ideas worth taking.
      not the cost (0.6 s); parsing (2-3 s) and the analysis (3-5 s) are what is left.
    Left to do: conditions by column rather than line; `&&`/`?` early exits as conditions.
 
+9. **Yes, no and unknown** (2026-12-10). A second first-hand test found answers of "no" that
+   were wrong: `list_files` reaches a `LazyLock` in gix-path that runs `git`, and `write_all` on
+   a `FileLock` was not linked to cargo's `impl Write`. *Done the same day*: a "no" is now
+   proven under stated assumptions. A reachable call fxmap cannot follow makes the answer
+   `unknown`, and the answer lists those calls (README, "Yes, no and unknown"). Statics are
+   functions of their own, trait methods from other crates link to the crate's impls, and
+   function pointers in struct literals are followed. On cargo, 191 functions that answered
+   "no `process`" now answer `unknown`. Left to do:
+   - Fewer unknowns from `dyn Write`: follow what is put in a `Box<dyn Write>` (cargo's `Shell`
+     holds stdout or stderr), as for closures stored in a struct.
+   - Dependencies have no index, so their method calls on values of unknown type are holes.
+     Index the dependencies a question reaches, or type more receivers from syntax.
+   - Calls that std makes into the crate's trait impls (`Display` in `format!`, `Ord` in a sort,
+     `Iterator::next` in a `for` loop, `From` in `?`) and a library's generic code calling its
+     caller's impls are assumed to do nothing. Link the obvious ones: `for` loops and `?`.
+   - The witness is the first chain found, not the most telling one (a `-Zbuild-std` path where
+     the common one is a plain `cargo` call). Prefer chains under no condition and without
+     unstable flags.
+   - Library functions (`gix::open`) cannot be given to `show` or `path`.
+   - Constant arguments that rule a branch out (`TrackRenames::Disabled`), and `cfg` branches
+     for other targets, could prune holes and effects.
+
 ## What the literature agrees with
 
 - Agents ignore tools they have: in CodeCompass (arXiv 2602.20048) the graph tool was used in

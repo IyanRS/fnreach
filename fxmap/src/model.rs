@@ -40,6 +40,23 @@ pub enum Hop {
     Name(usize),
     /// A `Drop` impl of a value this function gets from a call and may drop.
     Drop,
+    /// A call of a method of a trait from another crate (`Hash::hash`, `Write::write_all`) on
+    /// a value whose type is not pinned down: linked to the `n` implementations of that trait
+    /// in this crate. The value may be of a type from elsewhere, so never certain.
+    Impl(usize),
+}
+
+/// A call fxmap cannot follow: the reason an effect it does not find is "unknown", not "no".
+#[derive(Debug, Clone)]
+pub struct Hole {
+    pub line: usize,
+    /// What the call is, for the reader: "`.load()` on a value whose type is not known".
+    pub what: String,
+    /// The name of the function or method called, when known: the call can only do what some
+    /// function of that name can. None: anything.
+    pub name: Option<String>,
+    /// The effects it could have (derived).
+    pub fx: BTreeSet<String>,
 }
 
 pub type EffectMap = BTreeMap<String, Reason>;
@@ -126,6 +143,8 @@ pub struct Module {
     pub effects: EffectMap,
     /// Effects every witness of which is uncertain (see `Hop`).
     pub unsure: BTreeSet<String>,
+    /// Effects not found but not ruled out (see `Func::unknown`).
+    pub unknown: EffectMap,
     pub errors: BTreeSet<String>,
     pub todo: usize,
 }
@@ -162,6 +181,9 @@ pub struct Func {
     /// Method call (line, column of the name) -> the field or variable its receiver comes from
     /// (`self.path_source.borrow_mut().download()` -> `path_source`), with its position.
     pub recv_heads: BTreeMap<(usize, usize), (String, usize, usize)>,
+    /// The method calls whose receiver is that field or variable itself (`x.m()`,
+    /// `self.a.b.m()`, `(*x).m()`), not a value computed from it (`x.get().m()`).
+    pub recv_direct: BTreeSet<(usize, usize)>,
     /// Method call (line, column of the name) -> what syntax says about its receiver's type,
     /// for linking it without an index.
     pub recv_rtys: BTreeMap<(usize, usize), RTy>,
@@ -186,6 +208,9 @@ pub struct Func {
     /// Calls of a value rather than a named function (`(self.work)(state)`, `f(x)` for a
     /// variable `f`): what syntax says about the value's type, line, column.
     pub fn_calls: Vec<(RTy, usize, usize)>,
+    /// Functions named as a field's value in a struct literal (`VTable { drop: object_drop::<E> }`):
+    /// (the struct's path, the function's path).
+    pub struct_fns: Vec<(Segs, Segs)>,
     /// Closures written directly in this body: (id, line, column). Each is a function of its
     /// own (see `owner`); this body is linked to it, since it runs it or hands it on.
     pub closures: Vec<(String, usize, usize)>,
@@ -194,6 +219,11 @@ pub struct Func {
     pub owner: Option<String>,
     /// For a closure: where it goes.
     pub sink: Option<Sink>,
+    /// The initializer of a `static` (a `LazyLock`, a `thread_local!`): it runs when the
+    /// static is first used.
+    pub is_static: bool,
+    /// Calls in this body that fxmap cannot follow.
+    pub holes: Vec<Hole>,
     // derived
     pub callees: BTreeMap<String, usize>,
     /// Every call edge: (target, line of the call site, how it was found). Includes `Drop`
@@ -208,6 +238,10 @@ pub struct Func {
     /// Every call into another crate that has an effect. `effects` keeps one witness per
     /// effect; this keeps them all.
     pub ext_sites: Vec<ExtSite>,
+    /// Effects that no call chain was found for, but that a call fxmap cannot follow (a
+    /// `Hole`, here or in something this calls) could have: the reason leads to that call.
+    /// Never holds an effect of `effects`. An effect in neither is ruled out.
+    pub unknown: EffectMap,
 }
 
 pub struct Crate {
@@ -262,6 +296,10 @@ impl Crate {
 
     pub fn effects_of(&self, id: &str) -> Option<&EffectMap> {
         self.modules.get(id).map(|m| &m.effects).or_else(|| self.fns.get(id).map(|f| &f.effects))
+    }
+
+    pub fn unknown_of(&self, id: &str) -> Option<&EffectMap> {
+        self.modules.get(id).map(|m| &m.unknown).or_else(|| self.fns.get(id).map(|f| &f.unknown))
     }
 
     pub fn is_descendant(&self, id: &str, ancestor: &str) -> bool {

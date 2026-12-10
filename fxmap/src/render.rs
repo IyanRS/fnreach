@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
 
-use crate::check::{call_note, fmt_set, witness, witness_hops, witness_steps, Issue, Severity};
+use crate::check::{call_note, fmt_set, unknown_steps, witness, witness_hops, witness_steps, Issue, Severity};
 use crate::model::*;
 use crate::spec::{parse_iface, IfaceItem, Spec};
 
@@ -197,6 +197,7 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
             out.push_str(&format!("contract: effects <= {}\n", fmt_set(e)));
         }
         effect_lines(k, id, &m.effects, &m.unsure, o.full, &mut out);
+        unknown_line(&m.unknown, &mut out);
         if !m.errors.is_empty() {
             out.push_str(&format!("errors:   {}\n", fmt_set(&m.errors.iter().collect::<Vec<_>>())));
         }
@@ -217,6 +218,7 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
         }
         out.push_str(&format!("body:      {}\n", if f.todo { "todo!()" } else { "implemented" }));
         effect_lines(k, id, &f.effects, &f.unsure, o.full, &mut out);
+        unknown_line(&f.unknown, &mut out);
         if !f.errors.is_empty() {
             out.push_str(&format!("errors:    {}\n", fmt_set(&f.errors.iter().collect::<Vec<_>>())));
         }
@@ -319,6 +321,7 @@ fn entries(k: &Crate, id: &str, e: &str, chains: bool) -> Vec<Entry> {
             Hop::Call => "",
             Hop::OneOf(_) => " (one of several possible targets)",
             Hop::Name(_) => " (linked by name only)",
+            Hop::Impl(_) => " (an implementation of a trait from elsewhere)",
             Hop::Drop => " (if the value is dropped)",
         };
         let sure = *hop == Hop::Call && !g.unsure.contains(e) && !note.contains("(a closure");
@@ -530,6 +533,9 @@ fn show_effect(k: &Crate, id: &str, e: &str) -> Result<String, String> {
     };
     let have: Vec<&str> = effects.keys().map(String::as_str).collect();
     if !effects.contains_key(e) {
+        if k.unknown_of(id).is_some_and(|u| u.contains_key(e)) {
+            return Ok(unknown_effect(k, id, e));
+        }
         return Ok(no_effect(k, id, e, &have));
     }
     let steps = witness_steps(k, id, e);
@@ -620,7 +626,7 @@ fn receiver_hint(k: &Crate, id: &str, steps: &[(String, Option<String>)], i: usi
     // The possible targets of the uncertain call, and those whose type the declarations name.
     let (Some(f), Some(line)) = (k.fns.get(&caller_of(i)), line_of(i)) else { return out };
     let targets: Vec<&String> =
-        f.calls.iter().filter(|(_, l, h)| *l == line && matches!(h, Hop::OneOf(_) | Hop::Name(_))).map(|(t, _, _)| t).collect();
+        f.calls.iter().filter(|(_, l, h)| *l == line && matches!(h, Hop::OneOf(_) | Hop::Name(_) | Hop::Impl(_))).map(|(t, _, _)| t).collect();
     let words: BTreeSet<&str> = decls.iter().flat_map(|d| d.split(|c: char| !(c.is_alphanumeric() || c == '_'))).collect();
     let named: Vec<&String> = targets
         .iter()
@@ -652,6 +658,72 @@ fn receiver_hint(k: &Crate, id: &str, steps: &[(String, Option<String>)], i: usi
     out
 }
 
+/// `unknown:` in `show`: effects neither proven nor ruled out.
+fn unknown_line(u: &EffectMap, out: &mut String) {
+    if no_effects() || u.is_empty() {
+        return;
+    }
+    out.push_str(&format!(
+        "unknown:   {} (not ruled out: a reachable call fxmap cannot follow could do it; --effect NAME names the calls)\n",
+        fmt_set(&u.keys().collect::<Vec<_>>())
+    ));
+}
+
+/// The answer when `id` has no chain to `e` but calls fxmap cannot follow could lead to it:
+/// neither yes nor no, with those calls.
+fn unknown_effect(k: &Crate, id: &str, e: &str) -> String {
+    let mut out = format!(
+        "{id}: unknown, `{e}` is neither proven nor ruled out. No call chain fxmap can follow does `{e}`, \
+         but calls it cannot follow are reachable, and they could. One of them (each call with its site):\n"
+    );
+    for (i, (h, site)) in unknown_steps(k, id, e).iter().enumerate() {
+        match site {
+            Some(s) => out.push_str(&format!("  {:>2}. {h}   (called at {s})\n", i + 1)),
+            None => out.push_str(&format!("  {:>2}. {h}\n", i + 1)),
+        }
+    }
+    // Every such call that is reachable: holes in this crate, and calls into a dependency
+    // whose own answer is unknown.
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut todo: Vec<&str> =
+        if k.fns.contains_key(id) { vec![id] } else { k.fns.values().filter(|f| k.is_descendant(&f.module, id)).map(|f| f.id.as_str()).collect() };
+    let mut found: Vec<String> = vec![];
+    while let Some(f) = todo.pop() {
+        if !seen.insert(f) {
+            continue;
+        }
+        let Some(func) = k.fns.get(f) else { continue };
+        if !func.unknown.contains_key(e) {
+            continue;
+        }
+        let at = |l: usize| format!("{}:{l}", k.rel(&func.file));
+        for h in func.holes.iter().filter(|h| h.fx.contains(e)) {
+            found.push(format!("{}  in {}: {}", at(h.line), f.trim_start_matches("crate::"), h.what));
+        }
+        if let Some(Reason::Extern { path, line, .. }) = func.unknown.get(e) {
+            found.push(format!("{}  in {}: `{path}`, whose own answer is unknown", at(*line), f.trim_start_matches("crate::")));
+        }
+        todo.extend(func.callees.keys().map(String::as_str));
+    }
+    found.sort();
+    found.dedup();
+    out.push_str(&format!("Reachable calls fxmap cannot follow that could do `{e}` ({}):\n", found.len()));
+    for x in found.iter().take(ENTRIES_SHOWN) {
+        out.push_str(&format!("  - {x}\n"));
+    }
+    if found.len() > ENTRIES_SHOWN {
+        out.push_str(&format!("  ({} more)\n", found.len() - ENTRIES_SHOWN));
+    }
+    out.push_str(&format!("If none of these can do `{e}` (read each call and find what it runs), the answer is no.\n"));
+    out
+}
+
+/// What a "no" assumes: the parts of a program fxmap does not see.
+pub const NO_ASSUMES: &str = "This is a proof under these assumptions: std, FFI and `*-sys` functions do only \
+what the effect rules say; macros and derives do nothing beyond the arguments fxmap parses; and the calls \
+std or a library makes back into this crate's trait impls (`Display` in `format!`, `Ord` in a sort, \
+a callback a library keeps) are not followed.";
+
 /// The answer when `id` lacks effect `e`: what was searched, so that "no" can be trusted.
 fn no_effect(k: &Crate, id: &str, e: &str, have: &[&str]) -> String {
     let mut seen: BTreeSet<&str> = BTreeSet::new();
@@ -672,10 +744,8 @@ fn no_effect(k: &Crate, id: &str, e: &str, have: &[&str]) -> String {
     format!(
         "{id}: no `{e}`. fxmap followed every call from it: {} functions of this crate are reachable, \
          and none of them does `{e}`, directly or through a call into another crate that the effect \
-         rules cover.{} Its effects are {} (what it can cause through what it calls; what its \
-         callers do is not part of it).\n\
-         fxmap does not see calls through function pointers, closures that a library keeps and \
-         calls later, or code that macros generate.\n",
+         rules cover, and every call on the way was followed.{} Its effects are {} (what it can \
+         cause through what it calls; what its callers do is not part of it).\n{NO_ASSUMES}\n",
         seen.len(),
         if dynamic > 0 {
             format!(" {dynamic} of the calls on the way can run one of several functions (trait objects, generics); every possible target was followed.")

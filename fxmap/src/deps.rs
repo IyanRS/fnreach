@@ -220,12 +220,7 @@ fn load_dep(dir: &Path, base: &Base, done: &mut BTreeMap<PathBuf, String>, ext: 
     let mut fx = Extern::new();
     for (id, f) in k.fns.iter().filter(|(_, f)| f.owner.is_none()) {
         let Some(rest) = id.strip_prefix("crate::") else { continue };
-        let v = f
-            .effects
-            .keys()
-            .map(|e| (e.clone(), witness(&k, id, e).replace("crate::", &prefix), f.unsure.contains(e)))
-            .collect();
-        fx.insert(format!("{prefix}{rest}"), v);
+        fx.insert(format!("{prefix}{rest}"), summary(&k, id, f, &prefix));
     }
     fx.extend(analyze::alias_entries(&k, &prefix));
     fx.insert(format!("crate {name}"), vec![]);
@@ -235,6 +230,16 @@ fn load_dep(dir: &Path, base: &Base, done: &mut BTreeMap<PathBuf, String>, ext: 
     }
     ext.extend(fx);
     key
+}
+
+/// What a function of a dependency can do, for its callers: (effect, witness, possible only);
+/// an effect it may have that a call fxmap cannot follow leaves open is `?effect`, with the
+/// chain to that call.
+fn summary(k: &crate::model::Crate, id: &str, f: &crate::model::Func, prefix: &str) -> Vec<(String, String, bool)> {
+    let mut v: Vec<(String, String, bool)> =
+        f.effects.keys().map(|e| (e.clone(), witness(k, id, e).replace("crate::", prefix), f.unsure.contains(e))).collect();
+    v.extend(f.unknown.keys().map(|e| (format!("?{e}"), crate::check::unknown_witness(k, id, e).replace("crate::", prefix), true)));
+    v
 }
 
 /// A hash of the Rust sources and manifest of the package in `dir` (not of nested packages
@@ -367,7 +372,11 @@ fn read_toml(p: &Path) -> Option<toml::Value> {
 }
 
 /// Bumped when what a summary holds or how it is made changes, so old cache files are not used.
-const SUMMARY_VERSION: &str = "12";
+const SUMMARY_VERSION: &str = "16";
+
+/// The `Extern` key, while a dependency is analyzed, of the crates it depends on (directly or
+/// not): the code its calls can reach.
+pub(crate) const SCOPE: &str = "scope of the crate analyzed";
 
 struct LockPkg {
     name: String,
@@ -378,7 +387,7 @@ struct LockPkg {
 
 /// Binding and platform crates: huge, generated, and their effects are FFI calls that rules
 /// name better than an analysis of declarations can.
-fn skipped(name: &str) -> bool {
+pub(crate) fn skipped(name: &str) -> bool {
     name.ends_with("-sys")
         || name.ends_with("_sys")
         || ["windows", "winapi", "objc2", "wasm-bindgen", "web-sys", "js-sys", "libc", "linux-raw-sys", "core-foundation"]
@@ -459,14 +468,25 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
     }
     let mut order = vec![];
     visit(start, &pkgs, &resolve, &mut order, &mut visiting);
+    // Each crate's library name, and the ones of every crate it depends on, directly or not.
+    let mut names: BTreeMap<usize, String> = BTreeMap::new();
+    let mut below: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
     for i in order {
         let p = &pkgs[i];
+        let mut b: BTreeSet<String> = BTreeSet::new();
+        for j in p.deps.iter().filter_map(|d| resolve(d)) {
+            b.extend(names.get(&j).cloned());
+            b.extend(below.get(&j).into_iter().flatten().cloned());
+        }
+        below.insert(i, b);
         if !p.registry {
+            names.insert(i, p.name.replace('-', "_"));
             continue;
         }
         let Some(dir) = srcs.iter().map(|s| s.join(format!("{}-{}", p.name, p.version))).find(|d| d.join("Cargo.toml").exists()) else {
             continue;
         };
+        names.insert(i, lib_name(&dir).unwrap_or_else(|| p.name.replace('-', "_")));
         if read_toml(&dir.join("Cargo.toml"))
             .is_some_and(|t| t.get("lib").and_then(|l| l.get("proc-macro")).and_then(|b| b.as_bool()) == Some(true))
         {
@@ -501,20 +521,18 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
         if let Some(parent) = dir.parent() {
             k.root = parent.to_path_buf();
         }
+        // What a call fxmap cannot follow may run: only code of the crates it can reach.
+        ext.insert(SCOPE.into(), below[&i].iter().map(|n| (n.clone(), String::new(), false)).collect());
         analyze::analyze(&mut k, rules, None, ext);
+        ext.remove(SCOPE);
         let prefix = format!("{name}::");
         let mut fx = Extern::new();
         for (id, f) in k.fns.iter().filter(|(_, f)| f.owner.is_none()) {
             let Some(rest) = id.strip_prefix("crate::") else { continue };
-            if f.effects.is_empty() {
+            if f.effects.is_empty() && f.unknown.is_empty() {
                 continue;
             }
-            let v = f
-                .effects
-                .keys()
-                .map(|e| (e.clone(), witness(&k, id, e).replace("crate::", &prefix), f.unsure.contains(e)))
-                .collect();
-            fx.insert(format!("{prefix}{rest}"), v);
+            fx.insert(format!("{prefix}{rest}"), summary(&k, id, f, &prefix));
         }
         fx.extend(analyze::alias_entries(&k, &prefix));
         fx.insert(format!("crate {name}"), vec![]);
