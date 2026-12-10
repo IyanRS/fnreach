@@ -657,7 +657,18 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                             }
                             impls
                         };
-                        let ty = f.recv_rtys.get(&(*line, *col)).filter(|_| guess.on).and_then(|t| guess.ty(f, t, 0));
+                        let mut ty = f.recv_rtys.get(&(*line, *col)).filter(|_| guess.on).and_then(|t| guess.ty(f, t, 0));
+                        // The loop's `next` runs on what `into_iter` returned: for a dependency's
+                        // type, the summary has its `next` under the type itself (`deps::into_iter_next`).
+                        if let (true, Some(RTy::MRet(inner, im))) = (matches!(ty, Some(Ty::ExtAny(_))), f.recv_rtys.get(&(*line, *col))) {
+                            if im == "into_iter" {
+                                if let Some(t @ Ty::P { .. }) = guess.ty(f, inner, 0) {
+                                    if matches!(&t, Ty::P { path, args } if args.is_empty() && guess.outside(path) && !guess.is_std(path)) {
+                                        ty = Some(t);
+                                    }
+                                }
+                            }
+                        }
                         match ty {
                             Some(Ty::Iter(_)) => {}
                             Some(t) => match guess.recv_ty(Some(t), m, 0) {
@@ -1703,6 +1714,8 @@ struct Guess<'a> {
     types: BTreeSet<String>,
     /// (dependency, method name) -> the summarized paths of its methods of that name.
     ext_methods: HashMap<(String, String), Vec<String>>,
+    /// Dependency methods that return their own type (see `deps::into_iter_next`).
+    self_ret: HashSet<String>,
     /// Type aliases, the crate's and its dependencies': path -> type parameters, the module
     /// the target is written in ("" for a dependency's, whose paths are absolute), target.
     aliases: HashMap<String, (Vec<String>, String, DTy)>,
@@ -1767,6 +1780,7 @@ impl<'a> Guess<'a> {
         for v in ext_methods.values_mut() {
             v.sort();
         }
+        let self_ret = ext.keys().filter_map(|p| p.strip_prefix("self ")).map(String::from).collect();
         Guess {
             k,
             r,
@@ -1777,6 +1791,7 @@ impl<'a> Guess<'a> {
             roots,
             types,
             ext_methods,
+            self_ret,
             aliases,
             on: std::env::var_os("FXMAP_NO_RECV_TYPES").is_none(),
         }
@@ -2000,6 +2015,8 @@ impl<'a> Guess<'a> {
                     _ => None,
                 }
             }
+            // A dependency's method that returns its own type (a builder's setter).
+            Ty::P { path, args } if args.is_empty() && self.outside(path) && self.self_ret.contains(&format!("{path}::{m}")) => Some(bt.clone()),
             Ty::P { path, args } if args.is_empty() && self.outside(path) => {
                 self.ext_impls(m, None).is_empty().then(|| Ty::ExtAny(self.root_of(path)))
             }

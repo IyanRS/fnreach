@@ -449,7 +449,7 @@ fn read_toml(p: &Path) -> Option<toml::Value> {
 }
 
 /// Bumped when what a summary holds or how it is made changes, so old cache files are not used.
-const SUMMARY_VERSION: &str = "27";
+const SUMMARY_VERSION: &str = "31";
 
 /// The `Extern` key, while a dependency is analyzed, of the crates it depends on (directly or
 /// not): the code its calls can reach.
@@ -616,6 +616,7 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
             }
         }
         fx.extend(analyze::alias_entries(&k, &prefix));
+        into_iter_next(&k, &prefix, &mut fx);
         fx.insert(format!("crate {name}"), vec![]);
         fx.extend(k.activated.iter().map(|p| (format!("calls {p}"), vec![])));
         export_aliases(&k, &prefix, &mut fx, ext);
@@ -771,5 +772,49 @@ mod tests {
         prune_cache(&dir);
         assert!(new.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// A `for` loop over a type that is not an iterator itself (`WalkDir`) runs the `next` of the
+/// iterator its `IntoIterator` impl returns: `X::next` gets the summary of that type's `next`,
+/// so the loop does not stand for every `next` of the crate.
+/// The return type in a function's display (`fn WalkDir::into_iter(self) -> IntoIter`).
+fn ret_of(display: &str) -> Option<String> {
+    let (_, r) = display.split_once(") ->")?;
+    let r = r.split("  (").next()?.split(" where").next()?.trim().trim_end_matches('{').trim();
+    (!r.is_empty()).then(|| r.to_string())
+}
+
+fn into_iter_next(k: &crate::model::Crate, prefix: &str, fx: &mut Extern) {
+    let short = |t: &str| t.split('<').next().unwrap_or(t).rsplit("::").next().unwrap_or(t).trim().to_string();
+    for f in k.fns.values() {
+        let (Some(st), Some(tr)) = (&f.self_ty, &f.trait_impl) else { continue };
+        if short(&f.name) != "into_iter" || short(tr) != "IntoIterator" {
+            continue;
+        }
+        let Some(ret) = ret_of(&f.display).map(|r| short(&r)) else { continue };
+        if ret.is_empty() || ret == "Self" || ret == short(st) {
+            continue;
+        }
+        let nexts: Vec<&String> = k
+            .fns
+            .iter()
+            .filter(|(_, g)| short(&g.name) == "next" && g.self_ty.as_deref().map(short).as_deref() == Some(ret.as_str()))
+            .map(|(id, _)| id)
+            .collect();
+        let [next] = nexts[..] else { continue };
+        let Some(rest) = next.strip_prefix("crate::") else { continue };
+        let Some(v) = fx.get(&format!("{prefix}{rest}")).cloned() else { continue };
+        let Some((path, _)) = f.id.strip_prefix("crate::").and_then(|r| r.rsplit_once("::")) else { continue };
+        fx.entry(format!("{prefix}{path}::next")).or_insert(v);
+    }
+    // Methods that return their own type (`WalkDir::new(p).contents_first(true)`, a builder):
+    // the value keeps its type through them.
+    for (id, f) in &k.fns {
+        let (Some(st), Some(rest)) = (&f.self_ty, id.strip_prefix("crate::")) else { continue };
+        let Some(ret) = ret_of(&f.display) else { continue };
+        if ret == "Self" || ret == short(st) && !st.contains('<') {
+            fx.insert(format!("self {prefix}{rest}"), vec![]);
+        }
     }
 }

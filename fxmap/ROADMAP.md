@@ -146,7 +146,24 @@ have ideas worth taking.
    Every fxmap run named gix-path's `git config` spawn under `list_files`; of the plain runs
    only Opus found it, and Haiku's said listing files starts no process. The runs asked for
    the conditions on the way (fixed: nested `if`s), noted a local `git_clone` counted as `net`,
-   and found `callers` showing one call line per caller (fixed). Left to do:
+   and found `callers` showing one call line per caller (fixed).
+
+   A second task (`cargo clean --dry-run`: what it can write, start or fetch; where a
+   "refuse outside the build directory" check goes):
+
+   | Model | plain tokens, calls | fxmap tokens, calls |
+   |---|---|---|
+   | Opus | 125.6k, 41 | 128.3k, 33 |
+   | Sonnet | 108.5k, 29 | 139.0k, 36 |
+
+   No saving in tokens here, but both fxmap runs found that `Profiles::new` writes
+   `.rustc_info.json` (a `Drop`) even without `-p`, where both plain runs said nothing is
+   written. Part 3 (which values reach a delete: an unchecked `--target` joined into a path)
+   is data flow, out of fxmap's reach. The runs found `for e in WalkDir::new(..)` linked to
+   every `next` of walkdir (fixed: a dependency's builder methods keep the type, and a type's
+   `IntoIterator` gives its `next`). Asked for: functions of the workspace's other crates
+   (`cargo_util::paths::remove_dir_all`) as nodes, and answers under a flag's value
+   (`dry_run = true`). Left to do:
    - Dependencies have no index, so their method calls on values of unknown type are holes.
      Index the dependencies a question reaches, or type more receivers from syntax.
    - Calls that std makes into the crate's trait impls (`Display` in `format!`, `Ord` in a sort,
