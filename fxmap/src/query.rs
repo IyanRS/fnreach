@@ -42,6 +42,32 @@ pub fn find_node(k: &Crate, name: &str) -> Result<String, String> {
     let tail = format!("::{name}");
     let mut hits: Vec<&String> = k.modules.keys().chain(k.fns.keys()).filter(|id| id.ends_with(&tail)).collect();
     hits.sort();
+    // A path through a re-export (`reqwest::blocking::Client::new` for
+    // `crate::blocking::client::Client::new`): its last two segments end the node's path and
+    // the others are among its modules, in order (the first may be the crate's own name).
+    if hits.is_empty() {
+        let segs: Vec<&str> = name.trim_start_matches("crate::").split("::").collect();
+        if segs.len() >= 3 {
+            let end = format!("::{}", segs[segs.len() - 2..].join("::"));
+            let within = |id: &str, from: usize| {
+                let mut ms = id.trim_end_matches(&end).split("::");
+                segs[from..segs.len() - 2].iter().all(|s| ms.any(|m| m == *s))
+            };
+            let ids = || k.modules.keys().chain(k.fns.keys()).filter(|id| id.ends_with(&end));
+            let mut found: Vec<&String> = ids().filter(|id| within(id, 0)).collect();
+            if found.is_empty() {
+                found = ids().filter(|id| within(id, 1)).collect();
+            }
+            found.sort();
+            if found.len() == 1 {
+                return Ok(found[0].clone());
+            }
+            if found.len() > 1 {
+                let shown: Vec<&str> = found.iter().take(8).map(|s| s.as_str()).collect();
+                return Err(format!("no node `{name}`; did you mean: {}", shown.join(", ")));
+            }
+        }
+    }
     match hits.len() {
         0 => {
             // Suggest nodes with the same last segment, then ones that contain it.

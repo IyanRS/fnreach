@@ -212,6 +212,16 @@ have ideas worth taking.
    inventory". Asked for next: which names are read on which platform (`--full` now gives the
    function and condition of each), names built inside a helper (`format!("{env}_{target}")`),
    and what dependencies read (find-msvc-tools; summaries keep no arguments).
+- reqwest 0.13.4, proxy selection for `blocking::Client::new()` (which variables, when read,
+   NO_PROXY matching, system settings, does building do I/O or start threads), Sonnet: plain
+   74.5k tokens, 16 calls; fxmap 72.8k, 9 calls, same answers. Before, fxmap saw almost none of
+   reqwest (modules declared inside `if_hyper! { .. }`) and named no variables (read in
+   hyper-util through `for name in names`); both fixed. "One `--effect env` call found the
+   chain to all four name pairs and REQUEST_METHOD." Missed: the Windows registry and macOS
+   SystemConfiguration reads (`windows_registry::CURRENT_USER.open`, `SCDynamicStore`), which
+   have no effect class (a `sysconfig` effect, or count them as `env`?); a `net?` from the
+   connector that only runs per request (fxmap cannot tell build from later use); and
+   `reqwest::blocking::Client::new`, a re-exported path, was not found (now resolved).
 
 ## What the literature agrees with
 
