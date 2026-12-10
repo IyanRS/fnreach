@@ -159,6 +159,24 @@ pub(crate) const RULES: &[(&str, &str)] = &[
     ("std::fs", "fs"),
     ("std::net", "net"),
     ("tokio::net", "net"),
+    // Addresses are values: parsing and building one does no I/O (`ToSocketAddrs` resolves).
+    ("std::net::IpAddr", ""),
+    ("std::net::Ipv4Addr", ""),
+    ("std::net::Ipv6Addr", ""),
+    ("std::net::SocketAddr", ""),
+    ("std::net::SocketAddrV4", ""),
+    ("std::net::SocketAddrV6", ""),
+    ("std::net::AddrParseError", ""),
+    ("std::net::Shutdown", ""),
+    // Connection builders: only serving or handshaking on a connection does I/O.
+    ("hyper::server::conn::http1::Builder", ""),
+    ("hyper::server::conn::http2::Builder", ""),
+    ("hyper::client::conn::http1::Builder", ""),
+    ("hyper::client::conn::http2::Builder", ""),
+    ("hyper::server::conn::http1::Builder::serve_connection", "net"),
+    ("hyper::server::conn::http2::Builder::serve_connection", "net"),
+    ("hyper::client::conn::http1::Builder::handshake", "net"),
+    ("hyper::client::conn::http2::Builder::handshake", "net"),
     ("reqwest", "net"),
     // Values in memory: headers, URLs, methods and status codes send nothing.
     ("reqwest::header", ""),
@@ -168,6 +186,16 @@ pub(crate) const RULES: &[(&str, &str)] = &[
     ("reqwest::Version", ""),
     ("hyper::header", ""),
     ("hyper::Uri", ""),
+    // Values: building and taking apart a request or response does no I/O.
+    ("hyper::Request", ""),
+    ("hyper::Response", ""),
+    ("hyper::Version", ""),
+    ("hyper::Error", ""),
+    ("hyper::http", ""),
+    ("hyper::body::Bytes", ""),
+    ("hyper::body::Frame", ""),
+    ("hyper::body::SizeHint", ""),
+    ("hyper::ext", ""),
     ("hyper::Method", ""),
     ("hyper::StatusCode", ""),
     ("ureq", "net"),
@@ -2134,13 +2162,15 @@ impl<'a> Guess<'a> {
                 };
             }
         }
-        if GENERIC_RESULT_METHODS.contains(&m) {
+        // On a type of this crate that has a method of that name, what it is declared to return.
+        let own = matches!(&bt, Ty::P { path, .. } if path.starts_with("crate::") && self.methods_of(path, m).is_some());
+        if GENERIC_RESULT_METHODS.contains(&m) && !own {
             return None;
         }
         match &bt {
             Ty::P { path, .. } if path.starts_with("crate::") => {
-                match self.by_type.get(&(last_seg(path).to_string(), m.to_string())) {
-                    Some(ts) if !ts.is_empty() => self.ret_of(ts),
+                match self.methods_of(path, m) {
+                    Some(ts) => self.ret_of(&ts),
                     // An iterator's `into_iter` is itself (std's `impl<I: Iterator> IntoIterator for I`).
                     _ if m == "into_iter" && self.by_type.contains_key(&(last_seg(path).to_string(), "next".to_string())) => Some(bt.clone()),
                     // A method of what it derefs to (a type may deref to another of the same
@@ -2202,11 +2232,20 @@ impl<'a> Guess<'a> {
         self.recv_ty(self.ty(f, t, 0), m, 0)
     }
 
+    /// The methods named `m` of the crate's type at `path`: those of types with its name, and
+    /// of that one type when it is among them (two `ClientBuilder`s in two modules).
+    fn methods_of(&self, path: &str, m: &str) -> Option<Vec<String>> {
+        let ts = self.by_type.get(&(last_seg(path).to_string(), m.to_string())).filter(|ts| !ts.is_empty())?;
+        let exact = format!("{path}::{m}");
+        let mine: Vec<String> = ts.iter().filter(|t| *t == &exact || t.strip_prefix(&exact).is_some_and(|r| r.starts_with('#'))).cloned().collect();
+        Some(if mine.is_empty() { ts.clone() } else { mine })
+    }
+
     fn recv_ty(&self, t: Option<Ty>, m: &str, depth: usize) -> Recv {
         match t {
             Some(Ty::P { path, .. }) if path.starts_with("crate::") => {
-                match self.by_type.get(&(last_seg(&path).to_string(), m.to_string())) {
-                    Some(ts) if !ts.is_empty() => Recv::Fns(ts.clone()),
+                match self.methods_of(&path, m) {
+                    Some(ts) => Recv::Fns(ts),
                     // An iterator's `into_iter` returns it and runs nothing.
                     _ if m == "into_iter" && self.by_type.contains_key(&(last_seg(&path).to_string(), "next".to_string())) => Recv::Fns(vec![]),
                     // A method of what it derefs to.

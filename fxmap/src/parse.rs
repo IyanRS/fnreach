@@ -69,6 +69,15 @@ struct ModCtx {
 }
 
 fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn::Item]) -> Result<(), String> {
+    // Items written inside a macro call (`if_hyper! { mod blocking; }`, `cfg_rt! { .. }`,
+    // `cfg_if! { if #[cfg(..)] { .. } }`): read as if written here.
+    let expanded;
+    let items = if items.iter().any(|i| matches!(i, syn::Item::Macro(m) if macro_items(m).is_some())) {
+        expanded = expand_macro_items(items, 0);
+        &expanded[..]
+    } else {
+        items
+    };
     let path = cx.path.clone();
     let mut m = Module {
         path: path.clone(),
@@ -973,6 +982,23 @@ impl BodyVisitor {
             }
             Expr::Struct(s) if s.qself.is_none() => Some(RTy::Decl(DTy::Path { segs: path_segs(&s.path), args: vec![] })),
             Expr::Cast(c) => dty(&c.ty, &self.generics).map(RTy::Decl),
+            // `match r { Ok(v) => v, Err(e) => return .. }`: what `r` holds.
+            Expr::Match(m) => {
+                let unwraps = m.arms.iter().any(|a| {
+                    let syn::Pat::TupleStruct(ts) = &a.pat else { return false };
+                    let ok = ts.path.segments.last().is_some_and(|s| s.ident == "Ok" || s.ident == "Some");
+                    let bound = match ts.elems.first() {
+                        Some(syn::Pat::Ident(pi)) if ts.elems.len() == 1 => Some(pi.ident.to_string()),
+                        _ => None,
+                    };
+                    let body = match &*a.body {
+                        Expr::Path(p) => p.path.get_ident().map(|i| i.to_string()),
+                        _ => None,
+                    };
+                    ok && bound.is_some() && bound == body
+                });
+                if unwraps { self.rty(&m.expr).map(|t| RTy::Unwrap(Box::new(t))) } else { None }
+            }
             _ => None,
         }
     }
@@ -1879,4 +1905,43 @@ fn local_structs(b: &syn::Block, m: &mut Module) {
         }
     }
     V(m).visit_block(b);
+}
+
+/// The items in an item-position macro call, when its body is items: the whole body
+/// (`cfg_rt! { pub mod runtime; }`), or else each braced group in it that is
+/// (`cfg_if! { if #[cfg(unix)] { mod unix; } else { mod other; } }`: both). Not for
+/// `macro_rules!`, `lazy_static!` and `thread_local!`, nor a call under `#[cfg(test)]`.
+fn macro_items(m: &syn::ItemMacro) -> Option<Vec<syn::Item>> {
+    let name = m.mac.path.segments.last()?.ident.to_string();
+    if m.ident.is_some() || ["macro_rules", "lazy_static", "thread_local"].contains(&name.as_str()) || is_cfg_test(&m.attrs) {
+        return None;
+    }
+    let file = |t: proc_macro2::TokenStream| syn::parse2::<syn::File>(t).ok().map(|f| f.items).filter(|i| !i.is_empty());
+    if let Some(items) = file(m.mac.tokens.clone()) {
+        return Some(items);
+    }
+    let mut out = vec![];
+    for t in m.mac.tokens.clone() {
+        if let proc_macro2::TokenTree::Group(g) = t {
+            if g.delimiter() == proc_macro2::Delimiter::Brace {
+                out.extend(file(g.stream()).unwrap_or_default());
+            }
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// `items` with each item-position macro call whose body is items replaced by those items.
+fn expand_macro_items(items: &[syn::Item], depth: usize) -> Vec<syn::Item> {
+    let mut out = vec![];
+    for i in items {
+        match i {
+            syn::Item::Macro(m) if depth < 4 => match macro_items(m) {
+                Some(inner) => out.extend(expand_macro_items(&inner, depth + 1)),
+                None => out.push(i.clone()),
+            },
+            _ => out.push(i.clone()),
+        }
+    }
+    out
 }
