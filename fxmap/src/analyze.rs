@@ -1938,18 +1938,36 @@ impl<'a> Guess<'a> {
                 Ty::P { path, args } if path == TUPLE => args.get(*i).cloned().flatten(),
                 _ => None,
             },
-            RTy::Elem(b) => match self.ty(f, b, depth + 1)? {
-                Ty::Iter(t) => Some(*t),
-                bt @ Ty::P { .. } => {
-                    let Ty::P { path, .. } = &bt else { unreachable!() };
-                    let short = last_seg(path);
-                    if MAP_TYPES.contains(&short) {
-                        return Some(Ty::pair(&bt));
-                    }
-                    (SEQ_TYPES.contains(&short) || short == "Option" || short.ends_with("Result")).then(|| bt.arg(0)).flatten()
+            RTy::Elem(b) => self.elem_of(self.ty(f, b, depth + 1)?, depth),
+        }
+    }
+
+    /// What a `for` loop over a `bt` binds: a std collection's or iterator's item, or for a
+    /// crate type that is an iterator, what its `next` returns in the `Option` (or that turns
+    /// into one: its `into_iter`'s).
+    fn elem_of(&self, bt: Ty, depth: usize) -> Option<Ty> {
+        if depth > 16 {
+            return None;
+        }
+        match bt {
+            Ty::Iter(t) => Some(*t),
+            Ty::P { ref path, .. } if path.starts_with("crate::") => {
+                let short = last_seg(path).to_string();
+                let ts = |m: &str| self.by_type.get(&(short.clone(), m.to_string())).cloned().unwrap_or_default();
+                match self.ret_of(&ts("next")) {
+                    Some(o @ Ty::P { .. }) if matches!(&o, Ty::P { path, .. } if last_seg(path) == "Option") => o.arg(0),
+                    Some(_) => None,
+                    None => self.elem_of(self.ret_of(&ts("into_iter"))?, depth + 1),
                 }
-                _ => None,
-            },
+            }
+            Ty::P { ref path, .. } => {
+                let short = last_seg(path);
+                if MAP_TYPES.contains(&short) {
+                    return Some(Ty::pair(&bt));
+                }
+                (SEQ_TYPES.contains(&short) || short == "Option" || short.ends_with("Result")).then(|| bt.arg(0)).flatten()
+            }
+            _ => None,
         }
     }
 
@@ -2009,6 +2027,8 @@ impl<'a> Guess<'a> {
             Ty::P { path, .. } if path.starts_with("crate::") => {
                 match self.by_type.get(&(last_seg(path).to_string(), m.to_string())) {
                     Some(ts) if !ts.is_empty() => self.ret_of(ts),
+                    // An iterator's `into_iter` is itself (std's `impl<I: Iterator> IntoIterator for I`).
+                    _ if m == "into_iter" && self.by_type.contains_key(&(last_seg(path).to_string(), "next".to_string())) => Some(bt.clone()),
                     // A method of what it derefs to (a type may deref to another of the same
                     // name, so only a few steps).
                     _ if depth < 4 => self.method_ret(self.deref_of(last_seg(path))?, m, depth + 1),
@@ -2073,6 +2093,8 @@ impl<'a> Guess<'a> {
             Some(Ty::P { path, .. }) if path.starts_with("crate::") => {
                 match self.by_type.get(&(last_seg(&path).to_string(), m.to_string())) {
                     Some(ts) if !ts.is_empty() => Recv::Fns(ts.clone()),
+                    // An iterator's `into_iter` returns it and runs nothing.
+                    _ if m == "into_iter" && self.by_type.contains_key(&(last_seg(&path).to_string(), "next".to_string())) => Recv::Fns(vec![]),
                     // A method of what it derefs to.
                     _ => match self.deref_of(last_seg(&path)) {
                         Some(t) if depth < 4 => self.recv_ty(Some(t), m, depth + 1),
