@@ -16,7 +16,7 @@ pub fn find_node(k: &Crate, name: &str) -> Result<String, String> {
     // `src/x.rs:142`: the innermost function whose body holds that line.
     if let Some((file, line)) = name.rsplit_once(':').filter(|(f, _)| f.ends_with(".rs")) {
         let line: usize = line.parse().map_err(|_| format!("`{line}` is not a line number"))?;
-        let file = file.trim_start_matches("./").replace('\\', "/");
+        let file = file_of(k, file)?;
         return k
             .fns
             .values()
@@ -32,16 +32,20 @@ pub fn find_node(k: &Crate, name: &str) -> Result<String, String> {
     if k.exists(&full) {
         return Ok(full);
     }
-    // `cargo::ops::x` for `crate::ops::x`: the crate's own name in place of `crate`.
-    if let Some((_, rest)) = name.split_once("::") {
-        let full = format!("crate::{rest}");
-        if k.exists(&full) {
-            return Ok(full);
-        }
-    }
     let tail = format!("::{name}");
     let mut hits: Vec<&String> = k.modules.keys().chain(k.fns.keys()).filter(|id| id.ends_with(&tail)).collect();
     hits.sort();
+    // `cargo::ops::x` for `crate::ops::x`: the crate's own name in place of `crate`. Only
+    // when the name is no tail of a node (`Header::entry_type` is a method of `Header`, not
+    // `crate::entry_type` of a crate named `Header`).
+    if hits.is_empty() {
+        if let Some((_, rest)) = name.split_once("::") {
+            let full = format!("crate::{rest}");
+            if k.exists(&full) {
+                return Ok(full);
+            }
+        }
+    }
     // A path through a re-export (`reqwest::blocking::Client::new` for
     // `crate::blocking::client::Client::new`): its last two segments end the node's path and
     // the others are among its modules, in order (the first may be the crate's own name).
@@ -103,6 +107,23 @@ pub fn find_node(k: &Crate, name: &str) -> Result<String, String> {
             let more = if n > 12 { format!(", and {} more", n - 12) } else { String::new() };
             Err(format!("`{name}` matches {n} nodes: {}{more}; give the full path", shown.join(", ")))
         }
+    }
+}
+
+/// A source file as fxmap names it (relative to the crate root), from that path or a unique
+/// end of it (`walk.rs` for `src/walk.rs`).
+pub fn file_of(k: &Crate, path: &str) -> Result<String, String> {
+    let want = path.trim_start_matches("./").replace('\\', "/");
+    let files: BTreeSet<String> = k.fns.values().map(|f| k.rel(&f.file)).collect();
+    if files.contains(&want) {
+        return Ok(want);
+    }
+    let end = format!("/{want}");
+    let hits: Vec<&String> = files.iter().filter(|f| f.ends_with(&end)).collect();
+    match hits.len() {
+        1 => Ok(hits[0].clone()),
+        0 => Err(format!("no file `{want}` among the files fxmap read (paths are relative to the crate root: `src/lib.rs`)")),
+        _ => Err(format!("`{want}` is the end of several files: {}", hits.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "))),
     }
 }
 

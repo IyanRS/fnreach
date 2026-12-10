@@ -351,6 +351,11 @@ fn make_fn(
     };
     v.generics = generics;
     v.visit_block(block);
+    // The body of an `unsafe fn` is an unsafe context: its FFI calls and raw pointer reads
+    // need no `unsafe` block.
+    if sig.unsafety.is_some() && !block.stmts.is_empty() {
+        v.body.direct.push(("unsafe".into(), "unsafe fn".into(), sig.ident.span().start().line));
+    }
     block_tail(block, &mut v.body.rets);
     let is_pub = trait_impl.is_some() || is_pub_vis(vis);
     let mut display = pretty_sig(sig);
@@ -1391,6 +1396,11 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         let at = e.method.span().start();
         if let Some(a) = e.args.first() {
             self.body.args.push((e.method.to_string(), at.line, cond_text(a)));
+        }
+        // `.unwrap()` and its like: each is a place the function can panic at, and a nearer
+        // witness than any call.
+        if matches!(e.method.to_string().as_str(), "unwrap" | "expect" | "unwrap_err" | "expect_err") {
+            self.body.direct.push(("panic".into(), format!(".{}()", e.method), at.line));
         }
         if matches!(e.method.to_string().as_str(), "push" | "push_back" | "push_front") && e.args.len() == 1 {
             if let syn::Expr::Path(p) = &*e.receiver {

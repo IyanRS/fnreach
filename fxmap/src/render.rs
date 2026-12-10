@@ -288,7 +288,10 @@ fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<Stri
     if no_effects() {
         return;
     }
-    if full {
+    if effects.is_empty() {
+        // A header with nothing under it reads as output cut short.
+        out.push_str("effects:   none found (see `unknown` below, if any)\n");
+    } else if full {
         out.push_str("effects (derived, with witness):\n");
     } else {
         out.push_str("effects (first call .. where it happens; --effect NAME for the whole chain):\n");
@@ -538,7 +541,7 @@ pub fn in_json(k: &Crate, path: Option<&str>) -> String {
 }
 
 pub fn in_file(k: &Crate, path: &str, range: Option<(usize, usize)>) -> Result<String, String> {
-    let want = path.trim_start_matches("./").replace('\\', "/");
+    let want = crate::query::file_of(k, path)?;
     let mut fns: Vec<&Func> = k
         .fns
         .values()

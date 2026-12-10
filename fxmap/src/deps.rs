@@ -293,7 +293,9 @@ fn places(k: &crate::model::Crate) -> BTreeMap<String, Vec<(String, String, bool
             };
             own.push((e.clone(), (*unsure, place.matches("(under ").count(), place)));
         }
-        for (e, source, line) in &f.direct {
+        // Of a function's `.unwrap()`s, the summary keeps the one that is its witness: a
+        // large dependency has thousands.
+        for (e, source, line) in f.direct.iter().filter(|(_, s, _)| !s.starts_with('.')) {
             own.push((e.clone(), (false, 0, format!("{source} at {file}:{line}"))));
         }
         for (e, item) in own {
@@ -459,7 +461,7 @@ fn read_toml(p: &Path) -> Option<toml::Value> {
 }
 
 /// Bumped when what a summary holds or how it is made changes, so old cache files are not used.
-const SUMMARY_VERSION: &str = "35";
+const SUMMARY_VERSION: &str = "36";
 
 /// The `Extern` key, while a dependency is analyzed, of the crates it depends on (directly or
 /// not): the code its calls can reach.
