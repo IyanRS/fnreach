@@ -474,6 +474,7 @@ impl Func {
             unsure: BTreeSet::new(),
             recv_types: BTreeMap::new(),
             ext_sites: vec![],
+            ext_calls: vec![],
             unknown: BTreeMap::new(),
         }
     }
@@ -797,6 +798,9 @@ struct BodyVisitor {
     env: BTreeMap<String, Option<RTy>>,
     /// `fn`s declared inside the body, with what they return.
     local_fns: BTreeMap<String, Option<DTy>>,
+    /// What is pushed into a variable made empty (`let mut v = Vec::new()`), by name: the
+    /// first value pushed. Not scoped: the push is often in a loop's block.
+    pushed: BTreeMap<String, RTy>,
     generics: Generics,
     /// The body being visited: the function's, or the innermost closure's.
     body: Body,
@@ -923,7 +927,18 @@ impl BodyVisitor {
                 if id == "self" {
                     return Some(RTy::SelfTy);
                 }
-                self.env.get(&id).cloned().flatten()
+                let t = self.env.get(&id).cloned().flatten();
+                // `Vec::new()` that values are pushed into: a `Vec` of them.
+                if let Some(RTy::Ret(segs)) = &t {
+                    if let [.., c, n] = &segs[..] {
+                        if ["Vec", "VecDeque"].contains(&c.as_str()) && ["new", "with_capacity"].contains(&n.as_str()) {
+                            if let Some(e) = self.pushed.get(&id) {
+                                return Some(RTy::Wrap(c.clone(), Box::new(e.clone())));
+                            }
+                        }
+                    }
+                }
+                t
             }
             Expr::Field(f) => {
                 let name = match &f.member {
@@ -1319,6 +1334,15 @@ impl<'ast> Visit<'ast> for BodyVisitor {
     fn visit_expr_method_call(&mut self, e: &'ast syn::ExprMethodCall) {
         let on_self = matches!(&*e.receiver, syn::Expr::Path(p) if p.path.is_ident("self"));
         let at = e.method.span().start();
+        if matches!(e.method.to_string().as_str(), "push" | "push_back" | "push_front") && e.args.len() == 1 {
+            if let syn::Expr::Path(p) = &*e.receiver {
+                if let Some(id) = p.path.get_ident() {
+                    if let Some(t) = self.rty(&e.args[0]) {
+                        self.pushed.entry(id.to_string()).or_insert(t);
+                    }
+                }
+            }
+        }
         if let Some(t) = self.rty(&e.receiver) {
             self.body.recv_rtys.insert((at.line, at.column), t);
         }

@@ -180,7 +180,7 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
         if no_effects() {
             return Err(format!("this fxmap does not compute effects, so it cannot answer --effect {e}"));
         }
-        return show_effect(k, id, e);
+        return show_effect(k, id, e, o.full);
     }
     let own: Vec<&Issue> = issues.iter().filter(|i| i.node == id).collect();
     if let Some(m) = k.modules.get(id) {
@@ -565,7 +565,9 @@ pub fn in_file(k: &Crate, path: &str, range: Option<(usize, usize)>) -> Result<S
     Ok(out)
 }
 
-fn show_effect(k: &Crate, id: &str, e: &str) -> Result<String, String> {
+fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, String> {
+    // `--full`: every place and every call, not the first ones.
+    let shown = if full { usize::MAX } else { ENTRIES_SHOWN };
     let (effects, unsure) = if let Some(m) = k.modules.get(id) {
         (&m.effects, &m.unsure)
     } else if let Some(f) = k.fns.get(id) {
@@ -574,6 +576,17 @@ fn show_effect(k: &Crate, id: &str, e: &str) -> Result<String, String> {
         return Err(format!("no node `{id}`"));
     };
     let have: Vec<&str> = effects.keys().map(String::as_str).collect();
+    // A name fxmap has no effect of (`fs.remove`): not a "no".
+    let mut names: BTreeSet<&str> = crate::analyze::RULES.iter().map(|(_, e)| *e).filter(|e| !e.is_empty()).collect();
+    names.extend(k.fns.values().flat_map(|f| f.effects.keys().map(String::as_str)));
+    names.extend(["panic", "unsafe"]);
+    if !names.contains(e) {
+        let list: Vec<&str> = names.into_iter().collect();
+        return Err(format!(
+            "no effect `{e}`; fxmap's effects are: {} (deleting, renaming and permission changes are fs.write; `fs` is a file system call that is neither a read nor a write)",
+            list.join(", ")
+        ));
+    }
     if !effects.contains_key(e) {
         if k.unknown_of(id).is_some_and(|u| u.contains_key(e)) {
             return Ok(unknown_effect(k, id, e));
@@ -601,11 +614,11 @@ fn show_effect(k: &Crate, id: &str, e: &str) -> Result<String, String> {
     let places = sinks(k, id, e);
     if places.len() > 1 {
         out.push_str(&format!("Distinct places where `{e}` happens in what `{id}` calls ({}; certain ones first, each with the shortest way there):\n", places.len()));
-        for p in places.iter().take(ENTRIES_SHOWN) {
+        for p in places.iter().take(shown) {
             out.push_str(&format!("  - {p}\n"));
         }
-        if places.len() > ENTRIES_SHOWN {
-            out.push_str(&format!("  ({} more)\n", places.len() - ENTRIES_SHOWN));
+        if places.len() > shown {
+            out.push_str(&format!("  ({} more)\n", places.len() - shown));
         }
     }
     let all = entries(k, id, e, true);
@@ -614,11 +627,11 @@ fn show_effect(k: &Crate, id: &str, e: &str) -> Result<String, String> {
             "Every call in `{id}` that leads to `{e}` ({}; certain ones first, then those under no condition, then shorter chains):\n",
             all.len()
         ));
-        for x in all.iter().take(ENTRIES_SHOWN) {
+        for x in all.iter().take(shown) {
             out.push_str(&format!("  - {}{}{}\n", if x.sure { "" } else { "maybe: " }, x.text, passed(k, id, x.line)));
         }
-        if all.len() > ENTRIES_SHOWN {
-            out.push_str(&format!("  ({} more)\n", all.len() - ENTRIES_SHOWN));
+        if all.len() > shown {
+            out.push_str(&format!("  ({} more)\n", all.len() - shown));
         }
     }
     if sure {
@@ -674,7 +687,8 @@ fn sinks(k: &Crate, id: &str, e: &str) -> Vec<String> {
             // Where it happens: the end of the dependency's chain, or the call itself.
             let place = match chain.rsplit(" -> ").find(|h| h.contains(" at ")).or(chain.rsplit(" -> ").next()).filter(|_| !chain.is_empty()) {
                 Some(end) => end.to_string(),
-                None => format!("{p} at {file}:{line}"),
+                // The call itself, with the condition it runs under (`if self.overwrite`).
+                None => format!("{p} at {file}:{line}{}", crate::check::call_note(k, &f.id, *line, p)),
             };
             let key = place.split(" (").next().unwrap_or(&place).to_string();
             if !found.insert(key) {
@@ -687,7 +701,10 @@ fn sinks(k: &Crate, id: &str, e: &str) -> Vec<String> {
         for (t, line, _) in &f.calls {
             if k.fns.get(t).is_some_and(|c| c.effects.contains_key(e)) && seen.insert(t.clone()) {
                 let mut p = path.clone();
-                p.push(format!("{}:{line}", f.id.trim_start_matches("crate::")));
+                // Every line it is called from (`_unpack:241,254`: files and directories).
+                let lines: BTreeSet<usize> = f.calls.iter().filter(|(u, _, _)| u == t).map(|(_, l, _)| *l).chain([*line]).collect();
+                let lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+                p.push(format!("{}:{}", f.id.trim_start_matches("crate::"), lines.join(",")));
                 queue.push_back((t.clone(), p));
             }
         }

@@ -196,7 +196,12 @@ have ideas worth taking.
    in a body (parameters untyped), `libc::fchown`/`lchown` and `xattr::set` (a dependency not
    downloaded on Windows). Fixed: nested `fn`s are typed, `libc` calls have rules, and a call
    into a crate that is not on the machine is an unknown. Left: `io::copy(&mut r, &mut file)`
-   writes the file; which checks come before each write (`validate_inside_dst`).
+   writes the file; which checks come before each write (`validate_inside_dst`) (both done
+   since, with the `?` calls each call runs after). Rerun, Sonnet fxmap 87.8k, 13 calls (all 19
+   write sites); Haiku plain 107.2k, 10 calls, Haiku fxmap 99.4k, 14 (it found that a hard link
+   to a symlink passes the check and leaves a link out of the destination). Asked for next:
+   `path` to a std function (done), an error for an effect name fxmap has not (`fs.remove`,
+   done), `--full` for every place (done), and what a path argument resolves to (out of scope).
 
 ## What the literature agrees with
 

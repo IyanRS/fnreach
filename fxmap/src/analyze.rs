@@ -347,7 +347,7 @@ type StoredCalls = BTreeMap<String, Vec<(Vec<String>, usize, usize)>>;
 fn field_root(t: &RTy) -> Option<(&RTy, &str)> {
     match t {
         RTy::Field(b, n) => Some((b, n.as_str())),
-        RTy::Elem(b) | RTy::Unwrap(b) | RTy::Part(b, _) | RTy::MRet(b, _) => field_root(b),
+        RTy::Elem(b) | RTy::Unwrap(b) | RTy::Part(b, _) | RTy::MRet(b, _) | RTy::Wrap(_, b) => field_root(b),
         _ => None,
     }
 }
@@ -525,6 +525,8 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         .collect();
     // Every function of another crate called, for holes that wait on one (`Hole::via`).
     let called_ext: RefCell<BTreeSet<String>> = RefCell::default();
+    // And by caller, with the line: `callers` of a dependency's function.
+    let ext_calls: RefCell<BTreeMap<String, BTreeSet<(String, usize)>>> = RefCell::default();
     // Method calls in indexed functions that rust-analyzer could not resolve: they are not
     // linked, so an effect behind one would be missed. `LOD_DEBUG_UNRESOLVED=1` lists them.
     let unresolved: RefCell<Vec<String>> = RefCell::new(vec![]);
@@ -574,6 +576,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                 // not known), so its effects are only possible.
                 let mut external = |p: &str, rules: &[(String, String)], line: usize, effects: &mut EffectMap, maybe: bool| -> Option<Vec<String>> {
                     called_ext.borrow_mut().insert(p.to_string());
+                    ext_calls.borrow_mut().entry(id.clone()).or_default().insert((p.to_string(), line));
                     if let Some(fx) = ext.get(p) {
                         for (e, chain, unsure) in fx {
                             if let Some(e) = e.strip_prefix('?') {
@@ -980,6 +983,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         k.fns.get_mut(id).unwrap().holes = holes;
         let f = k.fns.get_mut(id).unwrap();
         f.ext_sites = ext_sites.remove(id).unwrap_or_default();
+        f.ext_calls = ext_calls.borrow_mut().remove(id).unwrap_or_default().into_iter().collect();
         f.callees = BTreeMap::new();
         srcs.insert(id.clone(), sr);
         for (targets, line, _, _) in &s {
@@ -2035,6 +2039,7 @@ impl<'a> Guess<'a> {
                 Ty::Iter(_) => None,
                 other => Some(other),
             },
+            RTy::Wrap(name, b) => Ty::wrap(name, self.ty(f, b, depth + 1)),
             RTy::Part(b, i) => match self.ty(f, b, depth + 1)? {
                 Ty::P { path, args } if path == TUPLE => args.get(*i).cloned().flatten(),
                 _ => None,

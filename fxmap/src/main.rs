@@ -327,7 +327,7 @@ fn run() -> Result<ExitCode, String> {
         }
         "path" => {
             let [from, to] = positional[..] else { return Err("path needs FROM and TO".into()) };
-            match (query::find_node(&k, to), query::find_ext(&ext, to)) {
+            match (query::find_node(&k, to), query::find_ext(&ext, to).or_else(|| query::find_called(&k, to))) {
                 (Err(_), Some(p)) => print!("{}", query::path_ext(&k, from, &p)?),
                 _ => print!("{}", query::path(&k, from, to)?),
             }

@@ -159,7 +159,8 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
                 let direct = f.direct.iter().map(|(_, p, l)| (p, *l));
                 // A call fxmap cannot see into (a dependency not on this machine) is a hole: "`p`, in ..".
                 let holes = f.holes.iter().filter_map(|h| Some((h.what.strip_prefix('`')?.split('`').next()?, h.line)));
-                for (p, l) in f.ext_sites.iter().map(|(_, p, l, _, _)| (p.as_str(), *l)).chain(direct.map(|(p, l)| (p.as_str(), l))).chain(holes) {
+                let calls = f.ext_calls.iter().map(|(p, l)| (p.as_str(), *l));
+                for (p, l) in f.ext_sites.iter().map(|(_, p, l, _, _)| (p.as_str(), *l)).chain(direct.map(|(p, l)| (p.as_str(), l))).chain(holes).chain(calls) {
                     if p == want || p.ends_with(&format!("::{want}")) {
                         by.entry(f.id.as_str()).or_default().insert(l);
                     }
@@ -393,6 +394,17 @@ pub fn find_ext(ext: &crate::analyze::Extern, name: &str) -> Option<String> {
     hits.next().is_none().then(|| first.clone())
 }
 
+/// A function of another crate (std's included) that this crate calls, by its path or a
+/// unique tail of it (`fs::remove_file`).
+pub fn find_called(k: &Crate, name: &str) -> Option<String> {
+    let tail = format!("::{}", name.trim_start_matches("::"));
+    let hits: BTreeSet<&str> =
+        k.fns.values().flat_map(|f| f.ext_calls.iter().map(|(p, _)| p.as_str())).filter(|p| *p == name || p.ends_with(&tail)).collect();
+    let mut it = hits.into_iter();
+    let first = it.next()?;
+    it.next().is_none().then(|| first.to_string())
+}
+
 /// `path` to a function of a dependency: the shortest chain to a call of it that has an
 /// effect (calls without effects are not recorded), as `path` prints it.
 pub fn path_ext(k: &Crate, from: &str, to: &str) -> Result<String, String> {
@@ -403,7 +415,7 @@ pub fn path_ext(k: &Crate, from: &str, to: &str) -> Result<String, String> {
     let dst: BTreeSet<String> = k
         .fns
         .values()
-        .filter(|f| f.ext_sites.iter().any(|(_, p, _, _, c)| hit(p, c)))
+        .filter(|f| f.ext_sites.iter().any(|(_, p, _, _, c)| hit(p, c)) || f.ext_calls.iter().any(|(p, _)| p == to))
         .map(|f| f.id.clone())
         .collect();
     let Some(chain) = bfs(k, &src, &dst) else {

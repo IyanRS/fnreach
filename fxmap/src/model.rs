@@ -108,6 +108,8 @@ pub enum RTy {
     Elem(Box<RTy>),
     /// Part `i` of a tuple: `for (k, v) in &map` (a map's elements are `(key, value)`).
     Part(Box<RTy>, usize),
+    /// A std collection of these: `let mut v = Vec::new(); .. v.push(x)` is a `Vec` of `x`s.
+    Wrap(String, Box<RTy>),
 }
 
 /// Where a closure goes when it is written as an argument or a value (through `Box::new`,
@@ -258,6 +260,8 @@ pub struct Func {
     /// Every call into another crate that has an effect. `effects` keeps one witness per
     /// effect; this keeps them all.
     pub ext_sites: Vec<ExtSite>,
+    /// Every call into another crate, with or without an effect: path, line (for `callers`).
+    pub ext_calls: Vec<(String, usize)>,
     /// Effects that no call chain was found for, but that a call fxmap cannot follow (a
     /// `Hole`, here or in something this calls) could have: the reason leads to that call.
     /// Never holds an effect of `effects`. An effect in neither is ruled out.
