@@ -30,7 +30,16 @@ pub fn load_crate_with(root: &Path, features: Option<&BTreeSet<String>>) -> Resu
         .into_iter()
         .chain(["lib.rs", "main.rs"].iter().map(|f| root.join("src").join(f)))
         .find(|p| p.exists())
-        .ok_or_else(|| format!("no src/lib.rs or src/main.rs in {}", root.display()))?;
+        .ok_or_else(|| {
+            let shown = root.display().to_string();
+            // `D:\claude\x` given unquoted to a POSIX shell arrives as `D:claudex`.
+            let hint = if !root.exists() && shown.len() > 2 && shown.as_bytes()[1] == b':' && !shown[2..].contains(['/', '\\']) {
+                " (a path written with backslashes in a POSIX shell such as Git Bash loses them: quote it or use forward slashes)"
+            } else {
+                ""
+            };
+            format!("no src/lib.rs or src/main.rs in {shown}{hint}")
+        })?;
     let src = entry.parent().unwrap_or(root).to_path_buf();
     let mut file = parse_file(&entry)?;
     let features = features.map(|f| std::rc::Rc::new(f.clone()));

@@ -208,6 +208,10 @@ have ideas worth taking.
    answers now list the variable names passed to functions that read the environment, and
    `process` answers the programs given to `Command::new` (through helpers like `cmd(prog)`).
    Not covered: caches (`OnceLock`), asked for in the same task.
+   Rerun with the names: fxmap 110.7k, 14 calls; "one `--effect env` call gave the whole
+   inventory". Asked for next: which names are read on which platform (`--full` now gives the
+   function and condition of each), names built inside a helper (`format!("{env}_{target}")`),
+   and what dependencies read (find-msvc-tools; summaries keep no arguments).
 
 ## What the literature agrees with
 

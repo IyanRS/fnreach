@@ -735,7 +735,8 @@ fn first_param(g: &crate::model::Func) -> Option<String> {
 /// What the calls of `id` pass as its first argument, as written, following it up through
 /// functions that pass their own first parameter on (up to three): the values, and the number
 /// of calls. Only calls in `within`, when given.
-fn passed_in(k: &Crate, id: &str, within: Option<&BTreeSet<String>>) -> (BTreeSet<String>, usize) {
+/// With `conds`, each value with the condition its call runs under (`"SDKROOT" (under `if ..`)`).
+fn passed_in(k: &Crate, id: &str, within: Option<&BTreeSet<String>>, conds: bool) -> (BTreeSet<String>, usize) {
     let mut vals: BTreeSet<String> = BTreeSet::new();
     let mut calls = 0;
     let mut todo = vec![(id.to_string(), 0)];
@@ -753,6 +754,11 @@ fn passed_in(k: &Crate, id: &str, within: Option<&BTreeSet<String>>) -> (BTreeSe
                 calls += 1;
                 if depth < 3 && first_param(g).as_deref() == Some(v.as_str()) {
                     todo.push((g.id.clone(), depth + 1));
+                } else if conds {
+                    // Where it is read says most (`apple_sdk_root_inner`), then the condition.
+                    let note = crate::check::call_note(k, &g.id, *l, &id);
+                    let under = note.strip_prefix(" (").and_then(|c| c.strip_suffix(')')).map(|c| format!(", {c}")).unwrap_or_default();
+                    vals.insert(format!("{v} (in {}{under})", g.id.trim_start_matches("crate::")));
                 } else {
                     vals.insert(v);
                 }
@@ -786,11 +792,14 @@ fn names_read(k: &Crate, id: &str, e: &str, shown: usize) -> String {
             }
         }
     }
-    let per = if shown == usize::MAX { usize::MAX } else { 16 };
+    let full = shown == usize::MAX;
+    let per = if full { usize::MAX } else { 16 };
+    let more = if full { "" } else { "; --full: every name, with the function and condition each is read in" };
     let mut lines: Vec<String> = vec![];
     if e == "env" {
         // A name of an environment variable (`"CC_FORCE_DISABLE"`).
         let var = |v: &str| {
+            let v = v.split(" (in ").next().unwrap_or(v);
             let t = v.trim_matches('"');
             v.starts_with('"') && t.len() > 1 && t.starts_with(|c: char| c.is_ascii_uppercase()) && t.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
         };
@@ -801,7 +810,7 @@ fn names_read(k: &Crate, id: &str, e: &str, shown: usize) -> String {
             if !f.effects.contains_key("env") || makes {
                 continue;
             }
-            let (vals, calls) = passed_in(k, &f.id, Some(&reach));
+            let (vals, calls) = passed_in(k, &f.id, Some(&reach), full);
             if !vals.iter().any(|v| var(v)) {
                 continue;
             }
@@ -830,7 +839,7 @@ fn names_read(k: &Crate, id: &str, e: &str, shown: usize) -> String {
             return String::new();
         }
         return format!(
-            "Variable names: what calls reachable from `{id}` pass to functions that read the environment (the first argument as written; text that is not a string literal is built at run time; a snapshot of the whole environment, read later by name, is one place above):\n{}",
+            "Variable names: what calls reachable from `{id}` pass to functions that read the environment (the first argument as written; text that is not a string literal is built at run time; a snapshot of the whole environment, read later by name, is one place above{more}):\n{}",
             lines.concat()
         );
     }
@@ -846,7 +855,7 @@ fn names_read(k: &Crate, id: &str, e: &str, shown: usize) -> String {
         for (a, ls) in at {
             let ls = ls.join(",");
             if first_param(f).as_deref() == Some(a) {
-                let (vals, calls) = passed_in(k, &f.id, Some(&reach));
+                let (vals, calls) = passed_in(k, &f.id, Some(&reach), full);
                 lines.push(format!("  - {file}:{ls} in {}: {a} = {}  ({calls} call{} of it)\n", f.id.trim_start_matches("crate::"), some(&vals, per), if calls == 1 { "" } else { "s" }));
             } else {
                 lines.push(format!("  - {file}:{ls} in {}: {a}\n", f.id.trim_start_matches("crate::")));
@@ -875,7 +884,7 @@ fn arg_note(k: &Crate, f: &crate::model::Func, line: usize, p: &str) -> String {
     if first_param(f).as_deref() != Some(a.as_str()) {
         return format!("({a})");
     }
-    let (vals, calls) = passed_in(k, &f.id, None);
+    let (vals, calls) = passed_in(k, &f.id, None, false);
     if vals.is_empty() {
         return format!("({a})");
     }
