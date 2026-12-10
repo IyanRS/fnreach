@@ -69,7 +69,7 @@ NODE is a path like crate::storage or crate::model::Note::new, a unique tail
 of one (Note::new), or FILE.rs:LINE for the function holding that line. For callers and path, a module stands for all its functions.
 callers also takes a dependency's function (cargo_util::paths::remove_dir_all): this crate's
 calls of it that lead to an effect.
---assume NAME=true|false (any command, repeatable): read this crate's `if`s on a variable,
+--assume NAME=true|false (anywhere, repeatable): read this crate's `if`s on a variable,
 field or argument-less method named NAME as having that value (`--assume dry_run=true`).
 DIR is the crate root (with Cargo.toml, src/ and fxmap.toml); default: current dir.
 FILE is a SCIP index of the crate (`rust-analyzer scip DIR`). With it, calls are
@@ -118,6 +118,16 @@ fn run() -> Result<ExitCode, String> {
         scip_rev = Some(args.get(i + 1).ok_or("--scip-rev needs a value")?.clone());
         args.drain(i..i + 2);
     }
+    // `--assume NAME=true|false` (repeatable, anywhere): read the crate as if those conditions
+    // had that value.
+    let mut assume = vec![];
+    while let Some(i) = args.iter().position(|a| a == "--assume") {
+        let v = args.get(i + 1).ok_or("--assume needs NAME=true or NAME=false")?.clone();
+        let (n, b) = v.split_once('=').ok_or("--assume needs NAME=true or NAME=false")?;
+        let b: bool = b.parse().map_err(|_| format!("--assume {v}: the value is true or false"))?;
+        assume.push((n.trim().to_string(), b));
+        args.drain(i..i + 2);
+    }
     let Some(cmd) = args.first().cloned() else {
         print!("{HELP}");
         return Ok(ExitCode::SUCCESS);
@@ -131,7 +141,7 @@ fn run() -> Result<ExitCode, String> {
         for a in rest {
             if skip {
                 skip = false;
-            } else if ["--from", "--depth", "--effect", "--repo", "--crate", "--limit", "--out", "--fail-on", "--assume"].contains(&a.as_str()) {
+            } else if ["--from", "--depth", "--effect", "--repo", "--crate", "--limit", "--out", "--fail-on"].contains(&a.as_str()) {
                 skip = true;
             } else if !a.starts_with('-') {
                 v.push(a);
@@ -165,22 +175,15 @@ fn run() -> Result<ExitCode, String> {
     let t0 = std::time::Instant::now();
     let timing = std::env::var_os("FXMAP_TIMING").is_some();
     let lap = |what: &str| if timing { eprintln!("fxmap: timing: {what} at {:.2}s", t0.elapsed().as_secs_f64()) };
-    // `--assume NAME=true|false` (repeatable): read the crate as if those conditions had that value.
-    let mut assume = vec![];
-    for (i, a) in rest.iter().enumerate() {
-        if a == "--assume" {
-            let v = rest.get(i + 1).ok_or("--assume needs NAME=true or NAME=false")?;
-            let (n, b) = v.split_once('=').ok_or("--assume needs NAME=true or NAME=false")?;
-            let b: bool = b.parse().map_err(|_| format!("--assume {v}: the value is true or false"))?;
-            assume.push((n.trim().to_string(), b));
-        }
-    }
     *parse::ASSUME.lock().unwrap() = assume.clone();
     let k = parse::load_crate(&root);
     parse::ASSUME.lock().unwrap().clear();
     let mut k = k?;
     if !assume.is_empty() {
         let what: Vec<String> = assume.iter().map(|(n, b)| format!("{n} = {b}")).collect();
+        if parse::SKIPPED.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+            return Err(format!("--assume {}: no `if` of this crate tests that name (a variable, field or argument-less method)", what.join(", ")));
+        }
         eprintln!(
             "fxmap: assuming {} in this crate's code: {} `if`s decided, the branches they rule out are left out (dependencies are read as they are)",
             what.join(", "),
