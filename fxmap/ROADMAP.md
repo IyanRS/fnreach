@@ -252,11 +252,17 @@ one `grep` for API names and two or three `sed` reads; fxmap has to replace thos
 | cargo: writes, network and processes of `output_metadata` | 9 turns, 517k | | 5 turns, 293k |
 
 On the small crates fxmap is level with reading; on cargo it nearly halved the run, and the
-plain agent left three of its chains untraced. One run per cell, and agents vary: a second
-cargo run on a later build took 9 turns and 571k, because the agent read the source for the
-crate's own write sites when the first line of `fs.write` showed a temporary file removed
-deep in a dependency. That first line is now this crate's nearest certain place with the way
-to it; a number for it is still to be measured, and each cell wants three runs, not one. What changed between "before" and "after", each
+plain agent left three of its chains untraced. One run per cell, and agents vary. Three fxmap runs of the cargo question on successive
+builds took 5 turns and 293k, 9 and 571k, then 6 and 391k: a mean of 418k against 517k for
+the one plain run. In the 9-turn run the agent read the source for the crate's own write
+sites, because the first line of `fs.write` showed a temporary file removed deep in a
+dependency; that line is now this crate's nearest certain place with the way to it (the
+third run has it). Each cell wants three runs before a difference of a fifth means anything.
+
+From the last run's notes, still open: the chain `--effect` shows first can be a rare branch
+(`build_std`) while a chain under no condition exists; `--effect` answers are large (22 KB
+for `process` on cargo); and `.clone()`, `.get()` and `.iter()` on values of unknown type
+leave unknowns that are not real. What changed between "before" and "after", each
 from an agent's note on what made it read the source anyway:
 
 - `show` said "19 places in all" and showed one. It now lists the places of each outward
