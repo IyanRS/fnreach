@@ -155,6 +155,8 @@ have ideas worth taking.
    |---|---|---|
    | Opus | 125.6k, 41 | 128.3k, 33 |
    | Sonnet | 108.5k, 29 | 139.0k, 36 |
+   | Sonnet, after the fixes below | | 111.3k, 23 |
+   | Opus, after the fixes below | | 128.9k, 30 |
 
    No saving in tokens here, but both fxmap runs found that `Profiles::new` writes
    `.rustc_info.json` (a `Drop`) even without `-p`, where both plain runs said nothing is
@@ -163,7 +165,10 @@ have ideas worth taking.
    every `next` of walkdir (fixed: a dependency's builder methods keep the type, and a type's
    `IntoIterator` gives its `next`). Asked for: functions of the workspace's other crates
    (`cargo_util::paths::remove_dir_all`) as nodes (done for `callers`), and answers under a
-   flag's value (done: `--assume dry_run=true`). Left to do:
+   flag's value (done: `--assume dry_run=true`, which both reruns called the biggest saving;
+   with `--assume doc=true` too, Opus showed the `--doc` dry run writes nothing). Asked for
+   next: deletes apart from other writes, and callers through the workspace's other crates
+   (`link_or_copy` deletes its destination). Left to do:
    - Dependencies have no index, so their method calls on values of unknown type are holes.
      Index the dependencies a question reaches, or type more receivers from syntax.
    - Calls that std makes into the crate's trait impls (`Display` in `format!`, `Ord` in a sort,

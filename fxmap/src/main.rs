@@ -70,7 +70,8 @@ of one (Note::new), or FILE.rs:LINE for the function holding that line. For call
 callers also takes a dependency's function (cargo_util::paths::remove_dir_all): this crate's
 calls of it that lead to an effect.
 --assume NAME=true|false (anywhere, repeatable): read this crate's `if`s on a variable,
-field or argument-less method named NAME as having that value (`--assume dry_run=true`).
+field or argument-less method named NAME as having that value (`--assume dry_run=true`;
+`--assume spec.is_empty=true` for `opts.spec.is_empty()` but not other `is_empty()`s).
 DIR is the crate root (with Cargo.toml, src/ and fxmap.toml); default: current dir.
 FILE is a SCIP index of the crate (`rust-analyzer scip DIR`). With it, calls are
 resolved by rust-analyzer instead of by name, so effects and callers are exact

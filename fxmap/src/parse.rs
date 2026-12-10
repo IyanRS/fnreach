@@ -1673,14 +1673,15 @@ pub static SKIPPED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUs
 
 /// The value of `cond` under `ASSUME`, if it decides it.
 fn assumed(cond: &syn::Expr) -> Option<bool> {
-    let named = |n: &str| ASSUME.lock().ok()?.iter().find(|(a, _)| a == n).map(|(_, v)| *v);
+    // NAME matches the expression's last part, or more of it (`spec.is_empty` for
+    // `opts.spec.is_empty()`, not every `is_empty()`).
+    let named = |e: &syn::Expr| {
+        let text = dotted(e)?;
+        ASSUME.lock().ok()?.iter().find(|(n, _)| text == *n || text.ends_with(&format!(".{n}"))).map(|(_, v)| *v)
+    };
     match cond {
-        syn::Expr::Path(p) => named(&p.path.get_ident()?.to_string()),
-        syn::Expr::Field(f) => match &f.member {
-            syn::Member::Named(i) => named(&i.to_string()),
-            _ => None,
-        },
-        syn::Expr::MethodCall(m) if m.args.is_empty() => named(&m.method.to_string()),
+        syn::Expr::Path(_) | syn::Expr::Field(_) => named(cond),
+        syn::Expr::MethodCall(m) if m.args.is_empty() => named(cond),
         syn::Expr::Unary(u) if matches!(u.op, syn::UnOp::Not(_)) => assumed(&u.expr).map(|v| !v),
         syn::Expr::Paren(p) => assumed(&p.expr),
         syn::Expr::Binary(b) if matches!(b.op, syn::BinOp::And(_)) => match (assumed(&b.left), assumed(&b.right)) {
@@ -1693,6 +1694,28 @@ fn assumed(cond: &syn::Expr) -> Option<bool> {
             (Some(false), Some(false)) => Some(false),
             _ => None,
         },
+        _ => None,
+    }
+}
+
+/// `opts.spec.is_empty()` as `opts.spec.is_empty`: variables, fields and argument-less method
+/// calls only.
+fn dotted(e: &syn::Expr) -> Option<String> {
+    match e {
+        syn::Expr::Path(p) if p.qself.is_none() => Some(p.path.segments.iter().map(|s| s.ident.to_string()).collect::<Vec<_>>().join(".")),
+        syn::Expr::Field(f) => match &f.member {
+            syn::Member::Named(i) => Some(match dotted(&f.base) {
+                Some(b) => format!("{b}.{i}"),
+                None => i.to_string(),
+            }),
+            _ => None,
+        },
+        syn::Expr::MethodCall(m) if m.args.is_empty() => Some(match dotted(&m.receiver) {
+            Some(b) => format!("{b}.{}", m.method),
+            None => m.method.to_string(),
+        }),
+        syn::Expr::Paren(p) => dotted(&p.expr),
+        syn::Expr::Reference(r) => dotted(&r.expr),
         _ => None,
     }
 }
