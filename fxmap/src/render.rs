@@ -340,7 +340,7 @@ fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<Stri
     } else if full {
         out.push_str("effects (derived, with witness):\n");
     } else {
-        out.push_str("effects (first call .. where it happens, then its other places; --effect NAME for the chains):\n");
+        out.push_str("effects (one way it happens, then its other places; --effect NAME for the chains):\n");
     }
     // What a reader asks of `fs`, `env`, `net` and the like is the list of places; `panic` and
     // `unsafe` have too many to be one.
@@ -354,6 +354,21 @@ fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<Stri
         // Where it happens, deeper down: `unpack` calls `_unpack` once, which writes in 14 places.
         let ps = sinks(k, id, e);
         let places = ps.len();
+        // The witness may end deep in a dependency (a temporary file removed on drop) while
+        // this crate has a certain place of its own: that one says more, with the way to it
+        // (`function:line` of each call).
+        let end = place_key(w.rsplit(" -> ").next().unwrap_or(&w));
+        let own: Vec<&str> = ps.iter().map(String::as_str).filter(|p| !p.starts_with("maybe: ") && !p.contains(", from `")).collect();
+        let w = match own.first() {
+            Some(p) if listed(e) && !own.iter().any(|p| place_key(p.split("  (via ").next().unwrap_or(p)) == end) => {
+                let (place, via) = p.split_once("  (via ").unwrap_or((p, ""));
+                let hops: Vec<&str> = via.trim_end_matches(')').split(" -> ").collect();
+                let n = hops.len();
+                let way = if n > 5 { format!("{} -> {} -> ({} more) -> {} -> {}", hops[0], hops[1], n - 4, hops[n - 2], hops[n - 1]) } else { hops.join(" -> ") };
+                format!("{place}  (via {way})")
+            }
+            _ => w,
+        };
         let mut notes = vec![];
         if n > 1 {
             notes.push(format!("+{} other call{} lead to it", n - 1, if n == 2 { "" } else { "s" }));
@@ -365,7 +380,7 @@ fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<Stri
         out.push_str(&format!("  {label:<10} {w}{more}\n"));
         if listed(e) && places > 1 {
             // The first line's place is one of them; the way to each is in `--effect`.
-            let first = place_key(w.rsplit(" -> ").next().unwrap_or(&w));
+            let first = place_key(w.split("  (via ").next().unwrap_or(&w).rsplit(" -> ").next().unwrap_or(&w));
             let rest: Vec<&str> = ps.iter().map(|p| p.split("  (via ").next().unwrap_or(p)).filter(|p| place_key(p) != first).collect();
             for p in rest.iter().take(cap) {
                 out.push_str(&format!("               {p}\n"));

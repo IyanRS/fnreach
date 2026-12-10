@@ -251,8 +251,12 @@ one `grep` for API names and two or three `sed` reads; fxmap has to replace thos
 | `tar`: every kind of write `unpack` can do | 6 turns, 346k | 5 turns, 275k | 5 turns, 274k |
 | cargo: writes, network and processes of `output_metadata` | 9 turns, 517k | | 5 turns, 293k |
 
-On the small crates fxmap is level with reading; on cargo it nearly halves the run, and the
-plain agent left three of its chains untraced. What changed between "before" and "after", each
+On the small crates fxmap is level with reading; on cargo it nearly halved the run, and the
+plain agent left three of its chains untraced. One run per cell, and agents vary: a second
+cargo run on a later build took 9 turns and 571k, because the agent read the source for the
+crate's own write sites when the first line of `fs.write` showed a temporary file removed
+deep in a dependency. That first line is now this crate's nearest certain place with the way
+to it; a number for it is still to be measured, and each cell wants three runs, not one. What changed between "before" and "after", each
 from an agent's note on what made it read the source anyway:
 
 - `show` said "19 places in all" and showed one. It now lists the places of each outward
