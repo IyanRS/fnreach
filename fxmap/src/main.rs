@@ -67,6 +67,10 @@ commands:
 
 NODE is a path like crate::storage or crate::model::Note::new, a unique tail
 of one (Note::new), or FILE.rs:LINE for the function holding that line. For callers and path, a module stands for all its functions.
+callers also takes a dependency's function (cargo_util::paths::remove_dir_all): this crate's
+calls of it that lead to an effect.
+--assume NAME=true|false (any command, repeatable): read this crate's `if`s on a variable,
+field or argument-less method named NAME as having that value (`--assume dry_run=true`).
 DIR is the crate root (with Cargo.toml, src/ and fxmap.toml); default: current dir.
 FILE is a SCIP index of the crate (`rust-analyzer scip DIR`). With it, calls are
 resolved by rust-analyzer instead of by name, so effects and callers are exact
