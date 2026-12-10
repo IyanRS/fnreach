@@ -234,6 +234,49 @@ have ideas worth taking.
    places are behind a non-default feature (`wrap_help`) or `debug_assertions`; fxmap keeps
    all of the crate's own features on, so they are listed but not marked.
 
+## What one answer must hold (rounds of 2026-12-10 and 11)
+
+Measured on Sonnet subagents asked a question about a crate they had not seen, with and
+without fxmap ("turns" are model calls; "context" is the sum of the context of every turn,
+which is what a run costs, since each turn re-reads everything before it).
+
+The cost model that came out of it: an agent starts at about 60k tokens of context, so one
+more turn costs about as much as 16 KB of new tool output. A short answer that makes the
+agent ask again is dearer than a long one that does not. What the plain-tools agent does is
+one `grep` for API names and two or three `sed` reads; fxmap has to replace those in one call.
+
+| question | plain | fxmap, before | fxmap, after |
+|---|---|---|---|
+| `ignore`: what a default walk reads and can do | 5 turns, 285k | 6 turns, 357k | 5 turns, 288k |
+| `tar`: every kind of write `unpack` can do | 6 turns, 346k | 5 turns, 275k | 5 turns, 274k |
+| cargo: writes, network and processes of `output_metadata` | 9 turns, 517k | | 5 turns, 293k |
+
+On the small crates fxmap is level with reading; on cargo it nearly halves the run, and the
+plain agent left three of its chains untraced. What changed between "before" and "after", each
+from an agent's note on what made it read the source anyway:
+
+- `show` said "19 places in all" and showed one. It now lists the places of each outward
+  effect (the call, its argument, the condition it is under), this crate's before a
+  dependency's, and the rest by file (`src/a.rs: write 188,779; rename 750`).
+- A place in a dependency (`File::set_times` in filetime) did not say what it was for. It now
+  names the call of this crate that goes there.
+- `unknown: {net, process, ..}` named no call, so nothing could be ruled out. It now names the
+  kinds of call it hinges on, with their sites; one call (`xattr::set`) is often all of it.
+- Dependencies were "unknown" for every effect because of one call fxmap could not follow in
+  a crate under them (a function value, a private trait a macro implements), and that spread
+  to every crate above. Such a call is now bounded by the effects that exist in that crate
+  and the crates under it: code written there cannot do what nothing there does.
+- A call of a closure the user hands to a builder (`WalkBuilder::filter_entry`) was "unknown
+  everything". It is now a note that names the builder method: like a closure parameter, the
+  closure's effects are counted where it is written.
+- `conn.execute(sql, params)` on a value of unknown type was linked to the crate's own
+  one-argument `execute`, which put 50 false places in a list. A link by name now needs the
+  same number of arguments.
+
+Still asked for: the default of an option a place is under (`preserve_mtime` is on unless
+set), the file a write names when it comes from a constant (`LOCKFILE_NAME`), and the effects
+of one branch (`no_deps`).
+
 ## What the literature agrees with
 
 - Agents ignore tools they have: in CodeCompass (arXiv 2602.20048) the graph tool was used in

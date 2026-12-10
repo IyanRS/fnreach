@@ -97,6 +97,7 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
         aliases: BTreeMap::new(),
         uses_alt: BTreeMap::new(),
         trait_fns: BTreeMap::new(),
+        trait_private: BTreeSet::new(),
         cfg: cfg_label(attrs),
         effects: BTreeMap::new(),
         unsure: BTreeSet::new(),
@@ -201,6 +202,9 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
             syn::Item::Enum(s) => m.types.push(ty_item("enum", &s.ident, &s.vis)),
             syn::Item::Trait(s) => {
                 m.types.push(ty_item("trait", &s.ident, &s.vis));
+                if !matches!(s.vis, syn::Visibility::Public(_)) {
+                    m.trait_private.insert(s.ident.to_string());
+                }
                 m.trait_fns.insert(
                     s.ident.to_string(),
                     s.items.iter().filter_map(|ti| if let syn::TraitItem::Fn(f) = ti { Some(f.sig.ident.to_string()) } else { None }).collect(),
@@ -381,6 +385,7 @@ fn make_fn(
             if let syn::Pat::Ident(pi) = &*pt.pat {
                 v.env.insert(pi.ident.to_string(), dty(&pt.ty, &generics).map(RTy::Decl));
                 v.given.insert(pi.ident.to_string());
+                v.fn_params.insert(pi.ident.to_string());
             }
         }
     }
@@ -429,6 +434,7 @@ fn make_fn(
         self_param,
         is_pub,
         is_method: sig.receiver().is_some(),
+        n_params: Some(sig.inputs.iter().filter(|a| matches!(a, syn::FnArg::Typed(_))).count()),
         sig_norm: sig.to_token_stream().to_string(),
         display,
         doc: doc_of(attrs),
@@ -619,6 +625,11 @@ impl Func {
             fn_calls: b.fn_calls,
             struct_fns: b.struct_fns,
             value_calls: b.value_calls,
+            argc: b.argc,
+            field_calls: b.field_calls,
+            field_stores: b.field_stores,
+            given_calls: vec![],
+            n_params: None,
             cfg: String::new(),
             closures: b.closures.into_iter().map(|(i, l, c)| (i.to_string(), l, c)).collect(),
             owner: None,
@@ -898,6 +909,73 @@ pub fn dty_str(s: &str) -> Option<DTy> {
 }
 
 /// `Some(x)`, `Ok(x)`, `Some(ref x)`, `Some(&x)`: the name bound to what the value holds.
+/// Methods that give the value they are called on, or what it holds, and nothing new.
+const PASSING_METHODS: &[&str] = &[
+    "clone", "as_ref", "as_mut", "as_deref", "as_deref_mut", "take", "borrow", "borrow_mut", "lock", "unwrap", "expect", "iter", "iter_mut", "cloned",
+    "copied", "get", "get_mut", "read", "write", "to_owned",
+];
+
+/// Every name a pattern binds.
+fn pat_idents(p: &syn::Pat, out: &mut Vec<String>) {
+    match p {
+        syn::Pat::Ident(pi) => {
+            out.push(pi.ident.to_string());
+            if let Some((_, sub)) = &pi.subpat {
+                pat_idents(sub, out);
+            }
+        }
+        syn::Pat::Type(pt) => pat_idents(&pt.pat, out),
+        syn::Pat::Reference(r) => pat_idents(&r.pat, out),
+        syn::Pat::Paren(pp) => pat_idents(&pp.pat, out),
+        syn::Pat::Tuple(t) => t.elems.iter().for_each(|e| pat_idents(e, out)),
+        syn::Pat::TupleStruct(t) => t.elems.iter().for_each(|e| pat_idents(e, out)),
+        syn::Pat::Slice(t) => t.elems.iter().for_each(|e| pat_idents(e, out)),
+        syn::Pat::Or(t) => t.cases.iter().for_each(|e| pat_idents(e, out)),
+        syn::Pat::Struct(t) => t.fields.iter().for_each(|f| pat_idents(&f.pat, out)),
+        _ => {}
+    }
+}
+
+/// Is `e` a value with nothing in it: `None`, a literal, `Vec::new()`, `Default::default()`?
+fn nothing(e: &syn::Expr) -> bool {
+    match e {
+        syn::Expr::Lit(_) => true,
+        syn::Expr::Path(p) => p.path.is_ident("None"),
+        syn::Expr::Call(c) => {
+            c.args.iter().all(nothing)
+                && matches!(&*c.func, syn::Expr::Path(p) if p.path.segments.len() >= 2
+                    && p.path.segments.last().is_some_and(|s| matches!(s.ident.to_string().as_str(), "new" | "default" | "with_capacity")))
+        }
+        syn::Expr::Macro(m) => m.mac.path.is_ident("vec") && m.mac.tokens.is_empty(),
+        syn::Expr::Reference(r) => nothing(&r.expr),
+        syn::Expr::Paren(p) => nothing(&p.expr),
+        _ => false,
+    }
+}
+
+/// The struct a field is read from or written in, as far as syntax says: `Self` for
+/// `self.f`, else `*` (any).
+fn of_self(base: &syn::Expr) -> &'static str {
+    if matches!(base, syn::Expr::Path(p) if p.path.is_ident("self")) { "Self" } else { "*" }
+}
+
+/// The field a method is called on, through a borrow or a lock: `self.hooks.borrow_mut()` -> `hooks`.
+fn direct_field(e: &syn::Expr) -> Option<(&'static str, String)> {
+    match e {
+        syn::Expr::Field(f) => match &f.member {
+            syn::Member::Named(n) => Some((of_self(&f.base), n.to_string())),
+            syn::Member::Unnamed(_) => None,
+        },
+        syn::Expr::Reference(r) => direct_field(&r.expr),
+        syn::Expr::Paren(p) => direct_field(&p.expr),
+        syn::Expr::Unary(u) => direct_field(&u.expr),
+        syn::Expr::MethodCall(m) if matches!(m.method.to_string().as_str(), "borrow_mut" | "lock" | "unwrap" | "expect" | "as_mut" | "write" | "get_mut") => {
+            direct_field(&m.receiver)
+        }
+        _ => None,
+    }
+}
+
 fn unwrapped_ident(p: &syn::Pat) -> Option<String> {
     let syn::Pat::TupleStruct(ts) = p else { return None };
     let last = ts.path.segments.last()?.ident.to_string();
@@ -937,6 +1015,9 @@ struct Body {
     fn_calls: Vec<(RTy, usize, usize)>,
     struct_fns: Vec<(Segs, Segs)>,
     value_calls: Vec<(String, usize)>,
+    field_calls: Vec<(String, String, usize)>,
+    field_stores: Vec<(String, String, u8)>,
+    argc: BTreeMap<(usize, usize), usize>,
     /// Closures written directly in this body: (index in `BodyVisitor::closures`, line, column).
     closures: Vec<(usize, usize, usize)>,
 }
@@ -961,6 +1042,11 @@ struct BodyVisitor {
     local_uses: BTreeMap<String, Segs>,
     /// Parameters of the function and of the closures in it: values the caller gives.
     given: BTreeSet<String>,
+    /// The function's own parameters.
+    fn_params: BTreeSet<String>,
+    /// Locals taken out of a field (`if let Some(f) = &self.filter`, `let f = self.filter.clone()`):
+    /// name -> the struct (`Self` or `*`) and the field.
+    from_field: BTreeMap<String, (String, String)>,
     /// Variables bound to a closure written here (`let f = |x| ..;`).
     closure_vars: BTreeSet<String>,
     /// Method calls that are part of a call counted as a whole (the mode setters and the
@@ -1089,6 +1175,99 @@ impl BodyVisitor {
             }
             _ => {}
         }
+    }
+
+    /// The field a value is read from, through `&`, `.clone()`, `.as_ref()` and the like, or
+    /// through a local taken out of one: `&self.filter` and `filter.clone()` -> `filter`.
+    fn field_of(&self, e: &syn::Expr) -> Option<(String, String)> {
+        match e {
+            syn::Expr::Path(p) => p.path.get_ident().and_then(|i| self.from_field.get(&i.to_string()).cloned()),
+            syn::Expr::Field(f) => match &f.member {
+                syn::Member::Named(n) => Some((of_self(&f.base).to_string(), n.to_string())),
+                syn::Member::Unnamed(_) => self.field_of(&f.base),
+            },
+            syn::Expr::Reference(r) => self.field_of(&r.expr),
+            syn::Expr::Paren(p) => self.field_of(&p.expr),
+            syn::Expr::Unary(u) => self.field_of(&u.expr),
+            syn::Expr::Try(t) => self.field_of(&t.expr),
+            syn::Expr::MethodCall(m) if PASSING_METHODS.contains(&m.method.to_string().as_str()) => self.field_of(&m.receiver),
+            _ => None,
+        }
+    }
+
+    /// The names `pat` binds hold what was taken out of the field `from`.
+    fn took(&mut self, from: Option<(String, String)>, pat: &syn::Pat) {
+        let Some(f) = from else { return };
+        let mut names = vec![];
+        pat_idents(pat, &mut names);
+        for n in names {
+            self.from_field.insert(n, f.clone());
+        }
+    }
+
+    /// What `e`, put in the field `field`, is: see `Func::field_stores`.
+    fn store_kind(&self, e: &syn::Expr, field: &str) -> u8 {
+        #[derive(Default)]
+        struct Parts {
+            idents: Vec<String>,
+            fields: Vec<String>,
+            /// A closure, or a call that is not a constructor or a conversion: what is stored
+            /// is not what the expression names.
+            made: bool,
+        }
+        impl<'ast> Visit<'ast> for Parts {
+            fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {
+                self.made = true;
+            }
+            fn visit_expr_path(&mut self, p: &'ast syn::ExprPath) {
+                if let Some(i) = p.path.get_ident() {
+                    self.idents.push(i.to_string());
+                }
+            }
+            fn visit_expr_field(&mut self, f: &'ast syn::ExprField) {
+                if let syn::Member::Named(n) = &f.member {
+                    self.fields.push(n.to_string());
+                }
+                visit::visit_expr_field(self, f);
+            }
+            fn visit_expr_call(&mut self, c: &'ast syn::ExprCall) {
+                // `Some(x)`, `Filter(x)`, `Arc::new(x)`, `Box::new(x)`: `x`, wrapped.
+                let wraps = matches!(&*c.func, syn::Expr::Path(p) if p.path.segments.last().is_some_and(|s| {
+                    let n = s.ident.to_string();
+                    n == "new" || n == "from" || n == "pin" || n.starts_with(|ch: char| ch.is_ascii_uppercase())
+                }));
+                if !wraps {
+                    self.made = true;
+                }
+                for a in &c.args {
+                    self.visit_expr(a);
+                }
+            }
+            fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
+                if !PASSING_METHODS.contains(&m.method.to_string().as_str()) && m.method != "into" {
+                    self.made = true;
+                }
+                visit::visit_expr_method_call(self, m);
+            }
+            fn visit_macro(&mut self, _: &'ast syn::Macro) {
+                self.made = true;
+            }
+        }
+        if nothing(e) {
+            return 0;
+        }
+        let mut p = Parts::default();
+        p.visit_expr(e);
+        if p.made {
+            return 3;
+        }
+        if p.idents.iter().any(|i| self.fn_params.contains(i)) {
+            return 1;
+        }
+        if p.fields.iter().any(|f| f == field) || p.idents.iter().any(|i| self.from_field.get(i).is_some_and(|(_, f)| f == field)) {
+            return 2;
+        }
+        3
     }
 
     /// What syntax says about the type of `e`.
@@ -1270,6 +1449,10 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         }
         if e.qself.is_none() {
             for f in &e.fields {
+                if let (syn::Member::Named(n), Some(st)) = (&f.member, e.path.segments.last()) {
+                    let kind = self.store_kind(&f.expr, &n.to_string());
+                    self.body.field_stores.push((st.ident.to_string(), n.to_string(), kind));
+                }
                 self.sink(&f.expr, Sink::Struct(path_segs(&e.path)));
                 // A function (not a local) as the value: `drop: object_drop::<E> as unsafe fn(..)`.
                 let mut v = &f.expr;
@@ -1290,6 +1473,10 @@ impl<'ast> Visit<'ast> for BodyVisitor {
     fn visit_expr_assign(&mut self, e: &'ast syn::ExprAssign) {
         if let Some(t) = self.rty(&e.left) {
             self.sink(&e.right, Sink::Assign(t));
+        }
+        if let syn::Expr::Field(syn::ExprField { member: syn::Member::Named(n), base, .. }) = &*e.left {
+            let kind = self.store_kind(&e.right, &n.to_string());
+            self.body.field_stores.push((of_self(base).to_string(), n.to_string(), kind));
         }
         visit::visit_expr_assign(self, e);
     }
@@ -1349,6 +1536,7 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         for a in &e.attrs {
             self.visit_attribute(a);
         }
+        let from = self.field_of(&e.expr);
         self.visit_expr(&e.expr);
         for arm in &e.arms {
             let saved = self.env.clone();
@@ -1356,6 +1544,7 @@ impl<'ast> Visit<'ast> for BodyVisitor {
                 self.visit_attribute(a);
             }
             self.visit_pat(&arm.pat);
+            self.took(from.clone(), &arm.pat);
             if let (Some(n), Some(t)) = (unwrapped_ident(&arm.pat), &held) {
                 self.env.insert(n, Some(t.clone()));
             } else if let (syn::Pat::Struct(_), Some(t)) = (&arm.pat, self.rty(&e.expr)) {
@@ -1377,8 +1566,10 @@ impl<'ast> Visit<'ast> for BodyVisitor {
     // binding lasts until the end of the `if` or `while` (see `visit_expr_if`).
     fn visit_expr_let(&mut self, e: &'ast syn::ExprLet) {
         let held = self.rty(&e.expr).map(|t| RTy::Unwrap(Box::new(t)));
+        let from = self.field_of(&e.expr);
         self.visit_expr(&e.expr);
         self.visit_pat(&e.pat);
+        self.took(from, &e.pat);
         if let (Some(n), Some(t)) = (unwrapped_ident(&e.pat), held) {
             self.env.insert(n, Some(t));
         }
@@ -1398,6 +1589,7 @@ impl<'ast> Visit<'ast> for BodyVisitor {
 
     fn visit_pat_ident(&mut self, p: &'ast syn::PatIdent) {
         self.env.insert(p.ident.to_string(), None);
+        self.from_field.remove(&p.ident.to_string());
         visit::visit_pat_ident(self, p);
     }
 
@@ -1431,10 +1623,30 @@ impl<'ast> Visit<'ast> for BodyVisitor {
                 self.visit_expr(d);
             }
         }
+        let from = l.init.as_ref().and_then(|i| self.field_of(&i.expr));
         self.visit_pat(&l.pat);
+        self.took(from, &l.pat);
         if let Some(n) = name {
             if l.init.as_ref().is_some_and(|i| closure_arg(&i.expr).is_some()) {
                 self.closure_vars.insert(n.clone());
+            }
+            // `let conv = StateID::from_u32;`: the function is named here, and counted here.
+            // `let f = callback;`: as much the caller's as `callback` is.
+            if let Some(syn::Expr::Path(p)) = l.init.as_ref().map(|i| &*i.expr) {
+                match p.path.get_ident().map(|i| i.to_string()).filter(|s| self.env.contains_key(s)) {
+                    Some(src) => {
+                        if self.given.contains(&src) {
+                            self.given.insert(n.clone());
+                        }
+                        if self.closure_vars.contains(&src) {
+                            self.closure_vars.insert(n.clone());
+                        }
+                    }
+                    None if p.qself.is_none() => {
+                        self.closure_vars.insert(n.clone());
+                    }
+                    None => {}
+                }
             }
             self.env.insert(n, declared.or(inferred));
         } else if let (syn::Pat::Struct(_) | syn::Pat::Tuple(_), Some(t)) = (&l.pat, inferred) {
@@ -1511,7 +1723,11 @@ impl<'ast> Visit<'ast> for BodyVisitor {
                     Some(t) => from_call(&t),
                 };
                 if local && untraced {
-                    self.body.value_calls.push((n, e.func.span().start().line));
+                    let line = e.func.span().start().line;
+                    match self.from_field.get(&n) {
+                        Some((st, f)) => self.body.field_calls.push((st.clone(), f.clone(), line)),
+                        None => self.body.value_calls.push((n, line)),
+                    }
                 }
             }
         }
@@ -1568,6 +1784,17 @@ impl<'ast> Visit<'ast> for BodyVisitor {
     fn visit_expr_method_call(&mut self, e: &'ast syn::ExprMethodCall) {
         let on_self = matches!(&*e.receiver, syn::Expr::Path(p) if p.path.is_ident("self"));
         let at = e.method.span().start();
+        self.body.argc.insert((at.line, at.column), e.args.len());
+        // `self.hooks.push(hook)`: into the field.
+        if matches!(
+            e.method.to_string().as_str(),
+            "push" | "push_back" | "push_front" | "insert" | "or_insert" | "or_insert_with" | "set" | "replace" | "get_or_insert" | "get_or_insert_with" | "extend" | "append"
+        ) {
+            if let Some((st, fld)) = direct_field(&e.receiver) {
+                let kind = e.args.iter().map(|a| self.store_kind(a, &fld)).max().unwrap_or(0);
+                self.body.field_stores.push((st.to_string(), fld, kind));
+            }
+        }
         if let Some(a) = e.args.first() {
             self.body.args.push((e.method.to_string(), at.line, cond_text(a)));
         }

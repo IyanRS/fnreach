@@ -146,6 +146,8 @@ pub struct Module {
     pub cfg: String,
     /// The traits declared here -> the names of their methods, with or without a body.
     pub trait_fns: BTreeMap<String, BTreeSet<String>>,
+    /// Those of them that are not `pub`: only this crate can implement them.
+    pub trait_private: BTreeSet<String>,
     pub parent: Option<String>,
     pub file: PathBuf,
     pub inline: bool,
@@ -252,6 +254,22 @@ pub struct Func {
     /// Calls of a local value that is neither a parameter nor a closure written here
     /// (`Some(write) => write(data)`): its name and the line.
     pub value_calls: Vec<(String, usize)>,
+    /// Calls of a function value taken out of a field by a pattern or a copy
+    /// (`if let Some(Filter(f)) = &self.filter { f(x) }`): the struct (`Self`, or `*` when
+    /// not known), the field, the line.
+    pub field_calls: Vec<(String, String, usize)>,
+    /// What this body puts in fields: the struct (its name in a literal, `Self` for
+    /// `self.f = ..`, else `*`), the field, and 0 nothing (`None`, `Vec::new()`), 1 a
+    /// parameter of the function (wrapped or not), 2 a copy of a field of that name, 3
+    /// anything else.
+    pub field_stores: Vec<(String, String, u8)>,
+    /// Calls of a function value kept in a field that only parameters are put in: the code
+    /// of the crate's user. (line, the field, the functions that take it.)
+    pub given_calls: Vec<(usize, String, Vec<String>)>,
+    /// Method call (line, column of the name) -> how many arguments it passes.
+    pub argc: BTreeMap<(usize, usize), usize>,
+    /// How many parameters it takes, the receiver aside. None: a closure.
+    pub n_params: Option<usize>,
     /// The `#[cfg(..)]`s on the function and its `impl`, as written: "" for none.
     pub cfg: String,
     /// Closures written directly in this body: (id, line, column). Each is a function of its

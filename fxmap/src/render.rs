@@ -120,7 +120,7 @@ pub struct ShowOpts {
 
 const LIST_CAP: usize = 8;
 /// Place lines `show` prints under its effects, over all of them.
-const PLACES_SHOWN: usize = 36;
+const PLACES_SHOWN: usize = 72;
 
 const UNSURE_NOTE: &str = "? = unproven, not a yes and not a no: its only paths go through a call that can run one of several functions (trait objects, generics), or a Drop that may run. `fxmap show FN --effect NAME` names that call; the type it is made on decides.";
 
@@ -233,6 +233,7 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
         }
         effect_lines(k, id, &m.effects, &m.unsure, o.full, &mut out);
         unknown_line(k, id, &m.unknown, &mut out);
+        given_line(k, id, &mut out);
         if !m.errors.is_empty() {
             out.push_str(&format!("errors:   {}\n", fmt_set(&m.errors.iter().collect::<Vec<_>>())));
         }
@@ -264,6 +265,7 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
         }
         effect_lines(k, id, &f.effects, &f.unsure, o.full, &mut out);
         unknown_line(k, id, &f.unknown, &mut out);
+        given_line(k, id, &mut out);
         if !f.errors.is_empty() {
             out.push_str(&format!("errors:    {}\n", fmt_set(&f.errors.iter().collect::<Vec<_>>())));
         }
@@ -344,13 +346,14 @@ fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<Stri
     // `unsafe` have too many to be one.
     let listed = |e: &str| !full && e != "panic" && e != "unsafe";
     let n_listed = effects.keys().filter(|e| listed(e)).count().max(1);
-    let cap = (PLACES_SHOWN / n_listed).clamp(4, 12);
+    let cap = (PLACES_SHOWN / n_listed).clamp(5, 30);
     for e in effects.keys() {
         let label = if unsure.contains(e) { format!("{e}?") } else { e.clone() };
         let w = if full { witness(k, id, e) } else { short_witness(&witness_hops(k, id, e)) };
         let n = entries(k, id, e, false).len();
         // Where it happens, deeper down: `unpack` calls `_unpack` once, which writes in 14 places.
-        let places = sinks(k, id, e).len();
+        let ps = sinks(k, id, e);
+        let places = ps.len();
         let mut notes = vec![];
         if n > 1 {
             notes.push(format!("+{} other call{} lead to it", n - 1, if n == 2 { "" } else { "s" }));
@@ -362,19 +365,56 @@ fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<Stri
         out.push_str(&format!("  {label:<10} {w}{more}\n"));
         if listed(e) && places > 1 {
             // The first line's place is one of them; the way to each is in `--effect`.
-            let ps = sinks(k, id, e);
-            let rest: Vec<&str> = ps.iter().map(|p| p.split("  (via ").next().unwrap_or(p)).filter(|p| !w.ends_with(p.trim_start_matches("maybe: "))).collect();
+            let first = place_key(w.rsplit(" -> ").next().unwrap_or(&w));
+            let rest: Vec<&str> = ps.iter().map(|p| p.split("  (via ").next().unwrap_or(p)).filter(|p| place_key(p) != first).collect();
             for p in rest.iter().take(cap) {
                 out.push_str(&format!("               {p}\n"));
             }
             if rest.len() > cap {
-                out.push_str(&format!("               ({} more: --effect {e} --full)\n", rest.len() - cap));
+                out.push_str(&format!("               {} more, by file (what is called and the line; --effect {e} for the way to each):\n", rest.len() - cap));
+                out.push_str(&places_by_file(&rest[cap..], "                 ", e));
             }
         }
     }
     if !unsure.is_empty() {
         out.push_str(&format!("  ({})\n", if full { UNSURE_NOTE } else { UNSURE_SHORT }));
     }
+}
+
+/// What is called and where, of a place as written (`maybe: std::fs::write(p) at a.rs:3 (under ..)`).
+fn place_key(p: &str) -> String {
+    let p = p.trim_start_matches("maybe: ");
+    let (head, tail) = p.split_once(" at ").unwrap_or((p, ""));
+    format!("{} at {}", head.split('(').next().unwrap_or(head).trim_end(), tail.split([' ', ',']).next().unwrap_or(tail))
+}
+
+/// Files `show` names for the places it does not list one by one.
+const FILES_SHOWN: usize = 16;
+
+/// Places by file, for those not listed one by one: `src/a.rs: write 188,779; rename 750`
+/// (`?`: a "maybe"). What is called and the line are enough to pick the ones to look at.
+fn places_by_file(places: &[&str], indent: &str, e: &str) -> String {
+    let mut files: Vec<(&str, BTreeMap<&str, Vec<String>>)> = vec![];
+    for p in places {
+        let maybe = p.starts_with("maybe: ");
+        let Some((head, tail)) = p.trim_start_matches("maybe: ").split_once(" at ") else { continue };
+        let name = last_seg(head.split('(').next().unwrap_or(head));
+        let Some((file, line)) = tail.split([' ', ',']).next().unwrap_or(tail).rsplit_once(':') else { continue };
+        let line = format!("{line}{}", if maybe { "?" } else { "" });
+        match files.iter_mut().find(|(f, _)| *f == file) {
+            Some((_, m)) => m.entry(name).or_default().push(line),
+            None => files.push((file, BTreeMap::from([(name, vec![line])]))),
+        }
+    }
+    let mut out = String::new();
+    for (f, m) in files.iter().take(FILES_SHOWN) {
+        let calls: Vec<String> = m.iter().map(|(n, ls)| format!("{n} {}", ls.join(","))).collect();
+        out.push_str(&format!("{indent}{f}: {}\n", calls.join("; ")));
+    }
+    if files.len() > FILES_SHOWN {
+        out.push_str(&format!("{indent}({} more files: --effect {e} --full)\n", files.len() - FILES_SHOWN));
+    }
+    out
 }
 
 /// One place in a function where a call leads to an effect.
@@ -716,7 +756,9 @@ fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, Strin
             out.push_str(&format!("  - {p}\n"));
         }
         if places.len() > shown {
-            out.push_str(&format!("  ({} more)\n", places.len() - shown));
+            out.push_str(&format!("  {} more, by file (what is called and the line; --full for the way to each):\n", places.len() - shown));
+            let rest: Vec<&str> = places[shown..].iter().map(|p| p.split("  (via ").next().unwrap_or(p)).collect();
+            out.push_str(&places_by_file(&rest, "    ", e));
         }
     }
     let all = entries(k, id, e, true);
@@ -783,7 +825,8 @@ fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, Strin
 fn sinks(k: &Crate, id: &str, e: &str) -> Vec<String> {
     let mut seen: BTreeSet<String> = BTreeSet::from([id.to_string()]);
     let mut queue: std::collections::VecDeque<(String, Vec<String>)> = std::collections::VecDeque::from([(id.to_string(), vec![])]);
-    let mut out: Vec<(bool, usize, String)> = vec![];
+    // (maybe, in a dependency, conditions, text)
+    let mut out: Vec<(bool, bool, usize, String)> = vec![];
     // Each place once (by what is called and where, its argument aside), at its index in `out`.
     let mut found: BTreeMap<String, usize> = BTreeMap::new();
     while let Some((g, path)) = queue.pop_front() {
@@ -800,22 +843,37 @@ fn sinks(k: &Crate, id: &str, e: &str) -> Vec<String> {
                 None => format!("{p}{} at {file}:{line}{}", arg_note(k, f, *line, p), crate::check::call_note(k, &f.id, *line, p)),
             };
             let (head, tail) = place.split_once(" at ").unwrap_or((&place, ""));
-            let key = format!("{} at {}", head.split('(').next().unwrap_or(head), tail.split(" (").next().unwrap_or(tail));
+            let called = head.split('(').next().unwrap_or(head);
+            // The modes of one `OpenOptions` (`opts.write(true).create(true)`) are one place.
+            let called = if called.starts_with("std::fs::OpenOptions::") { "std::fs::OpenOptions" } else { called };
+            let key = format!("{called} at {}", tail.split(" (").next().unwrap_or(tail));
             let has_arg = head.contains('(');
+            // In a dependency: the call of this crate that goes there says what it is for
+            // (`File::set_times` in filetime, from `set_file_handle_times` in `unpack`).
+            let outside = !chain.is_empty();
+            let place = if outside { format!("{place}, from `{p}` at {file}:{line}{}", crate::check::call_note(k, &f.id, *line, p)) } else { place };
             if let Some(&i) = found.get(&key) {
+                // Another call of this crate that ends at the same place in the dependency.
+                let from = format!("`{p}` at {file}:{line}");
+                if outside && !out[i].3.contains(&from) && out[i].3.matches(", and from `").count() < 3 {
+                    if let Some((a, b)) = out[i].3.clone().split_once("  (via ") {
+                        out[i].3 = format!("{a}, and from {from}  (via {b}");
+                    }
+                    continue;
+                }
                 // The same place seen without its argument: keep the one with it.
-                let (u, c, old) = &out[i];
+                let (u, o, c, old) = &out[i];
                 if has_arg && !old.split(" at ").next().unwrap_or("").contains('(') {
                     let rest = old.split_once("  (via ").map(|(_, v)| v.to_string()).unwrap_or_default();
                     let pre = if *u { "maybe: " } else { "" };
-                    out[i] = (*u, *c, format!("{pre}{place}  (via {rest}"));
+                    out[i] = (*u, *o, *c, format!("{pre}{place}  (via {rest}"));
                 }
                 continue;
             }
             found.insert(key, out.len());
             let via: Vec<String> = path.iter().cloned().chain([format!("{}:{line}", f.id.trim_start_matches("crate::"))]).collect();
             let conds = place.matches("(under ").count() + chain.matches("(under ").count();
-            out.push((*unsure, conds, format!("{}{place}  (via {})", if *unsure { "maybe: " } else { "" }, via.join(" -> "))));
+            out.push((*unsure, outside, conds, format!("{}{place}  (via {})", if *unsure { "maybe: " } else { "" }, via.join(" -> "))));
         }
         for (t, line, _) in &f.calls {
             if k.fns.get(t).is_some_and(|c| c.effects.contains_key(e)) && seen.insert(t.clone()) {
@@ -828,9 +886,10 @@ fn sinks(k: &Crate, id: &str, e: &str) -> Vec<String> {
             }
         }
     }
-    // Certain ones first, then those under fewer conditions; else nearest first.
-    out.sort_by_key(|(u, c, _)| (*u, *c));
-    out.into_iter().map(|(_, _, s)| s).collect()
+    // Certain ones first, this crate's before a dependency's, then those under fewer
+    // conditions; else nearest first.
+    out.sort_by_key(|(u, o, c, _)| (*u, *o, *c));
+    out.into_iter().map(|(_, _, _, s)| s).collect()
 }
 
 /// The last segment of a path.
@@ -1112,44 +1171,78 @@ fn unknown_line(k: &Crate, id: &str, u: &EffectMap, out: &mut String) {
     if no_effects() || keys.is_empty() {
         return;
     }
-    // Effects that hinge on the same few calls: those are named here, so the reader can rule
+    // Effects that hinge on the same calls: those are named here, so the reader can rule
     // them out without another command.
     let mut groups: BTreeMap<Vec<String>, Vec<&String>> = BTreeMap::new();
     for e in &keys {
         groups.entry(reachable_holes(k, id, &[*e])).or_default().push(*e);
     }
-    out.push_str("unknown (not ruled out: a reachable call fxmap cannot follow could do it; if the calls named cannot, it is a no):
-");
+    out.push_str("unknown (not ruled out: a reachable call fxmap cannot follow could do it; if the calls named cannot, it is a no):\n");
     let mut many: Vec<&String> = vec![];
     let mut n_many = BTreeSet::new();
     for (holes, es) in &groups {
-        if holes.is_empty() || holes.len() > 3 {
+        if holes.is_empty() || holes.len() > UNKNOWN_SHOWN {
             many.extend(es);
             n_many.extend(holes);
             continue;
         }
-        out.push_str(&format!("  {}  only through:
-", fmt_set(es)));
+        out.push_str(&format!("  {}  only through:\n", fmt_set(es)));
         for h in holes {
-            out.push_str(&format!("               {h}
-"));
+            out.push_str(&format!("               {h}\n"));
         }
     }
     if !many.is_empty() {
         many.sort();
-        let n = if n_many.is_empty() { String::new() } else { format!("through {} calls; ", n_many.len()) };
-        out.push_str(&format!("  {}  ({n}--effect NAME names them)
-", fmt_set(&many)));
+        let n = if n_many.is_empty() { String::new() } else { format!("through {} kinds of call; ", n_many.len()) };
+        out.push_str(&format!("  {}  ({n}--effect NAME names them)\n", fmt_set(&many)));
     }
 }
 
+/// In `show`: the calls, in what `id` reaches, of code the crate's user hands in (a closure
+/// given to a builder and kept in a field). Like a closure parameter, it is not this crate's.
+fn given_line(k: &Crate, id: &str, out: &mut String) {
+    if no_effects() {
+        return;
+    }
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut todo: Vec<&str> =
+        if k.fns.contains_key(id) { vec![id] } else { k.fns.values().filter(|f| k.is_descendant(&f.module, id)).map(|f| f.id.as_str()).collect() };
+    let mut found: BTreeMap<(&str, &[String]), BTreeMap<String, BTreeSet<usize>>> = BTreeMap::new();
+    while let Some(f) = todo.pop() {
+        if !seen.insert(f) {
+            continue;
+        }
+        let Some(func) = k.fns.get(f) else { continue };
+        for (line, fld, by) in &func.given_calls {
+            found.entry((fld.as_str(), by.as_slice())).or_default().entry(k.rel(&func.file)).or_default().insert(*line);
+        }
+        todo.extend(func.callees.keys().map(String::as_str));
+    }
+    if found.is_empty() {
+        return;
+    }
+    out.push_str("runs code its caller hands in (what that code does is counted where it is written, not here):\n");
+    for ((fld, by), files) in found.iter().take(8) {
+        let by: Vec<String> = by.iter().take(4).map(|p| format!("`{}`", p.trim_start_matches("crate::"))).collect();
+        let sites: Vec<String> =
+            files.iter().map(|(f, ls)| format!("{f}:{}", ls.iter().take(6).map(|l| l.to_string()).collect::<Vec<_>>().join(","))).collect();
+        out.push_str(&format!("  the function kept in the field `{fld}`, given to {}  (called at {})\n", by.join(", "), sites.join("; ")));
+    }
+    if found.len() > 8 {
+        out.push_str(&format!("  ({} more fields)\n", found.len() - 8));
+    }
+}
+
+/// Kinds of call `show` names under an unknown effect before it only counts them.
+const UNKNOWN_SHOWN: usize = 6;
+
 /// The calls reachable from `id` that fxmap cannot follow and that keep one of the effects
-/// `keys` from being ruled out, each once.
+/// `keys` from being ruled out: one line per kind of call, with where it is made.
 fn reachable_holes(k: &Crate, id: &str, keys: &[&String]) -> Vec<String> {
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut todo: Vec<&str> =
         if k.fns.contains_key(id) { vec![id] } else { k.fns.values().filter(|f| k.is_descendant(&f.module, id)).map(|f| f.id.as_str()).collect() };
-    let mut found: BTreeSet<String> = BTreeSet::new();
+    let mut found: BTreeMap<String, BTreeMap<String, BTreeSet<usize>>> = BTreeMap::new();
     while let Some(f) = todo.pop() {
         if !seen.insert(f) {
             continue;
@@ -1158,18 +1251,35 @@ fn reachable_holes(k: &Crate, id: &str, keys: &[&String]) -> Vec<String> {
         if !keys.iter().any(|e| func.unknown.contains_key(*e)) {
             continue;
         }
-        let at = |l: usize| format!("{}:{l}", k.rel(&func.file));
+        let file = k.rel(&func.file);
         for h in func.holes.iter().filter(|h| h.via.is_empty() && keys.iter().any(|e| h.fx.contains(*e))) {
-            found.insert(format!("{}  in {}: {}", at(h.line), f.trim_start_matches("crate::"), h.what));
+            found.entry(h.what.clone()).or_default().entry(file.clone()).or_default().insert(h.line);
         }
         for e in keys {
             if let Some(Reason::Extern { path, line, .. }) = func.unknown.get(*e) {
-                found.insert(format!("{}  in {}: `{path}`, whose own answer is unknown", at(*line), f.trim_start_matches("crate::")));
+                found.entry(format!("`{path}`, whose own answer is unknown")).or_default().entry(file.clone()).or_default().insert(*line);
             }
         }
         todo.extend(func.callees.keys().map(String::as_str));
     }
-    merge_sites(found.into_iter().collect())
+    found
+        .into_iter()
+        .map(|(what, files)| {
+            let n: usize = files.values().map(|l| l.len()).sum();
+            let mut sites: Vec<String> = vec![];
+            let mut left = 6;
+            for (file, lines) in &files {
+                if left == 0 {
+                    break;
+                }
+                let ls: Vec<String> = lines.iter().take(left).map(|l| l.to_string()).collect();
+                left -= ls.len();
+                sites.push(format!("{file}:{}", ls.join(",")));
+            }
+            let more = if n > 6 { format!("; {} more", n - 6) } else { String::new() };
+            format!("{what}  ({}{more})", sites.join("; "))
+        })
+        .collect()
 }
 
 /// `FILE:LINE  in FN: WHAT` lines: those that differ only in the line become one, with the

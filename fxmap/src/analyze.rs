@@ -510,6 +510,9 @@ const WRAPPER_METHODS: &[&str] = &[
     "is_some", "is_none", "ok_or", "ok_or_else", "context", "with_context", "inspect_err", "transpose", "flatten",
 ];
 
+/// In the text of a hole: a call on a private trait whose implementations fxmap cannot see.
+const OWN_TRAIT: &str = "fxmap found no implementation of";
+
 const PANIC_METHODS: &[&str] = &["unwrap", "expect", "unwrap_err", "expect_err"];
 
 /// Methods of std types. For `x.get()` with an unknown receiver type, a std
@@ -627,6 +630,15 @@ fn field_root(t: &RTy) -> Option<(&RTy, &str)> {
     match t {
         RTy::Field(b, n) => Some((b, n.as_str())),
         RTy::Elem(b) | RTy::Unwrap(b) | RTy::Part(b, _) | RTy::MRet(b, _) | RTy::Wrap(_, b) => field_root(b),
+        _ => None,
+    }
+}
+
+/// The named field a value comes out of, and what the field is of: `self.filter.0` -> `self`, `filter`.
+fn named_field(t: &RTy) -> Option<(&RTy, &str)> {
+    match t {
+        RTy::Field(b, n) => if n.starts_with(|c: char| c.is_ascii_digit()) { named_field(b) } else { Some((b, n.as_str())) },
+        RTy::Elem(b) | RTy::Unwrap(b) | RTy::Part(b, _) | RTy::MRet(b, _) | RTy::Wrap(_, b) => named_field(b),
         _ => None,
     }
 }
@@ -1240,10 +1252,14 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                     }
                     // A method of a trait of this crate that nothing in it implements: the
                     // code that runs is the caller's.
-                    if let Some(t) = guess.open_trait(f, m, *line, *col) {
+                    if let Some((t, private)) = guess.open_trait(f, m, *line, *col) {
                         holes.push(Hole {
                             line: *line,
-                            what: format!("`.{m}()` on a `{t}`: nothing in this crate implements `{t}::{m}`, so it runs code from outside the crate"),
+                            what: if private {
+                                format!("`.{m}()` on a `{t}`: {OWN_TRAIT} `{t}::{m}` (the trait is private, so a macro of this crate writes them)")
+                            } else {
+                                format!("`.{m}()` on a `{t}`: nothing in this crate implements `{t}::{m}`, so it runs code from outside the crate")
+                            },
                             name: None,
                             fx: BTreeSet::new(),
                             via: vec![],
@@ -1364,19 +1380,96 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
     let mut srcs: BTreeMap<String, Vec<(Guard, Src)>> = BTreeMap::new();
     let mut unsure_direct: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut unknown: BTreeMap<String, EffectMap> = BTreeMap::new();
+    // Field name -> (something other than a parameter is put there, the functions that put
+    // a parameter of theirs there). A function value in a field that only parameters go into
+    // is code of the crate's user: like a closure parameter, counted where it is written.
+    // By field name: (the struct, when known; the kind of value; the function that puts it).
+    let self_of = |g: &Func| -> Option<String> {
+        let o = g.owner.as_deref().and_then(|o| k.fns.get(o)).unwrap_or(g);
+        o.self_ty.as_deref().map(|s| short_ty(s).to_string())
+    };
+    let named = |g: &Func, st: &str| -> Option<String> {
+        match st {
+            "*" => None,
+            "Self" => self_of(g),
+            s => Some(s.to_string()),
+        }
+    };
+    let mut puts: BTreeMap<String, Vec<(Option<String>, u8, String)>> = BTreeMap::new();
+    for g in k.fns.values() {
+        for (st, fld, kind) in &g.field_stores {
+            puts.entry(fld.clone()).or_default().push((named(g, st), *kind, g.owner.clone().unwrap_or_else(|| g.id.clone())));
+        }
+    }
+    let handed_in = |st: Option<&str>, fld: &str| -> Option<Vec<String>> {
+        // A struct whose name is not known on one side: any of that field name.
+        let all = puts.get(fld)?;
+        let mut mine: Vec<&(Option<String>, u8, String)> = all.iter().filter(|(s, _, _)| s.as_deref().zip(st).is_none_or(|(a, b)| a == b)).collect();
+        // A copy of the field of that name of another struct (a builder's, in `build`): what is
+        // put in that one counts.
+        if mine.iter().any(|(_, kind, _)| *kind == 2) {
+            mine = all.iter().collect();
+        }
+        if mine.iter().any(|(_, kind, _)| *kind == 3) {
+            return None;
+        }
+        let by: BTreeSet<String> = mine.iter().filter(|(_, kind, _)| *kind == 1).map(|(_, _, p)| p.clone()).collect();
+        (!by.is_empty()).then(|| by.into_iter().collect())
+    };
+    // Each function's field calls, with the struct named: the map above is borrowed from `k`.
+    let field_calls: BTreeMap<String, Vec<(Option<String>, String, usize)>> = ids
+        .iter()
+        .map(|id| (id.clone(), k.fns[id].field_calls.iter().map(|(st, fld, line)| (named(&k.fns[id], st), fld.clone(), *line)).collect()))
+        .collect();
+    let self_tys: BTreeMap<String, Option<String>> = ids.iter().map(|id| (id.clone(), self_of(&k.fns[id]))).collect();
     for (id, (mut s, effects, ud, mut sr, _, holes, ext_unknown)) in ids.iter().zip(links) {
         unknown.insert(id.clone(), ext_unknown);
+        // The calls of a value from a field that only parameters are put in: position ->
+        // the field and the functions that take the value.
+        let given_at: BTreeMap<(usize, usize), (String, Vec<String>)> = k.fns[id]
+            .fn_calls
+            .iter()
+            .filter_map(|(t, line, col)| {
+                let (base, n) = named_field(t)?;
+                let st = if matches!(base, RTy::SelfTy) { self_tys[id].as_deref() } else { None };
+                Some(((*line, *col), (n.to_string(), handed_in(st, n)?)))
+            })
+            .collect();
         // Calls of a closure kept in a field: every closure that may have been put there.
+        // In a field that only parameters go into, not the closures written straight into
+        // another field of the struct.
+        let mut traced: BTreeSet<(usize, usize)> = BTreeSet::new();
         for (targets, line, col) in stored_calls.get(id).into_iter().flatten() {
+            let targets: Vec<String> = if given_at.contains_key(&(*line, *col)) {
+                targets.iter().filter(|c| matches!(k.fns[*c].sink, Some(Sink::Call { .. }))).cloned().collect()
+            } else {
+                targets.clone()
+            };
+            if targets.is_empty() {
+                continue;
+            }
+            traced.insert((*line, *col));
             let hop = if targets.len() > 1 { Hop::OneOf(targets.len()) } else { Hop::Call };
             sr.push((k.fns[id].guards.get(&(*line, *col)).cloned().unwrap_or_default(), Src::Site(s.len())));
-            s.push((targets.clone(), *line, hop, None));
+            s.push((targets, *line, hop, None));
         }
         // Other calls of a value from a field: what was put there is not known. (A value the
         // function is given, such as a closure parameter, is the caller's: its body is linked
         // where it is written.)
-        let traced: BTreeSet<(usize, usize)> = stored_calls.get(id).into_iter().flatten().map(|(_, l, c)| (*l, *c)).collect();
         let mut holes = holes;
+        let mut given_calls = vec![];
+        for (st, fld, line) in &field_calls[id] {
+            match handed_in(st.as_deref(), fld) {
+                Some(by) => given_calls.push((*line, fld.clone(), by)),
+                None => holes.push(Hole {
+                    line: *line,
+                    what: format!("a call of a function value taken out of the field `{fld}` (a closure or function pointer) that fxmap could not trace"),
+                    name: None,
+                    fx: BTreeSet::new(),
+                    via: vec![],
+                }),
+            }
+        }
         for (n, line) in &k.fns[id].value_calls {
             holes.push(Hole {
                 line: *line,
@@ -1388,6 +1481,10 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         }
         for (t, line, col) in &k.fns[id].fn_calls {
             if !traced.contains(&(*line, *col)) && field_root(t).is_some() {
+                if let Some((fld, by)) = given_at.get(&(*line, *col)) {
+                    given_calls.push((*line, fld.clone(), by.clone()));
+                    continue;
+                }
                 holes.push(Hole {
                     line: *line,
                     what: "a call of a function value kept in a field (a closure or function pointer) that fxmap could not trace".into(),
@@ -1398,6 +1495,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
             }
         }
         k.fns.get_mut(id).unwrap().holes = holes;
+        k.fns.get_mut(id).unwrap().given_calls = given_calls;
         let f = k.fns.get_mut(id).unwrap();
         f.ext_sites = ext_sites.remove(id).unwrap_or_default();
         f.ext_calls = ext_calls.borrow_mut().remove(id).unwrap_or_default().into_iter().collect();
@@ -1654,6 +1752,51 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
             ext_fx.entry(segs[segs.len() - 1].to_string()).or_default().insert(e.clone());
         }
     }
+    // In a dependency, a function value fxmap cannot trace is code of that crate or of the
+    // crates under it (a closure its caller passes counts where it is written): it does at
+    // most what some function there does, or what another call fxmap cannot follow could.
+    let traced_here = |h: &Hole| h.name.is_none() && (h.what.starts_with("a call of") || h.what.contains(OWN_TRAIT));
+    let capped: Option<BTreeSet<String>> = scope.as_ref().map(|_| {
+        let mut cap: BTreeSet<String> = ["panic".to_string(), "unsafe".to_string()].into();
+        for f in k.fns.values() {
+            cap.extend(f.effects.keys().cloned());
+            for h in f.holes.iter().filter(|h| !traced_here(h)) {
+                if !h.fx.is_empty() {
+                    cap.extend(h.fx.iter().cloned());
+                    continue;
+                }
+                match &h.name {
+                    Some(n) => {
+                        let fx = match n.strip_prefix("ext:") {
+                            Some(m) => ext_fx.get(m),
+                            None => name_fx.get(n),
+                        };
+                        cap.extend(fx.into_iter().flatten().cloned());
+                    }
+                    None => cap.extend(all_fx.iter().cloned()),
+                }
+            }
+        }
+        for (_, fx) in ext.iter().filter(|(p, _)| !p.contains(' ') && in_scope(p)) {
+            cap.extend(fx.iter().map(|(e, _, _)| e.trim_start_matches('?').to_string()));
+        }
+        for u in unknown.values() {
+            cap.extend(u.keys().filter(|e| !e.contains('@')).cloned());
+        }
+        if std::env::var("FXMAP_DEBUG_CAP").is_ok() {
+            let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+            for f in k.fns.values() {
+                for h in f.holes.iter().filter(|h| !traced_here(h) && h.fx.is_empty() && h.name.is_none()) {
+                    *kinds.entry(format!("{} @ {}:{}", h.what.chars().take(110).collect::<String>(), f.file.display(), h.line)).or_default() += 1;
+                }
+            }
+            eprintln!("CAP {:?} fns={} cap={:?}", k.fns.values().next().map(|f| f.file.display().to_string()), k.fns.len(), all_fx.intersection(&cap).collect::<Vec<_>>());
+            for (w, n) in kinds.iter().take(12) {
+                eprintln!("   open {n}x {w}");
+            }
+        }
+        all_fx.intersection(&cap).cloned().collect()
+    });
     for id in &ids {
         let u = unknown.get_mut(id).unwrap();
         for h in k.fns.get_mut(id).unwrap().holes.iter_mut() {
@@ -1663,6 +1806,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                         Some(m) => ext_fx.get(m).cloned().unwrap_or_default(),
                         None => name_fx.get(n).cloned().unwrap_or_default(),
                     },
+                    None if traced_here(h) => capped.clone().unwrap_or_else(|| all_fx.clone()),
                     None => all_fx.clone(),
                 };
             }
@@ -2850,7 +2994,7 @@ impl<'a> Guess<'a> {
     /// The trait a method call's receiver is known by (`d: &mut dyn Delegate`, or `d: &mut D`
     /// with `D: Delegate`), when the trait is this crate's, declares `m`, and no function of
     /// the crate is that method: not an implementation, not a default body.
-    fn open_trait(&self, f: &Func, m: &str, line: usize, col: usize) -> Option<String> {
+    fn open_trait(&self, f: &Func, m: &str, line: usize, col: usize) -> Option<(String, bool)> {
         if !self.on {
             return None;
         }
@@ -2863,7 +3007,8 @@ impl<'a> Guess<'a> {
             let g = &self.k.fns[id];
             g.trait_impl.as_deref().is_some_and(|t| last_seg(t.split('<').next().unwrap_or(t)) == short) || (g.trait_default && g.self_ty.as_deref() == Some(short))
         });
-        (!implemented).then(|| short.to_string())
+        let private = self.k.modules.values().filter(|md| md.trait_fns.contains_key(short)).all(|md| md.trait_private.contains(short));
+        (!implemented).then(|| (short.to_string(), private))
     }
 
     /// The crate functions a method call can run without an index, and for a method of a
@@ -2898,8 +3043,16 @@ impl<'a> Guess<'a> {
         if COMMON_STD_METHODS.contains(&m) {
             return (vec![], (None, None), false, false);
         }
-        // The last resort: every method of this crate with that name.
-        (self.by_name.get(m).cloned().unwrap_or_default(), (None, None), true, false)
+        // The last resort: every method of this crate with that name, if it takes as many
+        // arguments as the call passes (`conn.execute(sql, params)` is not `Queue::execute(self, cx)`).
+        let all = self.by_name.get(m).map(Vec::as_slice).unwrap_or_default();
+        let argc = f.argc.get(&(line, col));
+        let fit: Vec<String> = all.iter().filter(|t| argc.is_none_or(|a| self.k.fns[*t].n_params.is_none_or(|n| n == *a))).cloned().collect();
+        if fit.is_empty() && !all.is_empty() {
+            // None does: a method of a type from outside the crate.
+            return (vec![], (None, None), false, true);
+        }
+        (fit, (None, None), true, false)
     }
 }
 
@@ -3400,6 +3553,17 @@ pub fn open(p: &str, create: bool) -> Option<Vec<u8>> {
     std::fs::read(p).ok().or_else(|| { if create { std::fs::create_dir_all(p).ok(); } None })
 }
 pub fn open_ro(p: &str) { open(p, false); }
+pub struct Walk { filter: Option<Box<dyn Fn(u8) -> bool>>, log: Box<dyn Fn()> }
+impl Walk {
+    pub fn new() -> Walk { Walk { filter: None, log: Box::new(|| { eprintln!("x"); }) } }
+    pub fn filter_entry(&mut self, f: impl Fn(u8) -> bool + 'static) { self.filter = Some(Box::new(f)); }
+    pub fn step(&self) -> bool { if let Some(f) = &self.filter { f(1) } else { true } }
+    pub fn note(&self) { (self.log)() }
+}
+pub struct Queue;
+impl Queue { pub fn execute(&self, n: u8) { std::fs::write("q", [n]).ok(); } }
+pub fn two_args(c: &Conn) { c.execute("sql", 1); }
+pub fn one_arg(c: &Conn) { c.execute(1); }
 "#,
         )
         .unwrap();
@@ -3410,6 +3574,16 @@ pub fn open_ro(p: &str) { open(p, false); }
             let f = &k.fns[&format!("crate::{id}")];
             f.effects.keys().map(|e| if f.unsure.contains(e) { format!("{e}?") } else { e.clone() }).collect()
         };
+        // A field that only a parameter is put in holds the caller's closure: calling it is
+        // not the closure written into another field of the struct, and not an unknown.
+        let step = &k.fns["crate::Walk::step"];
+        assert!(fx("Walk::step").is_empty() && step.unknown.is_empty() && step.holes.is_empty(), "{:?} {:?}", step.effects, step.unknown);
+        assert_eq!(step.given_calls.len(), 1);
+        assert_eq!((step.given_calls[0].1.as_str(), &step.given_calls[0].2), ("filter", &vec!["crate::Walk::filter_entry".to_string()]));
+        assert_eq!(fx("Walk::note"), ["stderr"]);
+        // A link by name needs as many arguments as the method takes.
+        assert!(fx("two_args").is_empty());
+        assert_eq!(fx("one_arg"), ["fs.write?"]);
         // The creator of a closure keeps its effects, but only as possible ones when the
         // closure is handed to a function that may call it later (or never).
         assert_eq!(fx("build"), ["fs.write?"]);
