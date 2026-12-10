@@ -148,7 +148,27 @@ fn site(k: &Crate, caller: &str, line: usize) -> String {
 /// then every transitive caller summed up by module. For a module, the calls into it
 /// from outside it.
 pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, String> {
-    let id = find_node(k, id)?;
+    // A function of another crate (`cargo_util::paths::remove_dir_all`): this crate's calls of
+    // it, as far as they are recorded (calls that lead to an effect).
+    let (id, ext) = match find_node(k, id) {
+        Ok(i) => (i, None),
+        Err(e) => {
+            let want = id.trim().trim_start_matches("::");
+            let mut by: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+            for f in k.fns.values() {
+                let direct = f.direct.iter().map(|(_, p, l)| (p, *l));
+                for (p, l) in f.ext_sites.iter().map(|(_, p, l, _, _)| (p, *l)).chain(direct) {
+                    if p == want || p.ends_with(&format!("::{want}")) {
+                        by.entry(f.id.as_str()).or_default().insert(l);
+                    }
+                }
+            }
+            if by.is_empty() {
+                return Err(e);
+            }
+            (want.to_string(), Some(by))
+        }
+    };
     let rev = reverse(k);
     let inside: BTreeSet<String> = members(k, &id).into_iter().collect();
     let is_mod = k.modules.contains_key(&id);
@@ -225,6 +245,33 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
             lines += 1;
             up(k, &rev, f, 1, depth, &inside, &mut seen, &mut out, &mut lines, &mut cut, full);
         }
+    } else if let Some(by) = &ext {
+        out.push_str(&format!(
+            "{id}  (a function of another crate: the calls of it found here, among this crate's calls that lead to an effect)\n"
+        ));
+        for (c, ls) in by {
+            if lines >= MAX_LINES {
+                cut = true;
+                break;
+            }
+            let first = *ls.iter().next().unwrap();
+            let more: String = ls.iter().skip(1).map(|l| format!(", {l}")).collect();
+            let n_up = rev.get(c).map_or(0, |v| v.len());
+            let mut l = format!("  <- {c}  (call at {}{more})", site(k, c, first));
+            if depth <= 1 && n_up > 0 {
+                l.push_str(&format!("  (+{n_up} caller{})", if n_up == 1 { "" } else { "s" }));
+            }
+            out.push_str(&l);
+            out.push('\n');
+            lines += 1;
+            if depth > 1 && seen.insert(c) {
+                up(k, &rev, c, 2, depth + 1, &inside, &mut seen, &mut out, &mut lines, &mut cut, full);
+            }
+        }
+        if cut {
+            out.push_str(&format!("... more not shown (output is capped at {MAX_LINES} lines; use a smaller depth, or ask for one caller)\n"));
+        }
+        return Ok(out);
     } else {
         let f = &k.fns[&id];
         out.push_str(&format!("{id}  ({}:{})\n", k.rel(&f.file), f.line));

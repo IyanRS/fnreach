@@ -91,6 +91,7 @@ $fx = ".\target\release\fxmap.exe"
 & $fx --root demo/notes show crate::cli::run                 # effects with their chains, callers with call sites, sibling fns
 & $fx --root demo/notes show crate::cli::run --effect fs.write   # yes/no, one whole call chain, then every call that leads to it
 & $fx --root demo/notes callers storage::append              # who calls it, then every transitive caller
+& $fx --root demo/notes callers std::fs::write                # a dependency function: the calls of it that lead to an effect
 & $fx --root demo/notes path crate::cli crate::storage       # a shortest call chain, with call sites
 & $fx --root demo/notes in src/storage.rs                    # the functions in a file, one line each
 & $fx --root demo/notes tree --depth 1                       # modules with their effects
