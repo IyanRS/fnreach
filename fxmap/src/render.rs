@@ -81,7 +81,7 @@ fn effects_str(m: &EffectMap, unsure: &BTreeSet<String>) -> String {
     fmt_set(&m.keys().map(|e| if unsure.contains(e) { format!("{e}?") } else { e.clone() }).collect::<Vec<_>>())
 }
 
-const UNSURE_SHORT: &str = "? = unproven, either way: fxmap's only paths to it go through a call that can run one of several functions (or a drop), and only some of them have it. Not a yes and not a no: --effect NAME names the call it turns on; that call's receiver type decides";
+const UNSURE_SHORT: &str = "? = unproven, not a yes and not a no: its only paths go through a call that can run one of several functions, or a drop. --effect NAME names that call";
 
 /// How much `show` prints. The default is compact: one line per effect (its first hop
 /// and where it happens) and at most `LIST_CAP` callers and callees.
@@ -95,7 +95,7 @@ pub struct ShowOpts {
 
 const LIST_CAP: usize = 8;
 
-const UNSURE_NOTE: &str = "? = unproven, either way: every witness goes through a call that can run one of several functions (trait objects, generics) and not all of them do it, or through a Drop impl of a value that may be dropped. Not a yes and not a no: `fxmap show FN --effect NAME` names the call the answer turns on; the type that call is made on decides it.";
+const UNSURE_NOTE: &str = "? = unproven, not a yes and not a no: its only paths go through a call that can run one of several functions (trait objects, generics), or a Drop that may run. `fxmap show FN --effect NAME` names that call; the type it is made on decides.";
 
 pub fn tree(k: &Crate, spec: &Spec, issues: &[Issue], o: &TreeOpts) -> Result<String, String> {
     if !k.modules.contains_key(&o.from) {
@@ -123,7 +123,8 @@ fn module(k: &Crate, spec: &Spec, issues: &[Issue], bn: &ByNode, id: &str, d: us
         below(k, issues, id)
     ));
     let ns = spec.nodes.get(id);
-    let intent = ns.and_then(|s| s.intent.clone()).unwrap_or_else(|| m.doc.clone());
+    // A module's doc can be pages (a crate's front page): its start says what the module is.
+    let intent = ns.and_then(|s| s.intent.clone()).unwrap_or_else(|| clip(&m.doc, 200));
     if !intent.is_empty() {
         out.push_str(&format!("{pad}  // {intent}\n"));
     }
@@ -290,7 +291,7 @@ fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<Stri
     if full {
         out.push_str("effects (derived, with witness):\n");
     } else {
-        out.push_str("effects (over every call path fxmap sees; first call .. where it happens; --effect NAME for the whole chain):\n");
+        out.push_str("effects (first call .. where it happens; --effect NAME for the whole chain):\n");
     }
     for e in effects.keys() {
         let label = if unsure.contains(e) { format!("{e}?") } else { e.clone() };
@@ -442,6 +443,19 @@ fn line_text(cache: &mut BTreeMap<std::path::PathBuf, Vec<String>>, file: &std::
         .entry(file.to_path_buf())
         .or_insert_with(|| std::fs::read_to_string(file).map(|t| t.lines().map(String::from).collect()).unwrap_or_default());
     lines.get(line.wrapping_sub(1)).map(|l| clip(l, 100)).unwrap_or_default()
+}
+
+/// The code at a chain step's call site (`file:line`, as `check::steps_in` writes it): what
+/// a reader would open the file for.
+fn site_code(k: &Crate, cache: &mut BTreeMap<std::path::PathBuf, Vec<String>>, site: &str) -> String {
+    let Some((file, line)) = site.rsplit_once(':') else { return String::new() };
+    let Ok(line) = line.parse::<usize>() else { return String::new() };
+    let code = line_text(cache, &k.root.join(file), line);
+    if code.is_empty() {
+        String::new()
+    } else {
+        format!(": `{code}`")
+    }
 }
 
 /// The functions of the crate that call `id`, each with its first call site and that line's
@@ -605,9 +619,10 @@ fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, Strin
              The chain (each call with its site):\n"
         )
     };
+    let mut cache = BTreeMap::new();
     for (i, (h, site)) in steps.iter().enumerate() {
         match site {
-            Some(s) => out.push_str(&format!("  {:>2}. {h}   (called at {s})\n", i + 1)),
+            Some(s) => out.push_str(&format!("  {:>2}. {h}   (called at {s}{})\n", i + 1, site_code(k, &mut cache, s))),
             None => out.push_str(&format!("  {:>2}. {h}\n", i + 1)),
         }
     }
@@ -636,7 +651,7 @@ fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, Strin
     }
     out.push_str(&names_read(k, id, e, shown));
     if sure {
-        out.push_str("To check it, read just the call sites above.\n");
+        // The chain above has the code of each call site: nothing more to read to check it.
     } else if let Some((i, (h, site))) =
         steps.iter().enumerate().find(|(_, (h, _))| {
             h.contains("possible targets)")
@@ -1018,9 +1033,10 @@ fn unknown_effect(k: &Crate, id: &str, e: &str) -> String {
         "{id}: unknown, `{e}` is neither proven nor ruled out. No call chain fxmap can follow does `{e}`, \
          but calls it cannot follow are reachable, and they could. One of them (each call with its site):\n"
     );
+    let mut cache = BTreeMap::new();
     for (i, (h, site)) in unknown_steps(k, id, e).iter().enumerate() {
         match site {
-            Some(s) => out.push_str(&format!("  {:>2}. {h}   (called at {s})\n", i + 1)),
+            Some(s) => out.push_str(&format!("  {:>2}. {h}   (called at {s}{})\n", i + 1, site_code(k, &mut cache, s))),
             None => out.push_str(&format!("  {:>2}. {h}\n", i + 1)),
         }
     }
@@ -1061,12 +1077,10 @@ fn unknown_effect(k: &Crate, id: &str, e: &str) -> String {
 }
 
 /// What a "no" assumes: the parts of a program fxmap does not see.
-pub const NO_ASSUMES: &str = "This is a proof under these assumptions: std, FFI and `*-sys` functions do only \
-what the effect rules say; macros and derives do nothing beyond the arguments fxmap parses; and the calls \
-std or a library makes back into this crate's trait impls (`Display` in `format!`, `Ord` in a sort, \
-a callback a library keeps) are not followed; a call fxmap cannot resolve to one function (a method on \
-a value of unknown type) does at most what the methods of that name are shown to do; and a `for` loop \
-over a value of unknown type walks a std collection or one of this crate's iterators.";
+pub const NO_ASSUMES: &str = "A proof, assuming: std, FFI and `*-sys` functions do only what the effect rules say; \
+macros do nothing beyond the arguments fxmap parses; calls std or a library makes back into this crate \
+(`Display` in `format!`, a callback a library keeps) are not followed; and a method call on a value of \
+unknown type does at most what the methods of that name do.";
 
 /// The answer when `id` lacks effect `e`: what was searched, so that "no" can be trusted.
 fn no_effect(k: &Crate, id: &str, e: &str, have: &[&str]) -> String {

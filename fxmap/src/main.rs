@@ -133,6 +133,11 @@ fn run() -> Result<ExitCode, String> {
         print!("{HELP}");
         return Ok(ExitCode::SUCCESS);
     };
+    // Asked for before any crate is read: no crate root is needed for it.
+    if matches!(cmd.as_str(), "help" | "--help" | "-h") {
+        print!("{HELP}");
+        return Ok(ExitCode::SUCCESS);
+    }
     let rest = &args[1..];
     let flag = |name: &str| rest.iter().any(|a| a == name);
     let opt = |name: &str| rest.iter().position(|a| a == name).and_then(|i| rest.get(i + 1)).cloned();
