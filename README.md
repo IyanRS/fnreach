@@ -168,7 +168,7 @@ Measured with Claude models as the agent; the full method, every run and the cav
 | Effect questions on cargo, 105k lines ("can this function reach the network?") | Sonnet: 29 turns down to 4, same answers. A small local model: 33% right up to 96%. Best case: the author wrote these questions. |
 | Six everyday tasks on just, fnreach available but not suggested | No saving. Agents ignored it in four of six. Answer quality equal. |
 | Three of those tasks again, with the note for agents | 15% to 42% fewer tokens. Not independent: the note was written from these tasks. |
-| Three new tasks on cargo, written before fnreach was run on them, with the note | A third fewer tokens (6% to 50% by task). Answers as good on two tasks and worse on one, where agents read "can reach" in the call graph as "does" (fnreach now rules that case out itself, see [Limits](#limits); not measured again). Slower on the clock. |
+| Three new tasks on cargo, written before fnreach was run on them, with the note | A third fewer tokens (6% to 50% by task). Answers as good on two tasks and worse on one, where agents read "can reach" in the call graph as "does" (fnreach now rules that case out itself, see [Limits](#limits); two more runs then gave the right answer, unjudged). Slower on the clock. |
 | Finding the files to change from an issue's text | No gain. Grep is enough. |
 
 In short: it saves tokens when the question is about effects or call chains across many
