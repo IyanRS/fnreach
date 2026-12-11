@@ -22,5 +22,7 @@ are as recorded.
   `answers/key.json` says which letter was which arm.
 - `answers/C1-rerun.md`: the first task again after fxmap was changed (see the section), next to
   the two grep-only answers of the first round.
+- `answers/C1-values.md`: the first task a third time, after arguments written out at a call
+  were followed into the `match` that tests them. Two runs, not judged.
 
 The transcripts themselves are not in the repository.
