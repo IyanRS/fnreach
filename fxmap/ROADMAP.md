@@ -251,18 +251,32 @@ one `grep` for API names and two or three `sed` reads; fxmap has to replace thos
 | `tar`: every kind of write `unpack` can do | 6 turns, 346k | 5 turns, 275k | 5 turns, 274k |
 | cargo: writes, network and processes of `output_metadata` | 9 turns, 517k | | 5 turns, 293k |
 
-On the small crates fxmap is level with reading; on cargo it nearly halved the run, and the
-plain agent left three of its chains untraced. One run per cell, and agents vary. Three fxmap runs of the cargo question on successive
-builds took 5 turns and 293k, 9 and 571k, then 6 and 391k: a mean of 418k against 517k for
-the one plain run. In the 9-turn run the agent read the source for the crate's own write
-sites, because the first line of `fs.write` showed a temporary file removed deep in a
-dependency; that line is now this crate's nearest certain place with the way to it (the
-third run has it). Each cell wants three runs before a difference of a fifth means anything.
+On the small crates fxmap is level with reading. On cargo, three runs per arm (2026-12-11):
 
-From the last run's notes, still open: the chain `--effect` shows first can be a rare branch
-(`build_std`) while a chain under no condition exists; `--effect` answers are large (22 KB
-for `process` on cargo); and `.clone()`, `.get()` and `.iter()` on values of unknown type
-leave unknowns that are not real. What changed between "before" and "after", each
+| cargo question, Sonnet | run 1 | run 2 | run 3 | mean |
+|---|---|---|---|---|
+| plain tools | 9 turns, 517k | 8 turns, 446k | 8 turns, 457k | 473k |
+| fxmap, three earlier builds (one run each) | 5 turns, 293k | 9 turns, 571k | 6 turns, 391k | 418k |
+| fxmap, build `e4a59ac` | 5 turns, 292k | 5 turns, 291k | 4 turns, 233k | 272k |
+
+The last row is 42% under plain, and each of its runs made a single fxmap call. What got it
+there, each from an agent's note on the run before: one `--effect` for several effects
+(`fs.write,net,process`: all three chains in one answer); the function's own calls listed
+with the condition each is under and the effects it brings, which answers "what does this
+branch do" without a second run; the first line of an effect being the crate's own certain
+place, not a temporary file removed deep in a dependency (the 9-turn run read the source
+for that); and places reached only through a call that can run one of several functions
+marked "maybe" and listed last.
+
+Still asked for in those three runs: the write of `Cargo.lock` itself, which fxmap showed
+only as a `create(true)` inside the shared file-opening helper. A place in such a helper
+now names the calls of it (`called at src/ops/lockfile.rs:106`); that is not yet measured.
+Also: "maybe" reads as "maybe a write" when it means "maybe reached"; places in git and TLS
+libraries crowd the crate's own; and one `.get()` on a map of unknown type leaves 13 effects
+"not ruled out" in the `--no-deps` branch, because it is matched by name to dependency
+methods that take other arguments (an HTTP client's `get(url, service, headers)`).
+
+What changed between "before" and "after" in the first table, each
 from an agent's note on what made it read the source anyway:
 
 - `show` said "19 places in all" and showed one. It now lists the places of each outward

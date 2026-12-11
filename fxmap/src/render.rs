@@ -962,6 +962,8 @@ fn sinks_ranked(k: &Crate, id: &str, e: &str) -> Vec<(bool, bool, usize, String)
     // A place in a dependency (by its index in `out`): where it is, and each call of this
     // crate that goes there: (maybe, conditions, the call, its note, the way to it).
     let mut entered: BTreeMap<usize, (String, Vec<(bool, usize, String, String, String)>)> = BTreeMap::new();
+    // A place in this crate (by its index in `out`): the function it is in.
+    let mut inside: BTreeMap<usize, String> = BTreeMap::new();
     while let Some((g, path, way, weak)) = queue.pop_front().or_else(|| loop {
         let (t, p, w) = later.pop_front()?;
         if seen.insert(t.clone()) {
@@ -1021,6 +1023,7 @@ fn sinks_ranked(k: &Crate, id: &str, e: &str) -> Vec<(bool, bool, usize, String)
                 continue;
             }
             found.insert(key, out.len());
+            inside.insert(out.len(), g.clone());
             let conds = way + place.matches("(under ").count() + chain.matches("(under ").count();
             out.push((*unsure, outside, conds, format!("{}{place}  (via {})", if *unsure { "maybe: " } else { "" }, via.join(" -> "))));
         }
@@ -1039,6 +1042,27 @@ fn sinks_ranked(k: &Crate, id: &str, e: &str) -> Vec<(bool, bool, usize, String)
                     later.push_back((t.clone(), p, conds));
                 }
             }
+        }
+    }
+    // A place in a helper that several of the functions reached call (the `create(true)` in
+    // `Filesystem::open_rw_exclusive_create`): what it is for is at those calls (the one in
+    // `lockfile.rs` opens `Cargo.lock`), so they are named.
+    let mut called_at: BTreeMap<&str, BTreeSet<(String, usize)>> = BTreeMap::new();
+    for h in seen.iter().filter_map(|h| k.fns.get(h)) {
+        for (t, line, _) in &h.calls {
+            if inside.values().any(|g| g == t) {
+                called_at.entry(t.as_str()).or_default().insert((k.rel(&h.file), *line));
+            }
+        }
+    }
+    for (i, g) in &inside {
+        let Some(sites) = called_at.get(g.as_str()).filter(|s| s.len() > 1) else { continue };
+        let list: Vec<String> = sites.iter().take(4).map(|(f, l)| format!("{f}:{l}")).collect();
+        let more = if sites.len() > 4 { format!(" +{}", sites.len() - 4) } else { String::new() };
+        let segs: Vec<&str> = g.split("::").collect();
+        let name = segs[segs.len().saturating_sub(2)..].join("::");
+        if let Some((a, b)) = out[*i].3.clone().split_once("  (via ") {
+            out[*i].3 = format!("{a} [in `{}`, called at {}{more}]  (via {b}", name.trim_start_matches("crate::"), list.join(", "));
         }
     }
     // A place in a dependency: the call that surely goes there under the fewest conditions
