@@ -1,4 +1,4 @@
-//! `fxmap.lock.json`: the last accepted summary of every node, plus review
+//! `fnreach.lock.json`: the last accepted summary of every node, plus review
 //! state (which version of the parent's spec each node was last checked
 //! against, and which facts each doc comment was written against).
 //! It's plain JSON so a code review can see architecture-level changes.
@@ -12,14 +12,16 @@ use crate::hash::hash_str;
 use crate::model::*;
 use crate::spec::{NodeSpec, Spec};
 
-pub const LOCK_FILE: &str = "fxmap.lock.json";
-/// The lock's name before the tool was renamed (fxmap); read and kept when it is the one present.
-pub const OLD_LOCK_FILE: &str = "lod.lock.json";
+pub const LOCK_FILE: &str = "fnreach.lock.json";
+/// The lock's names under the tool's earlier names; read and kept when one is the one present.
+pub const OLD_LOCK_FILES: [&str; 2] = ["fxmap.lock.json", "lod.lock.json"];
 
 fn lock_path(root: &Path) -> std::path::PathBuf {
     let p = root.join(LOCK_FILE);
-    let old = root.join(OLD_LOCK_FILE);
-    if !p.exists() && old.exists() { old } else { p }
+    if p.exists() {
+        return p;
+    }
+    OLD_LOCK_FILES.iter().map(|n| root.join(n)).find(|o| o.exists()).unwrap_or(p)
 }
 
 #[derive(Default, Serialize, Deserialize)]

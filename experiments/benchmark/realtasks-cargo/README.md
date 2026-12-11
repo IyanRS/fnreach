@@ -2,6 +2,8 @@
 
 The runs behind section 3 of [docs/benchmarks.md](../../../docs/benchmarks.md): a test of the
 note for agents on tasks and a crate that neither the note nor fxmap's output had been tuned on.
+The tool was called `fxmap` when they were made (it is `fnreach` now); the prompts and answers
+are as recorded.
 
 - Crate: [cargo](https://github.com/rust-lang/cargo) 0.103.0, a checkout from December 2026.
 - Agent: Claude Sonnet 5.5 as a subagent, read-only, two runs per task and arm.

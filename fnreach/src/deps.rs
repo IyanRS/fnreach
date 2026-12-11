@@ -1,5 +1,5 @@
 //! Path dependencies: crates of the same workspace that this one uses (helper crates such as
-//! cargo's `cargo-util`). fxmap reads and analyzes them the same way, with the same index, so a
+//! cargo's `cargo-util`). fnreach reads and analyzes them the same way, with the same index, so a
 //! call into one carries the effects of what it does instead of relying on hand-written rules.
 //!
 //! Registry dependencies (crates.io) are read the same way from cargo's source cache, as
@@ -21,7 +21,7 @@ use crate::scip;
 /// The summaries of every path dependency of the crate at `root`, transitively, keyed by
 /// the path a caller names (`cargo_util::paths::write`). `index_root` is the directory the
 /// index's paths are relative to. Registry dependencies are those of `lock_root`'s
-/// `Cargo.lock` (usually `root`). Problems (a dependency fxmap cannot read) become warnings.
+/// `Cargo.lock` (usually `root`). Problems (a dependency fnreach cannot read) become warnings.
 pub fn load(
     root: &Path,
     index_root: &Path,
@@ -33,12 +33,12 @@ pub fn load(
     let mut done = BTreeMap::new();
     let mut ext = Extern::new();
     let t0 = std::time::Instant::now();
-    let timing = std::env::var_os("FXMAP_TIMING").is_some();
-    let lap = |what: &str| if timing { eprintln!("fxmap: timing:   deps: {what} after {:.2}s", t0.elapsed().as_secs_f64()) };
+    let timing = std::env::var_os("FNREACH_TIMING").is_some();
+    let lap = |what: &str| if timing { eprintln!("fnreach: timing:   deps: {what} after {:.2}s", t0.elapsed().as_secs_f64()) };
     let feats = features(&abs(lock_root), warnings);
     lap("features");
     // Registry crates first: path dependencies (such as `cargo-util`) call into them too.
-    let registry = if std::env::var_os("FXMAP_NO_REGISTRY").is_none() {
+    let registry = if std::env::var_os("FNREACH_NO_REGISTRY").is_none() {
         load_registry(&abs(lock_root), rules, &feats, &mut ext, warnings)
     } else {
         String::new()
@@ -62,7 +62,7 @@ type Features = BTreeMap<(String, String), BTreeSet<String>>;
 /// cannot say (then nothing is left out).
 fn features(root: &Path, warnings: &mut Vec<String>) -> Features {
     let mut out = Features::new();
-    if std::env::var_os("FXMAP_NO_FEATURES").is_some() {
+    if std::env::var_os("FNREACH_NO_FEATURES").is_some() {
         return out;
     }
     // Cached by the lockfile, and checked against every workspace manifest it was made from.
@@ -247,7 +247,7 @@ fn load_dep(dir: &Path, base: &Base, done: &mut BTreeMap<PathBuf, String>, ext: 
 }
 
 /// What a function of a dependency can do, for its callers: (effect, witness, possible only);
-/// an effect it may have that a call fxmap cannot follow leaves open is `?effect`, with the
+/// an effect it may have that a call fnreach cannot follow leaves open is `?effect`, with the
 /// chain to that call.
 fn summary(k: &crate::model::Crate, id: &str, f: &crate::model::Func, prefix: &str) -> Vec<(String, String, bool)> {
     let mut v: Vec<(String, String, bool)> =
@@ -358,7 +358,7 @@ fn source_hash(dir: &Path) -> String {
     crate::hash::hash_str(&all)
 }
 
-/// What every summary depends on besides its crate: fxmap's version and the effect rules.
+/// What every summary depends on besides its crate: fnreach's version and the effect rules.
 fn rules_key(rules: &BTreeMap<String, String>) -> String {
     format!(
         "{SUMMARY_VERSION}|{}|{}|{}",
@@ -561,7 +561,7 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
         order.push(i);
     }
     // The lockfile lists the crate's dev- and build-dependencies with the others; its library
-    // uses none of them, and a method call fxmap cannot type is guessed among the methods of
+    // uses none of them, and a method call fnreach cannot type is guessed among the methods of
     // the crates read (`.len()` would be tokio's, for a crate that only tests with it).
     let normal = normal_deps(&root.join("Cargo.toml")).filter(|n| pkgs[start].deps.iter().filter_map(|d| resolve(d)).any(|j| n.contains(&pkgs[j].name)));
     let mut order = vec![];
@@ -624,7 +624,7 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
         // The first run on a large dependency tree takes minutes: say so, and how far it is.
         if t0.elapsed().as_secs() >= said + 5 {
             said = t0.elapsed().as_secs();
-            eprintln!("fxmap: summarizing dependencies (once per crate version, then cached): {seen} of {n_all}, at {name} {}", p.version);
+            eprintln!("fnreach: summarizing dependencies (once per crate version, then cached): {seen} of {n_all}, at {name} {}", p.version);
         }
         let mut k = match parse::load_crate_with(&dir, enabled) {
             Ok(k) => k,
@@ -638,7 +638,7 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
         if let Some(parent) = dir.parent() {
             k.root = parent.to_path_buf();
         }
-        // What a call fxmap cannot follow may run: only code of the crates it can reach.
+        // What a call fnreach cannot follow may run: only code of the crates it can reach.
         ext.insert(SCOPE.into(), below[&i].iter().map(|n| (n.clone(), String::new(), false)).collect());
         analyze::analyze(&mut k, rules, None, ext);
         ext.remove(SCOPE);
@@ -708,7 +708,7 @@ fn normal_deps(manifest: &Path) -> Option<BTreeSet<String>> {
 const CACHE_KEEP: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
 
 /// Delete summaries unused for `CACHE_KEEP` (a read refreshes a file's time), at most once a
-/// day. Old versions of a crate, and summaries made by older versions of fxmap, go this way.
+/// day. Old versions of a crate, and summaries made by older versions of fnreach, go this way.
 /// The newest version of `name` in the registry sources that is semver-compatible with
 /// `version`, and its directory.
 fn compatible(srcs: &[PathBuf], name: &str, version: &str) -> Option<(PathBuf, String)> {
@@ -744,8 +744,8 @@ fn prune_cache(dir: &Path) {
     let stamp = dir.join(".pruned");
     let age = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok());
     // The stamp holds the newest summary format that pruned here. Summaries of an older
-    // format are never read again: the first run of a newer fxmap removes every file this
-    // run did not read or write (an older fxmap run later removes nothing of the newer's).
+    // format are never read again: the first run of a newer fnreach removes every file this
+    // run did not read or write (an older fnreach run later removes nothing of the newer's).
     let seen: u32 = std::fs::read_to_string(&stamp).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
     let current: u32 = SUMMARY_VERSION.parse().unwrap_or(0);
     let outdated = STARTED.get().filter(|_| seen < current);
@@ -818,17 +818,17 @@ fn registry_src_dirs() -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// Where dependency summaries are cached: `FXMAP_CACHE_DIR`, else the user's cache directory.
+/// Where dependency summaries are cached: `FNREACH_CACHE_DIR`, else the user's cache directory.
 fn cache_dir() -> Option<PathBuf> {
     STARTED.get_or_init(std::time::SystemTime::now);
-    if let Some(d) = std::env::var_os("FXMAP_CACHE_DIR") {
+    if let Some(d) = std::env::var_os("FNREACH_CACHE_DIR") {
         return Some(PathBuf::from(d).join("deps"));
     }
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from))
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
-    Some(base.join("fxmap").join("deps"))
+    Some(base.join("fnreach").join("deps"))
 }
 
 /// Other crates name a function by the path they import it from, which is often a re-export
@@ -915,7 +915,7 @@ mod tests {
 
     #[test]
     fn unused_summaries_are_pruned_once_a_day() {
-        let dir = std::env::temp_dir().join(format!("fxmap-test-prune-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fnreach-test-prune-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (old, new) = (dir.join("a-1.0.0-x.json"), dir.join("a-1.1.0-y.json"));
         for f in [&old, &new] {

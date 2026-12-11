@@ -1,6 +1,7 @@
 # Everyday tasks on just
 
-The runs behind section 2 of [docs/benchmarks.md](../../../docs/benchmarks.md).
+The runs behind section 2 of [docs/benchmarks.md](../../../docs/benchmarks.md). The tool was
+called `fxmap` when they were made (it is `fnreach` now); the prompts and answers are as recorded.
 
 - Crate: [just](https://github.com/casey/just) at `c8976f36`.
 - Agent: Claude Sonnet 5.5 as a subagent, read-only, two runs per task and arm.

@@ -3,6 +3,7 @@
 > **Name.** The tool was called `lod` (level of detail) until 2026-12-09, when it was renamed
 > `fxmap`. This document is a dated record, so text written before then keeps the old name; it
 > means the same tool. See the amendment "The rename to fxmap" for what changed in the harness.
+> On 2026-12-11 the tool was renamed again, to `fnreach`; the harness keeps `fxmap`.
 
 Status: design, not built yet. It follows the history experiment
 ([../history/REPORT.md](../history/REPORT.md)), which showed that the coarse

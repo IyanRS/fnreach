@@ -1,30 +1,33 @@
-# Does fxmap help? What was measured, and how far to trust it
+# Does fnreach help? What was measured, and how far to trust it
+
+> The tool was called `fxmap` while this was measured (renamed on 2026-12-11, the same code).
+> The recorded prompts and answers under `experiments/benchmark/` keep that name.
 
 Short version:
 
-- On questions about effects and call chains in a large crate, an agent with fxmap needs far
-  fewer steps. These questions were written by fxmap's author, so read those numbers as the
+- On questions about effects and call chains in a large crate, an agent with fnreach needs far
+  fewer steps. These questions were written by fnreach's author, so read those numbers as the
   best case.
-- On six everyday tasks in a mid-sized crate, with fxmap merely available, agents ignored it in
+- On six everyday tasks in a mid-sized crate, with fnreach merely available, agents ignored it in
   four and it saved nothing in the other two. Answer quality was the same.
-- With a short note telling the agent which questions fxmap is for, the three tasks it applies
+- With a short note telling the agent which questions fnreach is for, the three tasks it applies
   to cost 15% to 42% less. Those are the tasks the note and several fixes were derived from, so
   this is not an independent result.
-- On three new tasks in cargo, written before fxmap was run on them, agents with the note used
+- On three new tasks in cargo, written before fnreach was run on them, agents with the note used
   a third fewer tokens (6% to 50% by task). Their answers were as good on two tasks and worse
   on the third, where both took "this function can reach that one" from the call graph as
   "it does" and named commands that never get there. They also took longer on the clock.
-- For finding the files to change from an issue's text, fxmap does not help.
+- For finding the files to change from an issue's text, fnreach does not help.
 
 Every number below is a small sample. Nothing here has been reproduced by anyone else.
 
 ## 1. Effect questions on cargo (the favourable case)
 
 Questions like "can this function, through anything it calls, use the network?" on cargo
-(105k lines), graded against an answer key written without fxmap. Method and runs:
+(105k lines), graded against an answer key written without fnreach. Method and runs:
 [experiments/benchmark](../experiments/benchmark/README.md).
 
-| Model | Without fxmap | With fxmap |
+| Model | Without fnreach | With fnreach |
 |---|---|---|
 | Qwen 3.5 9B (local, 64k context)¹ | 0.33 of items right, 45 turns a run | 0.96 right, 4 turns |
 | Claude Haiku 5.5 | 5 of 6 runs all right, $0.71 in total | 6 of 6, $0.05 |
@@ -39,24 +42,24 @@ an arm, cost as context tokens summed over the agent's turns:
 | | turns | tokens |
 |---|---|---|
 | grep and read | 9, 8, 8 | 517k, 446k, 457k (mean 473k) |
-| fxmap | 5, 5, 4 | 292k, 291k, 233k (mean 272k) |
+| fnreach | 5, 5, 4 | 292k, 291k, 233k (mean 272k) |
 
 Why these are biased:
 
-- The questions ask for exactly what fxmap computes.
-- The prompt told the agent to use fxmap.
-- fxmap's output was improved against the `output_metadata` question over several rounds. The
+- The questions ask for exactly what fnreach computes.
+- The prompt told the agent to use fnreach.
+- fnreach's output was improved against the `output_metadata` question over several rounds. The
   272k figure is from a build tuned on that same question.
 - Three tasks, two or three runs each.
 
 ## 2. Everyday tasks on just (the honest case)
 
-[just](https://github.com/casey/just) at `c8976f36` (29k lines), a crate fxmap had never been run
-on. Six tasks written before looking at fxmap's output for any of them. Sonnet 5.5, two runs per
-arm. The prompt listed fxmap's commands and ended "It is optional: use it if it helps". Agents
+[just](https://github.com/casey/just) at `c8976f36` (29k lines), a crate fnreach had never been run
+on. Six tasks written before looking at fnreach's output for any of them. Sonnet 5.5, two runs per
+arm. The prompt listed fnreach's commands and ended "It is optional: use it if it helps". Agents
 could not edit, build or run. Cost is context tokens summed over the agent's turns.
 
-| Task | grep and read | fxmap available | fxmap calls |
+| Task | grep and read | fnreach available | fnreach calls |
 |---|---|---|---|
 | T1 Audit: which of seven invocations can start a process or write files | 466k, 545k | 353k, 620k | 3, 4 |
 | T2 Refactor: every call site of `Recipe::run` and every chain from `main` | 256k, 255k | 308k, 261k | 2, 2 |
@@ -65,16 +68,16 @@ could not edit, build or run. Cost is context tokens summed over the agent's tur
 | T5 Review one commit | 261k, 205k | 265k, 265k | 0, 0 |
 | T6 Operator precedence in the parser | 146k, 148k | 147k, 147k | 0, 0 |
 
-- No saving on any task. In four of six the agent never called fxmap.
-- T1 with fxmap took 180 to 204 s of wall time against about 50 s, because each fxmap call
+- No saving on any task. In four of six the agent never called fnreach.
+- T1 with fnreach took 180 to 204 s of wall time against about 50 s, because each fnreach call
   took 8 s or more at the time (see "What this changed").
-- Quality, T1 and T2 only (the tasks where fxmap was used): a second model (Opus 5.5) was
+- Quality, T1 and T2 only (the tasks where fnreach was used): a second model (Opus 5.5) was
   given the question and the four answers under letters, checked each claim against the
-  source, and scored 0 to 10. T1: grep 8 and 7, fxmap 8 and 8. T2: grep 8 and 8, fxmap 9 and 6.
-  The 6 came from misreading a cut-off callers tree. Two answers named fxmap in their text, so
+  source, and scored 0 to 10. T1: grep 8 and 7, fnreach 8 and 8. T2: grep 8 and 8, fnreach 9 and 6.
+  The 6 came from misreading a cut-off callers tree. Two answers named fnreach in their text, so
   the judge was not fully blind.
 
-### What this changed in fxmap
+### What this changed in fnreach
 
 - `main` was not a known function, because binaries were not read. They are now.
 - `callers` stopped after two levels. It now prints the whole tree when that is short.
@@ -90,13 +93,13 @@ could not edit, build or run. Cost is context tokens summed over the agent's tur
 After those fixes, T1, T2 and T4 were run again with the note from
 [agents.md](agents.md) in place of "it is optional". Same model, two runs each.
 
-| Task | grep and read (mean) | fxmap with the note | change |
+| Task | grep and read (mean) | fnreach with the note | change |
 |---|---|---|---|
 | T1 Audit | 505k | 507k, 351k (mean 429k) | -15% |
 | T2 Refactor | 256k | 148k, 147k (mean 148k) | -42% |
 | T4 Explain a flow | 363k | 258k, 325k (mean 291k) | -20% |
 
-Every run called fxmap, one to three times. These answers were not judged. Read against the
+Every run called fnreach, one to three times. These answers were not judged. Read against the
 judges' findings for the first round, they reach the same conclusions, and one T2 answer
 attached two line numbers to the wrong step of a chain.
 
@@ -106,41 +109,41 @@ The fair test of the note, on tasks it had not seen, is the next section.
 
 ## 3. Unseen tasks on cargo, with the note (the fair test of the note)
 
-Three tasks on cargo 0.103 (105k lines), written before fxmap was run on any of them and with
-no change to fxmap or to the note in between. Sonnet, read-only, two runs per arm; the fxmap arm
+Three tasks on cargo 0.103 (105k lines), written before fnreach was run on any of them and with
+no change to fnreach or to the note in between. Sonnet, read-only, two runs per arm; the fnreach arm
 got the note from [agents.md](agents.md), the other arm the same prompt without it. One Opus
 judge per task saw the four answers under letters and checked each claim against the source.
 Runs, prompts and answers: [realtasks-cargo](../experiments/benchmark/realtasks-cargo/README.md).
 
-| Task | grep and read | fxmap with the note | tokens | judge, grep | judge, fxmap |
+| Task | grep and read | fnreach with the note | tokens | judge, grep | judge, fnreach |
 |---|---|---|---|---|---|
 | C1 Every call site of a function, and which subcommands reach two of them | 313k, 370k | 208k, 209k | -39% | 9, 10 | 7, 5 |
 | C2 What `cargo new foo` does, from `main` to the write of `Cargo.toml` | 443k, 435k | 396k, 427k | -6% | 8, 8 | 8, 9 |
 | C3 Can `cargo clean --dry-run` delete or write anything? | 610k, 694k | 276k, 372k | -50% | 9, 10 | 9, 8 |
 
-Tokens are the context sent to the model, summed over turns. Every run of the fxmap arm called
+Tokens are the context sent to the model, summed over turns. Every run of the fnreach arm called
 it two or three times.
 
 What this shows:
 
 - **The saving is real on tasks that are about call chains and effects, and absent otherwise.**
   C3 took half the tokens: one `show --effect fs.write` call replaced the reading of five files.
-  C2 was mostly about what the code does with a name and a path, and fxmap saved little.
+  C2 was mostly about what the code does with a name and a path, and fnreach saved little.
 - **The answers were worse on C1.** `save_credentials` is called from the login and the logout
   arm of a `match action` in `TokenCredential::perform`. `cargo publish`, `owner`, `yank` and
   `search` go through `perform` with another action and never reach it, but they are callers in
-  the graph, and fxmap listed them. One answer gave a `publish` chain as fact, the other
+  the graph, and fnreach listed them. One answer gave a `publish` chain as fact, the other
   mentioned the four commands as unverified. Neither read a single file: both arms' answers on
   call sites were otherwise complete and correct. The grep-only agents read `perform` and got it
   right.
 - **It was slower on the clock.** A call took 15 seconds or more on cargo, with six agents
-  running at once: the fxmap runs took 2 to 4 minutes each, the others 65 to 85 seconds.
+  running at once: the fnreach runs took 2 to 4 minutes each, the others 65 to 85 seconds.
 
-fxmap's graph is an over-approximation by design: a function "can reach" another when some
+fnreach's graph is an over-approximation by design: a function "can reach" another when some
 chain of calls exists, whatever the values passed. That is the right side to err on for a proof
 that something cannot happen, and the wrong thing to hand an agent as a list of who does.
 
-### What this changed in fxmap
+### What this changed in fnreach
 
 - `callers` now prints the condition each call is under (`calls it at token.rs:50 under
   `match action: Action::Login(options)`; at 66 under `match action: Action::Logout``), and
@@ -166,8 +169,8 @@ both judges would count, and is the one to take seriously.
 
 ## 4. Finding where to change (no gain)
 
-Eleven cargo issues: name the files a fix has to touch, from the issue's text. fxmap did not
-help. Grep finds an error message or a flag name in one or two calls, and fxmap has nothing to
+Eleven cargo issues: name the files a fix has to touch, from the issue's text. fnreach did not
+help. Grep finds an error message or a flag name in one or two calls, and fnreach has nothing to
 add to that.
 
 ## What has not been measured
@@ -177,17 +180,17 @@ add to that.
 - Any crate other than cargo and just, any model family other than Claude and one small Qwen.
 - More than three unseen tasks. Section 3 is six runs per arm: enough to see a pattern, not to
   put a number on it.
-- Whether fxmap's "no" answers are right. They are proofs under assumptions fxmap prints; the
+- Whether fnreach's "no" answers are right. They are proofs under assumptions fnreach prints; the
   assumptions have been checked by hand on a few functions only.
 - An arm with the call graph but without effects, to tell which of the two does the work.
 
 ## How to run a fair comparison yourself
 
-1. Pick the crate and write the tasks before running fxmap on them.
-2. Give both arms the same prompt. In the fxmap arm add the note from [agents.md](agents.md) and
+1. Pick the crate and write the tasks before running fnreach on them.
+2. Give both arms the same prompt. In the fnreach arm add the note from [agents.md](agents.md) and
    nothing else.
 3. Run each task at least twice per arm and report every run.
 4. Measure cost as tokens summed over turns, since each turn re-reads the context.
 5. Have answers judged against the source by someone who does not know the arm.
-6. If you change fxmap or the note after seeing results, say so, and count later runs on those
+6. If you change fnreach or the note after seeing results, say so, and count later runs on those
    tasks as seen.

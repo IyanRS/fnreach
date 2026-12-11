@@ -84,9 +84,9 @@ pub fn render(findings: &[Finding], rules: &[(&str, &str)], prefix: &str) -> Str
         "version": "2.1.0",
         "runs": [{
             "tool": {"driver": {
-                "name": "fxmap",
+                "name": "fnreach",
                 "version": env!("CARGO_PKG_VERSION"),
-                "informationUri": "https://github.com/IyanRS/fxmap",
+                "informationUri": "https://github.com/IyanRS/fnreach",
                 "rules": rules,
             }},
             "results": results,
@@ -95,7 +95,7 @@ pub fn render(findings: &[Finding], rules: &[(&str, &str)], prefix: &str) -> Str
     .expect("sarif")
 }
 
-/// `fxmap check` as SARIF: one rule per kind of issue (`fxmap/effect`, `fxmap/interface`, ...).
+/// `fnreach check` as SARIF: one rule per kind of issue (`fnreach/effect`, `fnreach/interface`, ...).
 pub fn check(k: &Crate, issues: &[Issue], prefix: &str) -> String {
     let findings: Vec<Finding> = issues
         .iter()
@@ -106,7 +106,7 @@ pub fn check(k: &Crate, issues: &[Issue], prefix: &str) -> String {
                 message.push_str(&format!("\n{d}"));
             }
             Finding {
-                rule: format!("fxmap/{}", i.kind),
+                rule: format!("fnreach/{}", i.kind),
                 level: match i.severity {
                     Severity::Error => "error",
                     Severity::Warning => "warning",
@@ -120,21 +120,21 @@ pub fn check(k: &Crate, issues: &[Issue], prefix: &str) -> String {
     let mut kinds: Vec<&str> = issues.iter().map(|i| i.kind).collect();
     kinds.sort();
     kinds.dedup();
-    let ids: Vec<String> = kinds.iter().map(|k| format!("fxmap/{k}")).collect();
+    let ids: Vec<String> = kinds.iter().map(|k| format!("fnreach/{k}")).collect();
     let rules: Vec<(&str, &str)> = ids.iter().map(|id| (id.as_str(), rule_text(id))).collect();
     render(&findings, &rules, prefix)
 }
 
 pub fn rule_text(id: &str) -> &'static str {
     match id {
-        "fxmap/effect" => "A module does more than its spec in fxmap.toml allows",
-        "fxmap/interface" => "An item differs from the interface its spec declares",
-        "fxmap/missing" => "Something the spec declares does not exist",
-        "fxmap/design" => "A spec allows more than its ancestor's",
-        "fxmap/spec" => "The spec cannot be read",
-        "fxmap/undeclared" => "A pub item is not in the spec interface",
-        "fxmap/gained" => "A change gives functions an effect they did not have",
-        "fxmap/now-certain" => "A change makes an effect certain that was only possible",
-        _ => "fxmap finding",
+        "fnreach/effect" => "A module does more than its spec in fnreach.toml allows",
+        "fnreach/interface" => "An item differs from the interface its spec declares",
+        "fnreach/missing" => "Something the spec declares does not exist",
+        "fnreach/design" => "A spec allows more than its ancestor's",
+        "fnreach/spec" => "The spec cannot be read",
+        "fnreach/undeclared" => "A pub item is not in the spec interface",
+        "fnreach/gained" => "A change gives functions an effect they did not have",
+        "fnreach/now-certain" => "A change makes an effect certain that was only possible",
+        _ => "fnreach finding",
     }
 }

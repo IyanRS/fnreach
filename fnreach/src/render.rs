@@ -64,12 +64,12 @@ fn below(k: &Crate, issues: &[Issue], id: &str) -> String {
 }
 
 /// `{fs, fs.write?}`: a `?` marks an effect that is only possible (see `UNSURE_NOTE`).
-/// `FXMAP_NO_EFFECTS=1`: fxmap as a navigation tool only (callers, call sites, siblings, paths),
+/// `FNREACH_NO_EFFECTS=1`: fnreach as a navigation tool only (callers, call sites, siblings, paths),
 /// with no effects anywhere in its output: the benchmark's baseline for "a call graph without
 /// effect summaries", like the LSP tools agents get elsewhere.
 pub fn no_effects() -> bool {
     static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *V.get_or_init(|| std::env::var_os("FXMAP_NO_EFFECTS").is_some_and(|v| v != "0"))
+    *V.get_or_init(|| std::env::var_os("FNREACH_NO_EFFECTS").is_some_and(|v| v != "0"))
 }
 
 /// `  effects={..}` for a line, or nothing without effects.
@@ -122,7 +122,7 @@ const LIST_CAP: usize = 8;
 /// Place lines `show` prints under its effects, over all of them.
 const PLACES_SHOWN: usize = 72;
 
-const UNSURE_NOTE: &str = "? = unproven, not a yes and not a no: its only paths go through a call that can run one of several functions (trait objects, generics), or a Drop that may run. `fxmap show FN --effect NAME` names that call; the type it is made on decides.";
+const UNSURE_NOTE: &str = "? = unproven, not a yes and not a no: its only paths go through a call that can run one of several functions (trait objects, generics), or a Drop that may run. `fnreach show FN --effect NAME` names that call; the type it is made on decides.";
 
 pub fn tree(k: &Crate, spec: &Spec, issues: &[Issue], o: &TreeOpts) -> Result<String, String> {
     if !k.modules.contains_key(&o.from) {
@@ -213,7 +213,7 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
     let mut out = String::new();
     if let Some(e) = &o.effect {
         if no_effects() {
-            return Err(format!("this fxmap does not compute effects, so it cannot answer --effect {e}"));
+            return Err(format!("this fnreach does not compute effects, so it cannot answer --effect {e}"));
         }
         return show_effect(k, id, e, o.full);
     }
@@ -317,7 +317,7 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
             }
         }
         if !o.full && (callees.len() > LIST_CAP || sites.len() > LIST_CAP || sibs.len() > SIBLING_CAP) {
-            out.push_str("(--full lists them all; `fxmap callers` shows callers as a tree)\n");
+            out.push_str("(--full lists them all; `fnreach callers` shows callers as a tree)\n");
         }
     } else {
         return Err(format!("no node `{id}`"));
@@ -547,7 +547,7 @@ pub(crate) fn short_witness(hops: &[String]) -> String {
 }
 
 const SIBLING_CAP: usize = 12;
-/// Call sites shown per function in `fxmap in`.
+/// Call sites shown per function in `fnreach in`.
 const SITES_IN: usize = 3;
 
 /// Up to `SITES_IN` call sites of `f` that are not in the lines being read (`range` of `file`).
@@ -731,7 +731,7 @@ fn capped(items: &[&str], full: bool) -> String {
 /// The functions defined in `path` (relative to the crate root) whose lines overlap
 /// `range`, one line each: effects and how many callers and callees. Meant to go with a read
 /// of those lines.
-/// `in_file` for every function, or those of one file, as JSON (for tools built on fxmap).
+/// `in_file` for every function, or those of one file, as JSON (for tools built on fnreach).
 pub fn in_json(k: &Crate, path: Option<&str>) -> String {
     let want = path.map(|p| p.trim_start_matches("./").replace('\\', "/"));
     let mut callers: BTreeMap<&str, usize> = BTreeMap::new();
@@ -805,7 +805,7 @@ pub fn in_file(k: &Crate, path: &str, range: Option<(usize, usize)>) -> Result<S
         }
     }
     if unsure {
-        out.push_str("  (? = unproven, either way: `fxmap show FN --effect NAME` names the call it turns on)\n");
+        out.push_str("  (? = unproven, either way: `fnreach show FN --effect NAME` names the call it turns on)\n");
     }
     Ok(out)
 }
@@ -823,7 +823,7 @@ fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, Strin
     // With its `?`: an effect that is only possible is not one it "has".
     let have_owned: Vec<String> = effects.keys().map(|e| if unsure.contains(e) { format!("{e}?") } else { e.clone() }).collect();
     let have: Vec<&str> = have_owned.iter().map(String::as_str).collect();
-    // `fs` is file-system access of a kind fxmap cannot tell; asked of a function that reads
+    // `fs` is file-system access of a kind fnreach cannot tell; asked of a function that reads
     // or writes, the question is about those.
     if e == "fs" && !effects.contains_key("fs") {
         let unknown = k.unknown_of(id);
@@ -840,14 +840,14 @@ fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, Strin
             return Ok(out);
         }
     }
-    // A name fxmap has no effect of (`fs.remove`): not a "no".
+    // A name fnreach has no effect of (`fs.remove`): not a "no".
     let mut names: BTreeSet<&str> = crate::analyze::RULES.iter().map(|(_, e)| *e).filter(|e| !e.is_empty()).collect();
     names.extend(k.fns.values().flat_map(|f| f.effects.keys().map(String::as_str)));
     names.extend(["panic", "unsafe"]);
     if !names.contains(e) {
         let list: Vec<&str> = names.into_iter().collect();
         return Err(format!(
-            "no effect `{e}`; fxmap's effects are: {} (deleting, renaming and permission changes are fs.write; `fs` is a file system call that is neither a read nor a write; `env` includes OS settings read like it, the Windows registry and macOS SystemConfiguration)",
+            "no effect `{e}`; fnreach's effects are: {} (deleting, renaming and permission changes are fs.write; `fs` is a file system call that is neither a read nor a write; `env` includes OS settings read like it, the Windows registry and macOS SystemConfiguration)",
             list.join(", ")
         ));
     }
@@ -873,8 +873,8 @@ fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, Strin
         format!("{id}: yes, {e}. One call chain that does it (each call with its site):\n")
     } else {
         format!(
-            "{id}: not certain, `{e}` is possible but unproven. fxmap's only paths to it go through calls that \
-             can run one of several functions, calls linked by method name only, or a drop, and fxmap \
+            "{id}: not certain, `{e}` is possible but unproven. fnreach's only paths to it go through calls that \
+             can run one of several functions, calls linked by method name only, or a drop, and fnreach \
              cannot tell which one runs. \
              The chain (each call with its site):\n"
         )
@@ -1429,7 +1429,7 @@ fn unknown_line(k: &Crate, id: &str, u: &EffectMap, out: &mut String) {
     for e in &keys {
         groups.entry(reachable_holes(k, id, &[*e])).or_default().push(*e);
     }
-    out.push_str("unknown (not ruled out: a reachable call fxmap cannot follow could do it; if the calls named cannot, it is a no):\n");
+    out.push_str("unknown (not ruled out: a reachable call fnreach cannot follow could do it; if the calls named cannot, it is a no):\n");
     let mut many: Vec<&String> = vec![];
     let mut n_many = BTreeSet::new();
     for (holes, es) in &groups {
@@ -1488,7 +1488,7 @@ fn given_line(k: &Crate, id: &str, out: &mut String) {
 /// Kinds of call `show` names under an unknown effect before it only counts them.
 const UNKNOWN_SHOWN: usize = 6;
 
-/// The calls reachable from `id` that fxmap cannot follow and that keep one of the effects
+/// The calls reachable from `id` that fnreach cannot follow and that keep one of the effects
 /// `keys` from being ruled out: one line per kind of call, with where it is made.
 fn reachable_holes(k: &Crate, id: &str, keys: &[&String]) -> Vec<String> {
     let mut seen: BTreeSet<&str> = BTreeSet::new();
@@ -1560,11 +1560,11 @@ fn merge_sites(v: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// The answer when `id` has no chain to `e` but calls fxmap cannot follow could lead to it:
+/// The answer when `id` has no chain to `e` but calls fnreach cannot follow could lead to it:
 /// neither yes nor no, with those calls.
 fn unknown_effect(k: &Crate, id: &str, e: &str) -> String {
     let mut out = format!(
-        "{id}: unknown, `{e}` is neither proven nor ruled out. No call chain fxmap can follow does `{e}`, \
+        "{id}: unknown, `{e}` is neither proven nor ruled out. No call chain fnreach can follow does `{e}`, \
          but calls it cannot follow are reachable, and they could. One of them (each call with its site):\n"
     );
     let mut cache = BTreeMap::new();
@@ -1600,7 +1600,7 @@ fn unknown_effect(k: &Crate, id: &str, e: &str) -> String {
     found.sort();
     found.dedup();
     let found = merge_sites(found);
-    out.push_str(&format!("Reachable calls fxmap cannot follow that could do `{e}` ({}):\n", found.len()));
+    out.push_str(&format!("Reachable calls fnreach cannot follow that could do `{e}` ({}):\n", found.len()));
     for x in found.iter().take(ENTRIES_SHOWN) {
         out.push_str(&format!("  - {x}\n"));
     }
@@ -1611,9 +1611,9 @@ fn unknown_effect(k: &Crate, id: &str, e: &str) -> String {
     out
 }
 
-/// What a "no" assumes: the parts of a program fxmap does not see.
+/// What a "no" assumes: the parts of a program fnreach does not see.
 pub const NO_ASSUMES: &str = "A proof, assuming: std, FFI and `*-sys` functions do only what the effect rules say; \
-macros do nothing beyond the arguments fxmap parses; calls std or a library makes back into this crate \
+macros do nothing beyond the arguments fnreach parses; calls std or a library makes back into this crate \
 (`Display` in `format!`, a callback a library keeps) are not followed; and a method call on a value of \
 unknown type does at most what the methods of that name do (for a name like `clone` or `iter`, those of this crate).";
 
@@ -1635,7 +1635,7 @@ fn no_effect(k: &Crate, id: &str, e: &str, have: &[&str]) -> String {
         todo.extend(func.callees.keys().map(String::as_str));
     }
     format!(
-        "{id}: no `{e}`. fxmap followed every call from it: {} functions of this crate are reachable, \
+        "{id}: no `{e}`. fnreach followed every call from it: {} functions of this crate are reachable, \
          and none of them does `{e}`, directly or through a call into another crate that the effect \
          rules cover, and every call on the way was followed.{} Its effects are {} (what it can \
          cause through what it calls; what its callers do is not part of it).\n{NO_ASSUMES}\n",
@@ -1687,7 +1687,7 @@ pub fn show_ext(ext: &crate::analyze::Extern, id: &str, effect: Option<&str>) ->
             (Some((c, false)), _) => out.push_str(&format!("yes, {e}: {c}\n")),
             (Some((c, true)), _) => out.push_str(&format!("not certain, `{e}` is possible but unproven: {c}\n")),
             (None, Some((c, _))) => out.push_str(&format!(
-                "unknown, `{e}` is neither proven nor ruled out: it reaches a call fxmap cannot follow: {c}\n"
+                "unknown, `{e}` is neither proven nor ruled out: it reaches a call fnreach cannot follow: {c}\n"
             )),
             (None, None) => out.push_str(&format!(
                 "no `{e}`: its summary has every effect of what it reaches, and not this one.\n{NO_ASSUMES}\n"

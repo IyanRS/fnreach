@@ -110,17 +110,17 @@ pub fn find_node(k: &Crate, name: &str) -> Result<String, String> {
     }
 }
 
-/// For a module declared once per platform: which file fxmap read and which it did not.
+/// For a module declared once per platform: which file fnreach read and which it did not.
 pub fn unread_note(k: &Crate, module: &str) -> String {
     let not: Vec<&str> = k.unread.iter().filter(|(m, _)| m == module).map(|(_, f)| f.as_str()).collect();
     let read = k.fns.values().find(|f| f.module == module).map(|f| k.rel(&f.file)).unwrap_or_else(|| "the first".into());
     format!(
-        "`{module}` is declared once per platform (`#[cfg]`): fxmap read {read} and not {}, so what this module does on the other platforms is in no answer",
+        "`{module}` is declared once per platform (`#[cfg]`): fnreach read {read} and not {}, so what this module does on the other platforms is in no answer",
         not.join(", ")
     )
 }
 
-/// A source file as fxmap names it (relative to the crate root), from that path or a unique
+/// A source file as fnreach names it (relative to the crate root), from that path or a unique
 /// end of it (`walk.rs` for `src/walk.rs`).
 pub fn file_of(k: &Crate, path: &str) -> Result<String, String> {
     let want = path.trim_start_matches("./").replace('\\', "/");
@@ -135,7 +135,7 @@ pub fn file_of(k: &Crate, path: &str) -> Result<String, String> {
     }
     match hits.len() {
         1 => Ok(hits[0].clone()),
-        0 => Err(format!("no file `{want}` among the files fxmap read (paths are relative to the crate root: `src/lib.rs`)")),
+        0 => Err(format!("no file `{want}` among the files fnreach read (paths are relative to the crate root: `src/lib.rs`)")),
         _ => Err(format!("`{want}` is the end of several files: {}", hits.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "))),
     }
 }
@@ -406,7 +406,7 @@ fn live<'a>(k: &'a Crate, rev: &HashMap<&'a str, Vec<Edge<'a>>>, targets: &BTree
     Live { req, lines }
 }
 
-/// `fxmap callers NODE`: the functions that call NODE, as a tree upward to `depth` levels,
+/// `fnreach callers NODE`: the functions that call NODE, as a tree upward to `depth` levels,
 /// then every transitive caller summed up by module. For a module, the calls into it
 /// from outside it.
 pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, String> {
@@ -419,7 +419,7 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
             let mut by: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
             for f in k.fns.values() {
                 let direct = f.direct.iter().map(|(_, p, l)| (p, *l));
-                // A call fxmap cannot see into (a dependency not on this machine) is a hole: "`p`, in ..".
+                // A call fnreach cannot see into (a dependency not on this machine) is a hole: "`p`, in ..".
                 let holes = f.holes.iter().filter_map(|h| Some((h.what.strip_prefix('`')?.split('`').next()?, h.line)));
                 let calls = f.ext_calls.iter().map(|(p, l)| (p.as_str(), *l));
                 for (p, l) in f.ext_sites.iter().map(|(_, p, l, _, _)| (p.as_str(), *l)).chain(direct.map(|(p, l)| (p.as_str(), l))).chain(holes).chain(calls) {
@@ -655,7 +655,7 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
     Ok(out)
 }
 
-/// `fxmap path FROM TO`: a shortest call chain from FROM to TO, with the call site of each
+/// `fnreach path FROM TO`: a shortest call chain from FROM to TO, with the call site of each
 /// hop. Either end may be a module, meaning any function in it.
 pub fn path(k: &Crate, from: &str, to: &str) -> Result<String, String> {
     let from = find_node(k, from)?;
@@ -731,8 +731,8 @@ pub fn path_ext(k: &Crate, from: &str, to: &str) -> Result<String, String> {
         .collect();
     let Some(chain) = bfs(k, &src, &dst, true) else {
         return Ok(format!(
-            "not recorded: fxmap has no chain from {from} to {to}. This is not a proof that there is none. \r
-             Inside a dependency fxmap keeps only the chains to where effects happen, so it finds `{to}` \r
+            "not recorded: fnreach has no chain from {from} to {to}. This is not a proof that there is none. \r
+             Inside a dependency fnreach keeps only the chains to where effects happen, so it finds `{to}` \r
              only on one of those, or where this crate calls it directly and the call has an effect. \r
              `show {to}` gives its own chains; read the dependency's code for its other callers.
 "
@@ -898,7 +898,7 @@ mod tests {
     /// passes another variant, directly or through a function that passes it on.
     #[test]
     fn values_passed_are_followed() {
-        let dir = std::env::temp_dir().join(format!("fxmap-test-values-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fnreach-test-values-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("Cargo.toml"), "[package]
 name = \"demo\"

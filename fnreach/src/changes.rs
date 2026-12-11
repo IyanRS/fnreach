@@ -1,4 +1,4 @@
-//! `fxmap changes [REV]`: what a change does to the crate's effects. The crate is analyzed
+//! `fnreach changes [REV]`: what a change does to the crate's effects. The crate is analyzed
 //! twice, as it is in the working tree and as it was at REV (read from git), and every
 //! function's effects are compared.
 //!
@@ -43,7 +43,7 @@ pub fn export(root: &Path, rev: &str) -> Result<(PathBuf, PathBuf), String> {
         .filter(|p| p.ends_with(".rs") || *p == "Cargo.toml" || p.ends_with("/Cargo.toml"))
         .map(str::to_string)
         .collect();
-    let dir = std::env::temp_dir().join(format!("fxmap-changes-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("fnreach-changes-{}", std::process::id()));
     if dir.exists() {
         std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
@@ -192,7 +192,7 @@ pub struct Report {
     changes: Vec<Change>,
     /// Edited or added functions whose effects did not change.
     same: Vec<String>,
-    /// Changed files that are not part of the crate fxmap read (another target, such as a
+    /// Changed files that are not part of the crate fnreach read (another target, such as a
     /// binary's own modules, or files no module declares).
     outside: Vec<String>,
     note: Option<String>,
@@ -302,7 +302,7 @@ impl Report {
 
 pub fn render(r: &Report, old: &Crate, new: &Crate) -> String {
     let mut out = format!(
-        "fxmap changes since {}: {} changed; {} edited, {} added, {} removed.\n",
+        "fnreach changes since {}: {} changed; {} edited, {} added, {} removed.\n",
         r.base,
         plural(r.files.len(), "file"),
         plural(r.edited.len(), "function"),
@@ -314,7 +314,7 @@ pub fn render(r: &Report, old: &Crate, new: &Crate) -> String {
     }
     if !r.outside.is_empty() {
         out.push_str(&format!(
-            "Not compared, outside the crate fxmap reads (such as a binary target's own files): {}\n",
+            "Not compared, outside the crate fnreach reads (such as a binary target's own files): {}\n",
             r.outside.join(", ")
         ));
     }
@@ -374,7 +374,7 @@ pub fn render(r: &Report, old: &Crate, new: &Crate) -> String {
         out.push_str(&format!("    {verb}: {step}{site}{at}
 "));
         if all.len() > 1 && c.kind != Kind::Lost {
-            out.push_str(&format!("    (each effect's whole chain: fxmap show {} --effect NAME)
+            out.push_str(&format!("    (each effect's whole chain: fnreach show {} --effect NAME)
 ", c.origin));
         }
         let mut callers: Vec<String> = all.iter().flat_map(|x| x.callers.iter().cloned()).collect();
@@ -422,8 +422,8 @@ pub fn sarif(r: &Report, new: &Crate, fail_on: &[String], prefix: &str) -> Strin
         .filter(|c| matches!(c.kind, Kind::Gained | Kind::NowSure))
         .map(|c| {
             let (rule, what) = match c.kind {
-                Kind::Gained => ("fxmap/gained", "gains"),
-                _ => ("fxmap/now-certain", "now certainly has"),
+                Kind::Gained => ("fnreach/gained", "gains"),
+                _ => ("fnreach/now-certain", "now certainly has"),
             };
             let mut message = format!("`{}` {what} `{}` since {}", c.origin, c.effect, r.base);
             if !c.callers.is_empty() {
@@ -448,7 +448,7 @@ pub fn sarif(r: &Report, new: &Crate, fail_on: &[String], prefix: &str) -> Strin
         })
         .collect();
     let rules: Vec<(&str, &str)> =
-        ["fxmap/gained", "fxmap/now-certain"].iter().map(|id| (*id, crate::sarif::rule_text(id))).collect();
+        ["fnreach/gained", "fnreach/now-certain"].iter().map(|id| (*id, crate::sarif::rule_text(id))).collect();
     crate::sarif::render(&findings, &rules, prefix)
 }
 
@@ -462,7 +462,7 @@ mod tests {
     use super::*;
 
     fn krate(name: &str, store: &str) -> Crate {
-        let dir = std::env::temp_dir().join(format!("fxmap-test-changes-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fnreach-test-changes-{name}-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n").unwrap();
         std::fs::write(

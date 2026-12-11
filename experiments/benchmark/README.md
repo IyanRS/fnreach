@@ -1,7 +1,10 @@
 # Agent benchmark: phase 0 (build)
 
-> **Name.** `fxmap` was called `lod` until 2026-12-09. Runs before then show the old names
-> (`lod_show`, `lod.toml`); see the amendment "The rename to fxmap" in [DESIGN.md](DESIGN.md).
+> **Name.** The tool is `fnreach` now. It was `lod` until 2026-12-09 and `fxmap` until
+> 2026-12-11. This harness, its tool names (`fxmap_show`), the task files (`fxmap.toml`, which
+> fnreach still reads) and the recorded runs keep the name they were written under. Runs before
+> 2026-12-09 show `lod_show` and `lod.toml`; see the amendment "The rename to fxmap" in
+> [DESIGN.md](DESIGN.md).
 
 > **Runs natively on Windows (2026-12-08).** The WSL2 sandbox (`sandbox/`) crashed the
 > development PC twice under load (bug check `HYPERVISOR_ERROR`): do not run it, or any VM, on

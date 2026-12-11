@@ -425,7 +425,7 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
                 None => cx.child_dir.join(format!("{name}.rs")),
             };
             let b = child_dir.join("mod.rs");
-            // Only under a `cfg_attr`: the first of those files there is (fxmap reads one
+            // Only under a `cfg_attr`: the first of those files there is (fnreach reads one
             // platform's: on others, the module's functions may do differently).
             let cfg_files: Vec<PathBuf> =
                 cfg_paths(&im.attrs).into_iter().map(|p| cx.file.parent().unwrap_or(Path::new(".")).join(p)).filter(|p| p.exists()).collect();

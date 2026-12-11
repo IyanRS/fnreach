@@ -1,8 +1,8 @@
-# fxmap roadmap: ideas from related tools
+# fnreach roadmap: ideas from related tools
 
-(fxmap was called lod until 2026-12-09.)
+(fnreach was called lod until 2026-12-09 and fxmap until 2026-12-11.)
 
-From a survey of similar tools and papers on 2026-12-09. Nothing found combines what `fxmap`
+From a survey of similar tools and papers on 2026-12-09. Nothing found combines what `fnreach`
 does: a type-exact call graph for Rust (rust-analyzer's SCIP index), each function's
 transitive effects with a witness chain and an "uncertain" mark, and answers made for an LLM's
 context and built into the tools it already uses. The neighbours each have part of it, and some
@@ -13,7 +13,7 @@ have ideas worth taking.
 1. **Effects of dependency crates, computed instead of written by hand** (from cargo-capsec,
    which builds an "export map" per dependency and propagates findings across crates). Today a
    call into a dependency only has an effect if a rule says so (`RULES` in `analyze.rs`, or a
-   project's `fxmap.toml`); the cargo question tasks need a hand-written `fxmap.toml` to say that
+   project's `fnreach.toml`); the cargo question tasks need a hand-written `fnreach.toml` to say that
    `gix`'s `connect` uses the network. Analyse the dependencies' sources from the cargo registry
    cache with the same rules for std, and use their summaries. *Done 2026-12-09* (`deps.rs`,
    `load_registry`): summaries per crate version, cached; `*-sys` crates are skipped and the C
@@ -34,13 +34,13 @@ have ideas worth taking.
      6098 of 7229 and extra targets from 10284 to 4206; on the 71 question items without an
      index, wrong or uncertain answers fall from 43 to 25 (10 with the index).
 2. **An LSP-only baseline arm in the benchmark** (Serena, rust-analyzer MCP servers, Rarefaction
-   give callers, references and definitions, but no effects). It would show whether `fxmap`'s gains
+   give callers, references and definitions, but no effects). It would show whether `fnreach`'s gains
    come from the effect summaries or from having a call graph at all: the first question a
-   skeptical reader asks. *Built 2026-12-09* as arm N: arm L with `FXMAP_NO_EFFECTS=1` (same
+   skeptical reader asks. *Built 2026-12-09* as arm N: arm L with `FNREACH_NO_EFFECTS=1` (same
    index, outline, callers and paths, no effects anywhere). Not run yet.
 3. **Effects changed by a diff** (from Codebase-Memory's `detect_changes`): "this patch makes
    `foo` able to write files", so an agent can check its own edit cheaply, and a reviewer can see
-   what a change adds. *Done 2026-12-09* as `fxmap changes REV` (`changes.rs`): the old side is
+   what a change adds. *Done 2026-12-09* as `fnreach changes REV` (`changes.rs`): the old side is
    exported from git (with its path dependencies) and analysed with the same registry summaries;
    gained and lost effects are reported where they enter, with the functions that inherit them,
    and `--json` and `--fail-on` serve CI. Run over the 40 real cargo fixes (`fix-cargo-*`, about
@@ -51,16 +51,16 @@ have ideas worth taking.
    compared. Lost effects of removed functions that nothing still there inherits are not
    reported (the removed list has them).
 4. **SARIF output and CI baselines** (from cargo-capsec: `--fail-on`, `diff`, baselines), if
-   `fxmap check` is meant for people as well as agents. *Done 2026-12-09* (`sarif.rs`):
+   `fnreach check` is meant for people as well as agents. *Done 2026-12-09* (`sarif.rs`):
    `check --sarif` and `changes --sarif`, each result at the call that brings an effect in,
    paths relative to the repository. `changes REV --fail-on` is the baseline (the base
    revision); a stored baseline file is not needed for that.
 5. **A syscall-derived map of std functions to capabilities** (from the Rust Foundation's
-   cargo-capslock, which instruments the compiler and std test suites): a way to check `fxmap`'s
+   cargo-capslock, which instruments the compiler and std test suites): a way to check `fnreach`'s
    effect rules for std against what the functions really do.
 
 6. **Closures stored and called later**: `Job::run` in cargo runs `(self.inner)(state)`, a
-   boxed closure that `Work::new(move |state| ..)` stored, and fxmap said it had no effects.
+   boxed closure that `Work::new(move |state| ..)` stored, and fnreach said it had no effects.
    *Done 2026-12-10*: closures are functions of their own (`f::{closure@line}`); a call of a
    closure kept in a struct's field reaches every closure handed to that struct (README,
    "Closures"). On cargo, the 7 functions of the job queue's run path gain possible effects
@@ -71,29 +71,29 @@ have ideas worth taking.
    forwarded through a parameter before they are stored (`fn spawn(f: F) -> Job {
    Job::new(Work::new(f)) }`), and function pointers.
 
-7. **Fine-tune a small model to use fxmap** (idea, 2026-12-10; not planned soon). Models are
-   trained on grep and read, and on fxmap only through a prompt; telling the 9B when to trust
-   fxmap (arm T) already doubled its fully right answers. A fine-tune would show whether fxmap's
+7. **Fine-tune a small model to use fnreach** (idea, 2026-12-10; not planned soon). Models are
+   trained on grep and read, and on fnreach only through a prompt; telling the 9B when to trust
+   fnreach (arm T) already doubled its fully right answers. A fine-tune would show whether fnreach's
    gap to grep is unfamiliarity or the information itself. To be fair it needs:
    - **A control fine-tune**: the same tasks, amount of data and training, with grep and read
-     only. Compare base, fine-tuned without fxmap, and fine-tuned with it; otherwise it measures
+     only. Compare base, fine-tuned without fnreach, and fine-tuned with it; otherwise it measures
      "fine-tuning on Rust navigation helps".
    - **Other code bases** for training (tokio, ripgrep, serde, ..), never cargo or the
      benchmark's tasks.
-   - **Examples where fxmap is wrong or incomplete** (macros, function pointers, name-matched
+   - **Examples where fnreach is wrong or incomplete** (macros, function pointers, name-matched
      calls) and the right move is to read the code, so the model does not learn blind trust.
-   - Data: successful runs of a stronger model with fxmap (a few thousand, for a LoRA of a 9B),
-     and effect questions generated from fxmap's analysis checked against a SCIP index.
+   - Data: successful runs of a stronger model with fnreach (a few thousand, for a LoRA of a 9B),
+     and effect questions generated from fnreach's analysis checked against a SCIP index.
      Trimmed transcripts keep training memory down.
-   - **Cheaper steps first**: two or three worked examples in the prompt, and fxmap as a tool
+   - **Cheaper steps first**: two or three worked examples in the prompt, and fnreach as a tool
      the model calls with a question rather than notes on every read and grep. If they close
      most of the gap, a fine-tune adds little.
-   - **When**: after the fix-task results. Worth it if fxmap helps a strong model on real bugs
+   - **When**: after the fix-task results. Worth it if fnreach helps a strong model on real bugs
      but small models can't use it; not if it doesn't help even the strong model.
 
 8. **What a first-hand test asked for** (2026-12-10). Claude studied two parts of cargo
    (`cargo metadata`'s output, and fingerprint freshness) twice, with grep and read and then with
-   fxmap. Answers matched; fxmap found a 17-step network chain through a worker thread and gave a
+   fnreach. Answers matched; fnreach found a 17-step network chain through a worker thread and gave a
    trustworthy "no net" over 820 functions, but cost more time. *Done the same day*:
    - Conditions in chains: each call shows the innermost `if`/`else`/`match` arm/loop it runs
      under (by line, so a line with calls under different conditions names none).
@@ -112,7 +112,7 @@ have ideas worth taking.
 9. **Yes, no and unknown** (2026-12-10). A second first-hand test found answers of "no" that
    were wrong: `list_files` reaches a `LazyLock` in gix-path that runs `git`, and `write_all` on
    a `FileLock` was not linked to cargo's `impl Write`. *Done the same day*: a "no" is now
-   proven under stated assumptions. A reachable call fxmap cannot follow makes the answer
+   proven under stated assumptions. A reachable call fnreach cannot follow makes the answer
    `unknown`, and the answer lists those calls (README, "Yes, no and unknown"). Statics are
    functions of their own, trait methods from other crates link to the crate's impls, and
    function pointers in struct literals are followed. On cargo, 191 functions that answered
@@ -135,15 +135,15 @@ have ideas worth taking.
    so `prepare_target`'s chain is the `rustc --crate-type` call.
    A new task (`cargo vendor`: how it works, where a symlink check would go, whether it can
    use the network or start a process with everything cached), with a prompt that asks for a
-   short feedback list rather than an audit, plain tools against fxmap, one run each:
+   short feedback list rather than an audit, plain tools against fnreach, one run each:
 
-   | Model | plain tokens, calls | fxmap tokens, calls |
+   | Model | plain tokens, calls | fnreach tokens, calls |
    |---|---|---|
    | Opus | 134.9k, 50 | 125.5k, 31 |
    | Sonnet | 148.3k, 39 | 122.6k, 22 |
    | Haiku | 128.9k, 29 | 122.6k, 20 |
 
-   Every fxmap run named gix-path's `git config` spawn under `list_files`; of the plain runs
+   Every fnreach run named gix-path's `git config` spawn under `list_files`; of the plain runs
    only Opus found it, and Haiku's said listing files starts no process. The runs asked for
    the conditions on the way (fixed: nested `if`s), noted a local `git_clone` counted as `net`,
    and found `callers` showing one call line per caller (fixed).
@@ -151,17 +151,17 @@ have ideas worth taking.
    A second task (`cargo clean --dry-run`: what it can write, start or fetch; where a
    "refuse outside the build directory" check goes):
 
-   | Model | plain tokens, calls | fxmap tokens, calls |
+   | Model | plain tokens, calls | fnreach tokens, calls |
    |---|---|---|
    | Opus | 125.6k, 41 | 128.3k, 33 |
    | Sonnet | 108.5k, 29 | 139.0k, 36 |
    | Sonnet, after the fixes below | | 111.3k, 23 |
    | Opus, after the fixes below | | 128.9k, 30 |
 
-   No saving in tokens here, but both fxmap runs found that `Profiles::new` writes
+   No saving in tokens here, but both fnreach runs found that `Profiles::new` writes
    `.rustc_info.json` (a `Drop`) even without `-p`, where both plain runs said nothing is
    written. Part 3 (which values reach a delete: an unchecked `--target` joined into a path)
-   is data flow, out of fxmap's reach. The runs found `for e in WalkDir::new(..)` linked to
+   is data flow, out of fnreach's reach. The runs found `for e in WalkDir::new(..)` linked to
    every `next` of walkdir (fixed: a dependency's builder methods keep the type, and a type's
    `IntoIterator` gives its `next`). Asked for: functions of the workspace's other crates
    (`cargo_util::paths::remove_dir_all`) as nodes (done for `callers`), and answers under a
@@ -191,39 +191,39 @@ have ideas worth taking.
      for other targets, could prune holes and effects.
 
    tar 0.4.46 with no index (`Archive::unpack`: can an archive write outside the destination?),
-   Sonnet: plain 89.4k tokens, 10 calls; fxmap 88.7k, 12. fxmap's `--effect fs.write` was the
+   Sonnet: plain 89.4k tokens, 10 calls; fnreach 88.7k, 12. fnreach's `--effect fs.write` was the
    checklist of write sites, but it missed `File::set_permissions` and `set_len` in `fn`s nested
    in a body (parameters untyped), `libc::fchown`/`lchown` and `xattr::set` (a dependency not
    downloaded on Windows). Fixed: nested `fn`s are typed, `libc` calls have rules, and a call
    into a crate that is not on the machine is an unknown. Left: `io::copy(&mut r, &mut file)`
    writes the file; which checks come before each write (`validate_inside_dst`) (both done
-   since, with the `?` calls each call runs after). Rerun, Sonnet fxmap 87.8k, 13 calls (all 19
-   write sites); Haiku plain 107.2k, 10 calls, Haiku fxmap 99.4k, 14 (it found that a hard link
+   since, with the `?` calls each call runs after). Rerun, Sonnet fnreach 87.8k, 13 calls (all 19
+   write sites); Haiku plain 107.2k, 10 calls, Haiku fnreach 99.4k, 14 (it found that a hard link
    to a symlink passes the check and leaves a link out of the destination). Asked for next:
-   `path` to a std function (done), an error for an effect name fxmap has not (`fs.remove`,
+   `path` to a std function (done), an error for an effect name fnreach has not (`fs.remove`,
    done), `--full` for every place (done), and what a path argument resolves to (out of scope).
 - cc 1.8.0, "what outside the build script can change `Build::compile`" (env, programs, files,
-   caching), Sonnet: plain 138.0k tokens, 24 calls; fxmap 119.6k, 18 calls, same findings.
-   fxmap missed `output()` at lib.rs:1950 (a `let` bound to a block) and gave no names: `env`
+   caching), Sonnet: plain 138.0k tokens, 24 calls; fnreach 119.6k, 18 calls, same findings.
+   fnreach missed `output()` at lib.rs:1950 (a `let` bound to a block) and gave no names: `env`
    answers now list the variable names passed to functions that read the environment, and
    `process` answers the programs given to `Command::new` (through helpers like `cmd(prog)`).
    Not covered: caches (`OnceLock`), asked for in the same task.
-   Rerun with the names: fxmap 110.7k, 14 calls; "one `--effect env` call gave the whole
+   Rerun with the names: fnreach 110.7k, 14 calls; "one `--effect env` call gave the whole
    inventory". Asked for next: which names are read on which platform (`--full` now gives the
    function and condition of each), names built inside a helper (`format!("{env}_{target}")`),
    and what dependencies read (find-msvc-tools; summaries keep no arguments).
 - reqwest 0.13.4, proxy selection for `blocking::Client::new()` (which variables, when read,
    NO_PROXY matching, system settings, does building do I/O or start threads), Sonnet: plain
-   74.5k tokens, 16 calls; fxmap 72.8k, 9 calls, same answers. Before, fxmap saw almost none of
+   74.5k tokens, 16 calls; fnreach 72.8k, 9 calls, same answers. Before, fnreach saw almost none of
    reqwest (modules declared inside `if_hyper! { .. }`) and named no variables (read in
    hyper-util through `for name in names`); both fixed. "One `--effect env` call found the
    chain to all four name pairs and REQUEST_METHOD." Missed: the Windows registry and macOS
    SystemConfiguration reads (`windows_registry::CURRENT_USER.open`, `SCDynamicStore`), which
    have no effect class (a `sysconfig` effect, or count them as `env`?); a `net?` from the
-   connector that only runs per request (fxmap cannot tell build from later use); and
+   connector that only runs per request (fnreach cannot tell build from later use); and
    `reqwest::blocking::Client::new`, a re-exported path, was not found (now resolved).
 - clap_builder 4.6.7, "can `get_matches_from` exit or print in a service, what instead, what
-   does parsing read", Haiku: plain 109.0k tokens, 17 calls; fxmap 100.5k, 18 calls, same
+   does parsing read", Haiku: plain 109.0k tokens, 17 calls; fnreach 100.5k, 18 calls, same
    answers. Found: `Error::print --effect env` was a proof of "no env" although anstream reads
    NO_COLOR, CLICOLOR, TERM, CI: the methods of a dependency's re-exported type
    (`pub use auto::AutoStream`) were missing from its summary, so the call counted as doing
@@ -231,35 +231,35 @@ have ideas worth taking.
    fixed: `process?` for `unwrap_or_else(|e| e.exit())` (now certain), a locked clap_lex
    version not downloaded (a compatible one is read), and two `#[cfg]` definitions of one
    function are named as such. Asked for: exit codes (`exit(self.exit_code())`), and which
-   places are behind a non-default feature (`wrap_help`) or `debug_assertions`; fxmap keeps
+   places are behind a non-default feature (`wrap_help`) or `debug_assertions`; fnreach keeps
    all of the crate's own features on, so they are listed but not marked.
 
 ## What one answer must hold (rounds of 2026-12-10 and 11)
 
 Measured on Sonnet subagents asked a question about a crate they had not seen, with and
-without fxmap ("turns" are model calls; "context" is the sum of the context of every turn,
+without fnreach ("turns" are model calls; "context" is the sum of the context of every turn,
 which is what a run costs, since each turn re-reads everything before it).
 
 The cost model that came out of it: an agent starts at about 60k tokens of context, so one
 more turn costs about as much as 16 KB of new tool output. A short answer that makes the
 agent ask again is dearer than a long one that does not. What the plain-tools agent does is
-one `grep` for API names and two or three `sed` reads; fxmap has to replace those in one call.
+one `grep` for API names and two or three `sed` reads; fnreach has to replace those in one call.
 
-| question | plain | fxmap, before | fxmap, after |
+| question | plain | fnreach, before | fnreach, after |
 |---|---|---|---|
 | `ignore`: what a default walk reads and can do | 5 turns, 285k | 6 turns, 357k | 5 turns, 288k |
 | `tar`: every kind of write `unpack` can do | 6 turns, 346k | 5 turns, 275k | 5 turns, 274k |
 | cargo: writes, network and processes of `output_metadata` | 9 turns, 517k | | 5 turns, 293k |
 
-On the small crates fxmap is level with reading. On cargo, three runs per arm (2026-12-11):
+On the small crates fnreach is level with reading. On cargo, three runs per arm (2026-12-11):
 
 | cargo question, Sonnet | run 1 | run 2 | run 3 | mean |
 |---|---|---|---|---|
 | plain tools | 9 turns, 517k | 8 turns, 446k | 8 turns, 457k | 473k |
-| fxmap, three earlier builds (one run each) | 5 turns, 293k | 9 turns, 571k | 6 turns, 391k | 418k |
-| fxmap, build `e4a59ac` | 5 turns, 292k | 5 turns, 291k | 4 turns, 233k | 272k |
+| fnreach, three earlier builds (one run each) | 5 turns, 293k | 9 turns, 571k | 6 turns, 391k | 418k |
+| fnreach, build `e4a59ac` | 5 turns, 292k | 5 turns, 291k | 4 turns, 233k | 272k |
 
-The last row is 42% under plain, and each of its runs made a single fxmap call. What got it
+The last row is 42% under plain, and each of its runs made a single fnreach call. What got it
 there, each from an agent's note on the run before: one `--effect` for several effects
 (`fs.write,net,process`: all three chains in one answer); the function's own calls listed
 with the condition each is under and the effects it brings, which answers "what does this
@@ -268,7 +268,7 @@ place, not a temporary file removed deep in a dependency (the 9-turn run read th
 for that); and places reached only through a call that can run one of several functions
 marked "maybe" and listed last.
 
-Still asked for in those three runs: the write of `Cargo.lock` itself, which fxmap showed
+Still asked for in those three runs: the write of `Cargo.lock` itself, which fnreach showed
 only as a `create(true)` inside the shared file-opening helper. A place in such a helper
 now names the calls of it (`called at src/ops/lockfile.rs:106`); that is not yet measured.
 Also: "maybe" reads as "maybe a write" when it means "maybe reached"; places in git and TLS
@@ -286,7 +286,7 @@ from an agent's note on what made it read the source anyway:
   names the call of this crate that goes there.
 - `unknown: {net, process, ..}` named no call, so nothing could be ruled out. It now names the
   kinds of call it hinges on, with their sites; one call (`xattr::set`) is often all of it.
-- Dependencies were "unknown" for every effect because of one call fxmap could not follow in
+- Dependencies were "unknown" for every effect because of one call fnreach could not follow in
   a crate under them (a function value, a private trait a macro implements), and that spread
   to every crate above. Such a call is now bounded by the effects that exist in that crate
   and the crates under it: code written there cannot do what nothing there does.
@@ -305,14 +305,14 @@ of one branch (`no_deps`).
 
 - Agents ignore tools they have: in CodeCompass (arXiv 2602.20048) the graph tool was used in
   42% of runs although the prompt said to call it first; the runs that used it scored 99.5%, the
-  others 80%, the same as without the tool. Our arm L (fxmap inside read and grep) and arm T (when
-  to trust fxmap) answer the same problem.
+  others 80%, the same as without the tool. Our arm L (fnreach inside read and grep) and arm T (when
+  to trust fnreach) answer the same problem.
 - Re-reading is the main waste: 64-92% of SWE-bench tasks re-read code already retrieved
   (arXiv 2609.30725). A code-graph tool cut that by over 75% but raised total cost in 4 of 8
-  settings, so judge `fxmap` on total cost and solve rate, not on reads saved.
+  settings, so judge `fnreach` on total cost and solve rate, not on reads saved.
 - Name-matched call graphs (Codebase-Memory, arXiv 2603.27277, tree-sitter) reach ~90% of an
   explorer agent's answer quality at a tenth of the tokens, and are weakest on macros and dynamic
-  dispatch, where `fxmap` is exact through SCIP.
+  dispatch, where `fnreach` is exact through SCIP.
 
 ## Related tools
 
@@ -325,8 +325,8 @@ of one branch (`no_deps`).
 
 ## A fresh crate and everyday tasks (2026-12-11)
 
-fxmap was run on `just` for the first time, and six tasks written beforehand were given to
-Sonnet with and without it ([docs/benchmarks.md](../docs/benchmarks.md)). With fxmap only
+fnreach was run on `just` for the first time, and six tasks written beforehand were given to
+Sonnet with and without it ([docs/benchmarks.md](../docs/benchmarks.md)). With fnreach only
 available, agents ignored it in four tasks and it saved nothing in the other two.
 
 Fixed from that run:
@@ -351,7 +351,7 @@ Still open:
 
 ## Unseen tasks on cargo (2026-12-11)
 
-Three tasks written before fxmap was run on them, with the note for agents, against grep and
+Three tasks written before fnreach was run on them, with the note for agents, against grep and
 read (docs/benchmarks.md, section 3): a third fewer tokens, the answers as good on two tasks and
 worse on the third.
 
@@ -378,7 +378,7 @@ Still open, in order of value:
   returns (`if opt.is_none() { return }`) are the next steps, in that order.
 - Receivers are not followed (`match self { .. }` with `Kind::A.run()`).
 - **Keep the analysed crate between calls.** A call takes 10 to 15 s on cargo, all of it
-  analysis of the crate itself. With six agents at once the fxmap runs took two to four minutes
+  analysis of the crate itself. With six agents at once the fnreach runs took two to four minutes
   against 65 to 85 s for grep. A cache keyed by the sources (or a process that stays up) would
   make the second call instant.
 - `callers` lines are 10% to 25% longer with the conditions. One condition instead of the last

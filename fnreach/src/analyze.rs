@@ -8,7 +8,7 @@ use crate::model::*;
 use crate::scip;
 
 /// Path prefix -> effect. Longest matching prefix wins; matching is per path
-/// segment. Projects extend this with an `[effects]` table in `fxmap.toml`.
+/// segment. Projects extend this with an `[effects]` table in `fnreach.toml`.
 pub(crate) const RULES: &[(&str, &str)] = &[
     ("std::fs::read", "fs.read"),
     ("std::fs::read_to_string", "fs.read"),
@@ -371,7 +371,7 @@ pub(crate) const RULES: &[(&str, &str)] = &[
     ("hyper::StatusCode", ""),
     ("ureq", "net"),
     ("hyper", "net"),
-    // FFI boundaries of common binding crates (fxmap skips `*-sys` crates when it summarizes
+    // FFI boundaries of common binding crates (fnreach skips `*-sys` crates when it summarizes
     // dependencies): the C functions that transfer data.
     ("curl_sys::curl_easy_perform", "net"),
     ("curl_sys::curl_easy_send", "net"),
@@ -523,8 +523,8 @@ const PLAIN_METHODS: &[&str] = &[
     "parent", "display", "default",
 ];
 
-/// In the text of a hole: a call on a private trait whose implementations fxmap cannot see.
-const OWN_TRAIT: &str = "fxmap found no implementation of";
+/// In the text of a hole: a call on a private trait whose implementations fnreach cannot see.
+const OWN_TRAIT: &str = "fnreach found no implementation of";
 
 const PANIC_METHODS: &[&str] = &["unwrap", "expect", "unwrap_err", "expect_err"];
 
@@ -848,7 +848,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         let r = Resolver::new(k);
         let guess = Guess::new(k, &r, &by_type, &by_name, ext);
         if let Some(x) = &exact {
-            if std::env::var_os("FXMAP_EVAL_RESOLUTION").is_some() {
+            if std::env::var_os("FNREACH_EVAL_RESOLUTION").is_some() {
                 eval_resolution(k, x, &guess);
             }
         }
@@ -1054,7 +1054,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                             return Some(gs);
                         }
                         let p = x.ix.path(s)?;
-                        if std::env::var_os("FXMAP_DEBUG_ITER").is_some() {
+                        if std::env::var_os("FNREACH_DEBUG_ITER").is_some() {
                             eprintln!("iter origin {id}:{l} .{m}() -> {p} owner {:?}", x.ix.owner(s));
                         }
                         if !["core::", "std::", "alloc::"].iter().any(|r| p.starts_with(r)) {
@@ -1095,7 +1095,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                     // out for the indexed target, or in a macro) is linked from syntax, as in a
                     // function the index does not cover.
                     // A `for` loop's `into_iter` and `next`: the index has nothing at the `for`.
-                    // On a type fxmap works out, that type's methods; a std iterator or
+                    // On a type fnreach works out, that type's methods; a std iterator or
                     // collection does nothing; on anything else, possibly this crate's
                     // iterators (see `NO_ASSUMES`).
                     if f.implicit.contains(&(*line, *col)) {
@@ -1293,7 +1293,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                         // returned): none of this crate's methods of that name.
                         holes.push(Hole {
                             line: *line,
-                            what: format!("`.{m}()` on a value of a type from outside this crate that fxmap could not name"),
+                            what: format!("`.{m}()` on a value of a type from outside this crate that fnreach could not name"),
                             name: Some(format!("ext:{m}")),
                             fx: BTreeSet::new(),
                             via: vec![],
@@ -1456,7 +1456,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         // In a field that only parameters go into, not the closures written straight into
         // another field of the struct.
         let mut traced: BTreeSet<(usize, usize)> = BTreeSet::new();
-        // Fields that, besides the closures followed, get a value fxmap cannot follow (what
+        // Fields that, besides the closures followed, get a value fnreach cannot follow (what
         // a call returned): the calls of those are not all known.
         let mut also_made: Vec<(usize, String)> = vec![];
         for (targets, line, col) in stored_calls.get(id).into_iter().flatten() {
@@ -1486,7 +1486,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         for (line, fld) in also_made {
             holes.push(Hole {
                 line,
-                what: format!("a call of a function value kept in the field `{fld}`: besides the closures fxmap followed, the field gets a value it could not trace (what another call returned)"),
+                what: format!("a call of a function value kept in the field `{fld}`: besides the closures fnreach followed, the field gets a value it could not trace (what another call returned)"),
                 name: None,
                 fx: BTreeSet::new(),
                 via: vec![],
@@ -1498,7 +1498,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                 Some(by) => given_calls.push((*line, fld.clone(), by)),
                 None => holes.push(Hole {
                     line: *line,
-                    what: format!("a call of a function value taken out of the field `{fld}` (a closure or function pointer) that fxmap could not trace"),
+                    what: format!("a call of a function value taken out of the field `{fld}` (a closure or function pointer) that fnreach could not trace"),
                     name: None,
                     fx: BTreeSet::new(),
                     via: vec![],
@@ -1508,7 +1508,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         for (n, line) in &k.fns[id].value_calls {
             holes.push(Hole {
                 line: *line,
-                what: format!("a call of `{n}`, a function value (a closure or function pointer) that another call returned: fxmap could not trace it"),
+                what: format!("a call of `{n}`, a function value (a closure or function pointer) that another call returned: fnreach could not trace it"),
                 name: None,
                 fx: BTreeSet::new(),
                 via: vec![],
@@ -1522,7 +1522,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                 }
                 holes.push(Hole {
                     line: *line,
-                    what: "a call of a function value kept in a field (a closure or function pointer) that fxmap could not trace".into(),
+                    what: "a call of a function value kept in a field (a closure or function pointer) that fnreach could not trace".into(),
                     name: None,
                     fx: BTreeSet::new(),
                     via: vec![],
@@ -1756,7 +1756,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         }
     }
 
-    // Effects that calls fxmap cannot follow (`Hole`s) might have: whatever some function of
+    // Effects that calls fnreach cannot follow (`Hole`s) might have: whatever some function of
     // the name called can do, or anything when the name is not known.
     let mut all_fx: BTreeSet<String> = exact_rules.iter().chain(&name_rules).map(|(_, e)| e.clone()).filter(|e| !e.is_empty()).collect();
     all_fx.extend(["panic".to_string(), "unsafe".to_string()]);
@@ -1774,9 +1774,9 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
     let scope: Option<BTreeSet<&str>> = ext.get(crate::deps::SCOPE).map(|v| v.iter().map(|(n, _, _)| n.as_str()).collect());
     let in_scope = |p: &str| scope.as_ref().is_none_or(|s| s.contains(p.split("::").next().unwrap_or(p)));
     // What they are shown to do, not what they might do through calls of their own that
-    // fxmap cannot follow: else one unresolved `.get()` in a map makes every `.get()` anywhere
+    // fnreach cannot follow: else one unresolved `.get()` in a map makes every `.get()` anywhere
     // "anything" (see `NO_ASSUMES`).
-    let debug_name = std::env::var("FXMAP_DEBUG_NAME").ok();
+    let debug_name = std::env::var("FNREACH_DEBUG_NAME").ok();
     for (p, fx) in ext.iter().filter(|(p, _)| !p.contains(' ') && is_method(p) && in_scope(p)) {
         if debug_name.as_deref() == Some(last_seg(p)) {
             eprintln!("name_fx {p}: {:?}", fx.iter().map(|(e, _, _)| e.as_str()).collect::<Vec<_>>());
@@ -1798,9 +1798,9 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
             ext_fx.entry(segs[segs.len() - 1].to_string()).or_default().insert(e.clone());
         }
     }
-    // In a dependency, a function value fxmap cannot trace is code of that crate or of the
+    // In a dependency, a function value fnreach cannot trace is code of that crate or of the
     // crates under it (a closure its caller passes counts where it is written): it does at
-    // most what some function there does, or what another call fxmap cannot follow could.
+    // most what some function there does, or what another call fnreach cannot follow could.
     let traced_here = |h: &Hole| h.name.is_none() && (h.what.starts_with("a call of") || h.what.contains(OWN_TRAIT));
     let capped: Option<BTreeSet<String>> = scope.as_ref().map(|_| {
         let mut cap: BTreeSet<String> = ["panic".to_string(), "unsafe".to_string()].into();
@@ -1829,7 +1829,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         for u in unknown.values() {
             cap.extend(u.keys().filter(|e| !e.contains('@')).cloned());
         }
-        if std::env::var("FXMAP_DEBUG_CAP").is_ok() {
+        if std::env::var("FNREACH_DEBUG_CAP").is_ok() {
             let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
             for f in k.fns.values() {
                 for h in f.holes.iter().filter(|h| !traced_here(h) && h.fx.is_empty() && h.name.is_none()) {
@@ -1862,7 +1862,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
             }
         }
     }
-    if std::env::var_os("FXMAP_DEBUG_HOLES").is_some() && scip.is_some() {
+    if std::env::var_os("FNREACH_DEBUG_HOLES").is_some() && scip.is_some() {
         let mut kinds: BTreeMap<String, (usize, usize)> = BTreeMap::new();
         for f in k.fns.values() {
             for h in &f.holes {
@@ -1878,7 +1878,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         for (kind, (n, live)) in &kinds {
             eprintln!("holes: {n:>6} ({live:>6} could do something)  {kind}");
         }
-        if std::env::var_os("FXMAP_DEBUG_HOLES").is_some_and(|v| v == "2") {
+        if std::env::var_os("FNREACH_DEBUG_HOLES").is_some_and(|v| v == "2") {
             for f in k.fns.values() {
                 for h in &f.holes {
                     eprintln!("hole {}:{} {}", f.id, h.line, h.what);
@@ -1954,7 +1954,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         u.retain(|e, _| !f.effects.contains_key(e));
         f.unknown = u;
     }
-    if std::env::var_os("FXMAP_DEBUG_HOLES").is_some() && scip.is_some() {
+    if std::env::var_os("FNREACH_DEBUG_HOLES").is_some() && scip.is_some() {
         for e in ["process", "net", "fs.write", "fs.read", "env"] {
             let named = k.fns.values().filter(|f| f.owner.is_none());
             let (mut yes, mut maybe, mut unk, mut no) = (0, 0, 0, 0);
@@ -2210,7 +2210,7 @@ fn unsummarized(x: &Exact, sym: scip::Sym, ext: &Extern, line: usize) -> Option<
     if let Some(h) = missing(&p, ext, line) {
         return Some(h);
     }
-    Some(Hole { line, what: format!("`{p}`, in `{root}`, which fxmap has no summary of"), name: None, fx: BTreeSet::new(), via: vec![] })
+    Some(Hole { line, what: format!("`{p}`, in `{root}`, which fnreach has no summary of"), name: None, fx: BTreeSet::new(), via: vec![] })
 }
 
 /// A call into a dependency whose source is not on this machine: a hole.
@@ -2642,7 +2642,7 @@ impl<'a> Guess<'a> {
             ext_methods,
             self_ret,
             aliases,
-            on: std::env::var_os("FXMAP_NO_RECV_TYPES").is_none(),
+            on: std::env::var_os("FNREACH_NO_RECV_TYPES").is_none(),
         }
     }
 
@@ -3200,7 +3200,7 @@ impl<'a> Exact<'a> {
     }
 }
 
-/// `FXMAP_EVAL_RESOLUTION=1` with an index: how well method calls are linked without one,
+/// `FNREACH_EVAL_RESOLUTION=1` with an index: how well method calls are linked without one,
 /// against the index, by name only and with receiver types. Printed to stderr.
 fn eval_resolution(k: &Crate, x: &Exact, g: &Guess) {
     #[derive(Default)]
@@ -3227,7 +3227,7 @@ fn eval_resolution(k: &Crate, x: &Exact, g: &Guess) {
                 c.extra += got.difference(&truth).count();
                 if !truth.is_subset(&got) {
                     c.missed += 1;
-                    if typed && std::env::var_os("FXMAP_EVAL_MISSES").is_some() {
+                    if typed && std::env::var_os("FNREACH_EVAL_MISSES").is_some() {
                         let had = g.method_targets(f, m, *line, *col, *on_self, false).0;
                         if truth.iter().all(|t| had.contains(t)) {
                             misses.push(format!("{}:{line} .{m}() {:?} -> {:?}", k.rel(&f.file), f.recv_rtys.get(&(*line, *col)), truth));
@@ -3252,7 +3252,7 @@ fn eval_resolution(k: &Crate, x: &Exact, g: &Guess) {
     for m in &misses {
         eprintln!("  newly missed: {m}");
     }
-    if std::env::var_os("FXMAP_EVAL_WRONG").is_some() {
+    if std::env::var_os("FNREACH_EVAL_WRONG").is_some() {
         let mut by: BTreeMap<(String, String), usize> = BTreeMap::new();
         for (id, &file) in &x.covered {
             let f = &k.fns[id];
@@ -3271,7 +3271,7 @@ fn eval_resolution(k: &Crate, x: &Exact, g: &Guess) {
                             Ty::ExtAny(_) => "outside, any",
                         })),
                     };
-                    if std::env::var("FXMAP_EVAL_SHOW").is_ok_and(|v| &v == m) && (kind == "None" || kind == "no receiver type") {
+                    if std::env::var("FNREACH_EVAL_SHOW").is_ok_and(|v| &v == m) && (kind == "None" || kind == "no receiver type") {
                         eprintln!("  show: {}:{line} {:?}", k.rel(&f.file), f.recv_rtys.get(&(*line, *col)));
                     }
                     *by.entry((m.clone(), kind)).or_default() += n;
@@ -3550,7 +3550,7 @@ mod tests {
     /// what the type is, and to every crate method of that name only when it does not.
     #[test]
     fn features_leave_out_disabled_code() {
-        let dir = std::env::temp_dir().join(format!("fxmap-test-features-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fnreach-test-features-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("Cargo.toml"), "[package]
 name = \"demo\"
@@ -3606,7 +3606,7 @@ impl S {
 
     #[test]
     fn stored_closures_are_followed() {
-        let dir = std::env::temp_dir().join(format!("fxmap-test-closures-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fnreach-test-closures-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("Cargo.toml"), "[package]
 name = \"demo\"
@@ -3709,7 +3709,7 @@ pub fn one_arg(c: &Conn) { c.execute(1); }
 
     #[test]
     fn receiver_types_pick_the_method() {
-        let dir = std::env::temp_dir().join(format!("fxmap-test-recv-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fnreach-test-recv-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n").unwrap();
         std::fs::write(
@@ -3800,7 +3800,7 @@ pub fn dep_alias(l: &dep::Lints) { if let Some(t) = l.get("rust") { if let Some(
 
     #[test]
     fn chains_say_conditions_name_links_and_stored_closures() {
-        let dir = std::env::temp_dir().join(format!("fxmap-test-chains-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fnreach-test-chains-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n").unwrap();
         std::fs::write(
@@ -3857,7 +3857,7 @@ impl Hooks { pub fn finish(&mut self) { self.done = Some(Box::new(|| { std::fs::
 
     #[test]
     fn statics_fn_pointers_and_unknown_answers() {
-        let dir = std::env::temp_dir().join(format!("fxmap-test-unknown-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fnreach-test-unknown-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"u\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
         std::fs::write(
@@ -3903,7 +3903,7 @@ pub fn pure() -> u8 { 1 }
 
     #[test]
     fn paths_for_loops_and_the_best_chain() {
-        let dir = std::env::temp_dir().join(format!("fxmap-test-best-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fnreach-test-best-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"b\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
         std::fs::write(

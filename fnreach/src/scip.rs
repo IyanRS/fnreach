@@ -1,10 +1,10 @@
 //! Reads a SCIP index (made by `rust-analyzer scip`) so call sites resolve
 //! exactly: rust-analyzer's name resolution and type inference say which
-//! function a path or method call refers to. Without an index, `fxmap` resolves
+//! function a path or method call refers to. Without an index, `fnreach` resolves
 //! paths syntactically and links method calls to every crate method with that
 //! name.
 //!
-//! Only the parts of the SCIP protobuf schema that `fxmap` needs are decoded:
+//! Only the parts of the SCIP protobuf schema that `fnreach` needs are decoded:
 //! documents, their occurrences, and symbol relationships.
 
 use std::collections::{BTreeMap, HashMap};
@@ -181,7 +181,7 @@ impl Index {
         Ok(())
     }
 
-    /// The index of the document for a file `fxmap` knows by its path relative
+    /// The index of the document for a file `fnreach` knows by its path relative
     /// to the crate root. The index may have been made from a workspace root,
     /// so a document whose path ends in `/<rel>` matches too.
     /// Look lines up through `git diff -U0` hunks, from the version the index was made of to

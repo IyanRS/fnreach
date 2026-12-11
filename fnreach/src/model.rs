@@ -46,7 +46,7 @@ pub enum Hop {
     Impl(usize),
 }
 
-/// A call fxmap cannot follow: the reason an effect it does not find is "unknown", not "no".
+/// A call fnreach cannot follow: the reason an effect it does not find is "unknown", not "no".
 #[derive(Debug, Clone)]
 pub struct Hole {
     pub line: usize,
@@ -331,7 +331,7 @@ pub struct Func {
     /// The initializer of a `static` (a `LazyLock`, a `thread_local!`): it runs when the
     /// static is first used.
     pub is_static: bool,
-    /// Calls in this body that fxmap cannot follow.
+    /// Calls in this body that fnreach cannot follow.
     pub holes: Vec<Hole>,
     // derived
     pub callees: BTreeMap<String, usize>,
@@ -352,7 +352,7 @@ pub struct Func {
     pub ext_sites: Vec<ExtSite>,
     /// Every call into another crate, with or without an effect: path, line (for `callers`).
     pub ext_calls: Vec<(String, usize)>,
-    /// Effects that no call chain was found for, but that a call fxmap cannot follow (a
+    /// Effects that no call chain was found for, but that a call fnreach cannot follow (a
     /// `Hole`, here or in something this calls) could have: the reason leads to that call.
     /// Never holds an effect of `effects`. An effect in neither is ruled out.
     pub unknown: EffectMap,
@@ -366,7 +366,7 @@ pub struct Crate {
     pub fns: BTreeMap<String, Func>,
     /// Things skipped while loading (missing files, parse errors).
     pub warnings: Vec<String>,
-    /// Files fxmap did not read because a module is declared once per platform
+    /// Files fnreach did not read because a module is declared once per platform
     /// (`#[cfg(unix)] #[path = "unix.rs"] mod imp;` and the same for windows) and it reads
     /// the first: (module, the file not read).
     pub unread: Vec<(String, String)>,

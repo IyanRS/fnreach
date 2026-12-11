@@ -1,0 +1,19 @@
+[package]
+name = "fnreach"
+version = "0.1.0"
+edition = "2021"
+description = "Static reachability for Rust: what each function can do through everything it calls (files, network, processes, ...), by which chain of calls, and who calls it. For reviews, CI and coding agents."
+license = "MIT OR Apache-2.0"
+readme = "../README.md"
+keywords = ["static-analysis", "call-graph", "effects", "audit", "agents"]
+categories = ["development-tools", "command-line-utilities"]
+repository = "https://github.com/IyanRS/fnreach"
+
+[dependencies]
+syn = { version = "2", features = ["full", "visit", "visit-mut", "extra-traits"] }
+quote = "1"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+prettyplease = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"

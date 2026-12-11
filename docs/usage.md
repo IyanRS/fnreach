@@ -1,10 +1,10 @@
-# Using fxmap
+# Using fnreach
 
 On the small demo crate in this repository:
 
 ```powershell
 cargo build --release
-$fx = ".\target\release\fxmap.exe"
+$fx = ".\target\release\fnreach.exe"
 & $fx --root demo/notes show crate::cli::run                 # effects with their chains, callers with call sites, sibling fns
 & $fx --root demo/notes show crate::cli::run --effect fs.write   # yes/no, one whole call chain, then every call that leads to it
 & $fx --root demo/notes callers storage::append              # who calls it, then every transitive caller
@@ -15,15 +15,15 @@ $fx = ".\target\release\fxmap.exe"
 & $fx --root demo/notes tree --depth 1                       # modules with their effects
 ```
 
-Run `fxmap` with no arguments for every command.
+Run `fnreach` with no arguments for every command.
 
-**What a change does.** `fxmap changes [REV]` compares the working tree with git revision REV
+**What a change does.** `fnreach changes [REV]` compares the working tree with git revision REV
 (default `HEAD`) and reports each effect a function gained, lost, or that became certain or
 uncertain. Each change is reported once, at the function where it enters (the one that makes
 the new call), with the callers that inherit it:
 
 ```text
-fxmap changes since HEAD: 1 file changed; 2 functions edited, 1 added, 0 removed.
+fnreach changes since HEAD: 1 file changed; 2 functions edited, 1 added, 0 removed.
 
 + fs.write  gained at crate::store::helper  (edited)
     now: std::fs::write at src/store.rs:2
@@ -56,15 +56,15 @@ rust-analyzer scip path\to\crate --output crate.scip
 ```
 
 Make the index from a checkout you trust: rust-analyzer runs the crate's build scripts and proc
-macros. fxmap warns when source files are newer than the index. If you edit files after making
-it, pass `--scip-rev REV`, the git revision it was made at: fxmap then looks each line up where
+macros. fnreach warns when source files are newer than the index. If you edit files after making
+it, pass `--scip-rev REV`, the git revision it was made at: fnreach then looks each line up where
 it was at REV (through `git diff`), and resolves changed lines by name. Without it, the index's
 positions in an edited file are off after the first edit, and calls there link to the wrong
 functions. `changes REV` assumes the index is of REV.
 
-**Dependencies.** fxmap reads the crate's `Cargo.lock` and summarizes each registry dependency
+**Dependencies.** fnreach reads the crate's `Cargo.lock` and summarizes each registry dependency
 from cargo's source cache (`~/.cargo/registry/src`), bottom-up. The summaries are cached per
-crate version (`%LOCALAPPDATA%\fxmap\deps` or `~/.cache/fxmap/deps`). The first run on cargo (364 registry crates) took 10 minutes on a busy laptop; later runs load them in about 2 s. Binding
+crate version (`%LOCALAPPDATA%\fnreach\deps` or `~/.cache/fnreach/deps`). The first run on cargo (364 registry crates) took 10 minutes on a busy laptop; later runs load them in about 2 s. Binding
 crates (`*-sys`) are not read; built-in rules mark the C functions that move data (curl,
 libgit2). Path dependencies (the workspace's own crates, such as `cargo-util`) are cached too,
 keyed by their sources, features, the index file and what they depend on, so an edit to one
@@ -79,7 +79,7 @@ when they nest: `load_global_rustc (under `if ws.resolve_honors_rust_version()` 
 a line with calls under different conditions names none. `--effect` lists, after the chain,
 every call in the function that leads to the effect, each with its own chain: certain ones
 first, then those under no condition, then shorter ones; `show` counts them (`+3 other calls
-lead to it`). A method call on a value whose type fxmap cannot tell is linked to the crate's
+lead to it`). A method call on a value whose type fnreach cannot tell is linked to the crate's
 methods of that name; such a link says `linked by name only`, and effects through it are only
 possible (`?`).
 
@@ -89,12 +89,12 @@ two `cfg` variants of a module the enabled one is kept. The features come from `
 --offline --locked --all-features` (all of the workspace's own features on, so none of them can
 turn on code left out), cached until `Cargo.lock` or a workspace manifest changes. Other `cfg`
 predicates (`unix`, `windows`, `debug_assertions`) are not decided: both sides are kept. If cargo
-cannot read the workspace (a toolchain too old for its edition: set `RUSTUP_TOOLCHAIN`), fxmap
+cannot read the workspace (a toolchain too old for its edition: set `RUSTUP_TOOLCHAIN`), fnreach
 warns and reads all code. On cargo this changes the effects of 46 of 3009 functions: a false
 `stderr` from `toml`'s debug tracing is gone, and `jiff`'s time zone code is now its real module
 instead of the disabled stub declared first.
 
-Add your own rules in `fxmap.toml`:
+Add your own rules in `fnreach.toml`:
 
 ```toml
 [effects]   # path prefix = effect; the longest prefix wins
@@ -103,29 +103,29 @@ Add your own rules in `fxmap.toml`:
 ```
 
 Switches:
-- `FXMAP_NO_REGISTRY=1` turns the dependency summaries off.
-- `FXMAP_NO_FEATURES=1` reads dependencies' code behind every feature.
-- `FXMAP_CACHE_DIR` moves their cache.
-- `FXMAP_TIMING=1` prints how long each stage takes (parsing, index, each dependency, analysis).
-- `FXMAP_NO_EFFECTS=1` gives a call graph without effects (the benchmark's baseline).
+- `FNREACH_NO_REGISTRY=1` turns the dependency summaries off.
+- `FNREACH_NO_FEATURES=1` reads dependencies' code behind every feature.
+- `FNREACH_CACHE_DIR` moves their cache.
+- `FNREACH_TIMING=1` prints how long each stage takes (parsing, index, each dependency, analysis).
+- `FNREACH_NO_EFFECTS=1` gives a call graph without effects (the benchmark's baseline).
 
-**With Claude Code.** [fxmap/hooks/claude_read.py](../fxmap/hooks/claude_read.py) is a PostToolUse
+**With Claude Code.** [fnreach/hooks/claude_read.py](../fnreach/hooks/claude_read.py) is a PostToolUse
 hook that works like the benchmark's read notes. After Claude reads lines of a Rust file, it adds
-what fxmap knows about the functions in them: what each can do, and its callers and callees.
+what fnreach knows about the functions in them: what each can do, and its callers and callees.
 Each function is shown once per session. Install instructions are at the top of the file.
 
 ## Also in here: specs, contracts and review state
 
-fxmap started as a "level of detail" tree of a crate (that was its first name, `lod`). It had
+fnreach started as a "level of detail" tree of a crate (its first name was `lod`, then `fxmap`). It had
 deterministic summaries that propagate upward only while they change, and a top-down spec in
-`fxmap.toml` that code is checked against:
+`fnreach.toml` that code is checked against:
 - `intent` and allowed `effects` per module;
-- `fxmap check` reports a module that does more than its spec allows, with the chain that
+- `fnreach check` reports a module that does more than its spec allows, with the chain that
   breaks it (`--sarif` for code scanning, at the call that brings the effect in);
-- `fxmap scaffold` turns a spec into compiling stubs;
+- `fnreach scaffold` turns a spec into compiling stubs;
 - children are marked stale when their parent's spec changes, until reviewed.
 
-[demo/notes](../demo/notes) is a small CLI built that way. `fxmap replay` measured the summaries over
+[demo/notes](../demo/notes) is a small CLI built that way. `fnreach replay` measured the summaries over
 all of `just`'s history ([experiments/history/REPORT.md](../experiments/history/REPORT.md)):
 - 50% of commits changed no summary;
 - keeping the coarse view current cost about 155k tokens, against 1.9M for reading every diff.

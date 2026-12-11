@@ -1,4 +1,4 @@
-# How fxmap works
+# How fnreach works
 
 | Piece | Where | Notes |
 |---|---|---|
@@ -8,7 +8,7 @@
 | Exact resolution | `scip.rs` | rust-analyzer's index: calls, trait implementations, declared types of receivers |
 | Dependencies | `deps.rs` | Workspace path crates are analysed with the same index; registry crates are summarized from source and cached |
 | Possible effects | `analyze.rs`, `render.rs` | An effect is `?` when every chain to it goes through a call with several possible targets, a method linked by name only, or a `Drop` |
-| Unknown effects | `analyze.rs`, `render.rs` | Calls fxmap cannot follow, and what each could do; an effect they leave open is neither yes nor no |
+| Unknown effects | `analyze.rs`, `render.rs` | Calls fnreach cannot follow, and what each could do; an effect they leave open is neither yes nor no |
 | Graph queries | `query.rs` | `callers` and `path` over the same call edges |
 | Output for agents | `render.rs` | Effects with a short chain (first call, where it happens), `--effect` for the whole chain with every call site and condition, and every other call that leads to the effect |
 
@@ -35,8 +35,8 @@ Std builders keep their type through a chain (`OpenOptions::new().read(true)`, `
 `DirBuilder`), so a file opened with `OpenOptions` is `fs.write` only where a write mode
 (`write`, `append`, `create`, `create_new`, `truncate`) is set on it, and `fs.read` otherwise.
 
-On cargo's main crate, against rust-analyzer's index as truth (`FXMAP_EVAL_RESOLUTION=1` with
-`--scip`; `FXMAP_NO_RECV_TYPES=1` turns typing off):
+On cargo's main crate, against rust-analyzer's index as truth (`FNREACH_EVAL_RESOLUTION=1` with
+`--scip`; `FNREACH_NO_RECV_TYPES=1` turns typing off):
 
 | Calls to crate methods (7229) | Same targets as the index | Not linked though the index links them | Extra targets |
 |---|---|---|---|
@@ -55,7 +55,7 @@ possible effects. Methods of std's pure traits (`to_string`, `clone`, `eq`, ...)
 up by the receiver's path.
 
 On the 71 cargo question items (`experiments/benchmark/tasks/q*-cargo-*`: "can this function
-use the network / run a process / write files?"), without an index, fxmap's answer is wrong or
+use the network / run a process / write files?"), without an index, fnreach's answer is wrong or
 uncertain for 43 items by name (35 of them uncertain) and for 25 with receiver types (21
 uncertain); with the index, for 10 (8 uncertain).
 
@@ -87,10 +87,10 @@ keeps the closure's effects; under `--effect` such a call is listed as `maybe`.
 A `static` (also in `lazy_static!` and `thread_local!`) is a function of its own: its
 initializer. A use of the static is a call of it, so `LazyLock::new(|| ..)` and friends are
 linked where the static is used. Cargo's `list_files` reaches gix-path's `GIT_CONFIG_PATHS`,
-whose initializer runs `git`. fxmap used to answer "no `process`"; now it answers `process?`.
+whose initializer runs `git`. fnreach used to answer "no `process`"; now it answers `process?`.
 
 rust-analyzer does not link a call of a trait method from another crate (`hasher.write`,
-`f.write_all(..)`, `x.hash(state)`) to the crate's own impls of that trait. fxmap does: to the
+`f.write_all(..)`, `x.hash(state)`) to the crate's own impls of that trait. fnreach does: to the
 impls of the receiver's declared type when it is known, and otherwise to all of them as possible
 targets. `write_all` on cargo's `FileLock` now reaches `FileLock::write`, and
 `Fingerprint::hash` has callers. A function named as a field's value in a struct literal
@@ -101,8 +101,8 @@ A trait method on a value whose type is not known, such as `.next()` or a `for` 
 variable, may run any of the crate's impls. These links are kept, since a "no" depends on
 them, but `show` lists them apart (`may call:`), and `callers` sums them up in one line when
 there are more than 5 (`--full` lists them). When the value comes from a std collection
-(`for x in v.iter()`, through `map`, `filter` and the like), fxmap links nothing. When it comes
-from one of the crate's functions (`ws.members()`), fxmap links only the impls of the types
+(`for x in v.iter()`, through `map`, `filter` and the like), fnreach links nothing. When it comes
+from one of the crate's functions (`ws.members()`), fnreach links only the impls of the types
 that function names.
 
 ## Arguments written out at the call
@@ -155,7 +155,7 @@ What keeps it from ruling out too much:
   shortest way there: a chain under an unusual flag does not hide the common one.
 - **possible** (`E?`): a chain exists, but it goes through a call that can run one of several
   functions, a method linked by name only, or a `Drop`.
-- **unknown**: no chain fxmap can follow does `E`, but it reaches calls it cannot follow
+- **unknown**: no chain fnreach can follow does `E`, but it reaches calls it cannot follow
   (*holes*) that could. Each one is listed with its site.
 - **no**: no chain does `E`, and no reachable hole could. For a function that takes a closure
   or function argument, the answer says that what the argument does belongs to each caller.
@@ -165,7 +165,7 @@ A hole is one of:
 - a method call whose receiver's type is not known (without an index, in dependencies);
 - a call into a crate with no summary (not std, not a binding crate such as `*-sys`, `libc` or
   `windows*`);
-- a call of a function value kept in a field when fxmap found nothing that puts one there;
+- a call of a function value kept in a field when fnreach found nothing that puts one there;
 - `Read`/`Write` methods on a reader or writer whose type is not known (it could be a file,
   a socket or a standard stream).
 
@@ -173,7 +173,7 @@ What a hole could do is narrowed when that can be proven. A method call by name 
 what methods of that name in the crate or its dependencies are shown to do (not what they might
 do through holes of their own: else one unresolved `.get()` would make every `.get()` a hole for
 everything). A reader or writer can only read or write files, sockets or the standard streams.
-With an index, fxmap looks for what a writer is: the declared type of the value, or what the
+With an index, fnreach looks for what a writer is: the declared type of the value, or what the
 method it comes from returns (cargo's `Shell::err()` returns `self.output.stderr()`). A
 `Box<dyn Write>` that a function takes as a parameter (`Shell::from_write`) is a hole only where
 that function is called. A hole with nothing to narrow it could do anything.
@@ -185,12 +185,12 @@ to the crate's own iterators (a possible effect), not made a hole.
 `show` and `path` also take a dependency's function (`show walkdir::IntoIter::next --effect
 fs.read`, `path package gix::discover`). `show` gives what its summary says; `path` finds the
 shortest chain to a call of it that has an effect, and the chain inside the dependency. When it
-finds none, it says the chain is not recorded: inside a dependency fxmap keeps only the chains to
+finds none, it says the chain is not recorded: inside a dependency fnreach keeps only the chains to
 where effects happen, so that is not a proof that there is none.
 
 A dependency's summary keeps up to 8 distinct places per effect (the std or library calls, with
 their sites), so the list of distinct places reaches inside dependencies: for `cargo package`,
-gix-path's `git` calls, not only the one chain fxmap picked. `process` means starting, ending or
+gix-path's `git` calls, not only the one chain fnreach picked. `process` means starting, ending or
 waiting on a process: reading this process's id, or building the `Stdio` a `Command` takes, is
 not `process`. A dependency's summary carries its unknown effects
 (`?net` with the chain to the hole), so they cross crates.
@@ -200,11 +200,11 @@ not `process`. A dependency's summary carries its unknown effects
 A "no" is a proof under these assumptions, which the answer states:
 
 - std, FFI and `*-sys` functions do only what the effect rules say;
-- macros and derives do nothing beyond the arguments fxmap parses;
+- macros and derives do nothing beyond the arguments fnreach parses;
 - calls that std or a library makes back into the crate's trait impls are not followed. These
   are `Display` in `format!`, `Ord` in a sort, and a library's generic code calling its caller's
   impls;
-- a call fxmap cannot resolve to one function does at most what the methods of that name are
+- a call fnreach cannot resolve to one function does at most what the methods of that name are
   shown to do;
 - a `for` loop over a value of unknown type walks a std collection or one of the crate's
   iterators.
@@ -227,7 +227,7 @@ method or status code is not `net`.
 
 Before, every function in the `unknown` column was answered "no". Most unknown answers now come
 from dependencies, which have no index: their method calls on values of unknown type, and
-closures they keep in fields. `FXMAP_DEBUG_HOLES=1` prints these counts, with the holes that
+closures they keep in fields. `FNREACH_DEBUG_HOLES=1` prints these counts, with the holes that
 most answers end at.
 
 ## Limits
@@ -241,6 +241,6 @@ most answers end at.
   method calls whose receiver's type is not written down are matched by name, and the graph
   has false edges (marked `linked by name only`; their effects are possible ones).
 - Dependencies have no index, so calls between crates resolve by name and path.
-- Effects are a fixed vocabulary of rules (`analyze.rs` and `fxmap.toml`). A function the rules
+- Effects are a fixed vocabulary of rules (`analyze.rs` and `fnreach.toml`). A function the rules
   do not know about has no effect.
 - The whole crate is recomputed on every run. That takes 2-3 s on cargo.

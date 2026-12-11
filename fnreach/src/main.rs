@@ -1,9 +1,9 @@
-//! `fxmap`: what each function of a Rust crate can do through any chain of calls
+//! `fnreach`: what each function of a Rust crate can do through any chain of calls
 //! (its effects: fs, net, process, env, ...), with the call chain as evidence.
 //!
 //! Bottom-up, every node's summary (interface, effects, errors) is derived
 //! deterministically from code, and a change only propagates upward while the
-//! summary keeps changing. Top-down, `fxmap.toml` declares what each node is for
+//! summary keeps changing. Top-down, `fnreach.toml` declares what each node is for
 //! and may do; code is checked against it, and when a node's spec changes its
 //! children are marked stale until reviewed.
 
@@ -29,9 +29,9 @@ use std::process::ExitCode;
 use check::Severity;
 
 const HELP: &str = "\
-fxmap: effect maps of a Rust crate (what each function can do through any chain of calls)
+fnreach: effect maps of a Rust crate (what each function can do through any chain of calls)
 
-usage: fxmap [--root DIR] [--scip FILE] <command> [args]
+usage: fnreach [--root DIR] [--scip FILE] <command> [args]
 
 commands:
   tree [--from MOD] [--depth N] [--all] [--json]
@@ -60,10 +60,10 @@ commands:
                      --sarif: gains as SARIF 2.1.0 results (--fail-on ones as errors)
   diff               which summaries changed since the last snapshot, and where
                      propagation stopped
-  snapshot           accept current facts into fxmap.lock.json
+  snapshot           accept current facts into fnreach.lock.json
   ack NODE.. [-r]    mark nodes reviewed against their parent's current spec
                      (-r: the whole subtree)
-  scaffold           create modules/items declared in fxmap.toml as todo!() stubs
+  scaffold           create modules/items declared in fnreach.toml as todo!() stubs
   replay --repo DIR [--crate SUBDIR] [--limit N] [--out FILE.csv]
                      re-derive the tree at every first-parent commit of a git
                      repo and measure how summaries change (no LLM involved)
@@ -75,7 +75,7 @@ calls of it that lead to an effect.
 --assume NAME=true|false (anywhere, repeatable): read this crate's `if`s on a variable,
 field or argument-less method named NAME as having that value (`--assume dry_run=true`;
 `--assume spec.is_empty=true` for `opts.spec.is_empty()` but not other `is_empty()`s).
-DIR is the crate root (with Cargo.toml, src/ and fxmap.toml); default: current dir.
+DIR is the crate root (with Cargo.toml, src/ and fnreach.toml); default: current dir.
 FILE is a SCIP index of the crate (`rust-analyzer scip DIR`). With it, calls are
 resolved by rust-analyzer instead of by name, so effects and callers are exact
 for the code the index covers (the target it was made for).
@@ -99,7 +99,7 @@ fn real_main() -> ExitCode {
     match run() {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("fxmap: {e}");
+            eprintln!("fnreach: {e}");
             ExitCode::from(2)
         }
     }
@@ -182,8 +182,8 @@ fn run() -> Result<ExitCode, String> {
     }
 
     let t0 = std::time::Instant::now();
-    let timing = std::env::var_os("FXMAP_TIMING").is_some();
-    let lap = |what: &str| if timing { eprintln!("fxmap: timing: {what} at {:.2}s", t0.elapsed().as_secs_f64()) };
+    let timing = std::env::var_os("FNREACH_TIMING").is_some();
+    let lap = |what: &str| if timing { eprintln!("fnreach: timing: {what} at {:.2}s", t0.elapsed().as_secs_f64()) };
     *parse::ASSUME.lock().unwrap() = assume.clone();
     let k = parse::load_crate(&root);
     parse::ASSUME.lock().unwrap().clear();
@@ -194,7 +194,7 @@ fn run() -> Result<ExitCode, String> {
             return Err(format!("--assume {}: no `if` of this crate tests that name (a variable, field or argument-less method)", what.join(", ")));
         }
         eprintln!(
-            "fxmap: assuming {} in this crate's code: {} `if`s decided, the branches they rule out are left out (dependencies are read as they are)",
+            "fnreach: assuming {} in this crate's code: {} `if`s decided, the branches they rule out are left out (dependencies are read as they are)",
             what.join(", "),
             parse::SKIPPED.load(std::sync::atomic::Ordering::Relaxed)
         );
@@ -212,7 +212,7 @@ fn run() -> Result<ExitCode, String> {
         match changes::hunks(&root, rev, None) {
             Ok(h) => ix.set_line_map(&h),
             // `changes` cannot work without git; elsewhere the index is used as it is.
-            Err(e) if base.is_none() => eprintln!("fxmap: warning: --scip-rev {rev}: {e}; the index is used without it"),
+            Err(e) if base.is_none() => eprintln!("fnreach: warning: --scip-rev {rev}: {e}; the index is used without it"),
             Err(e) => return Err(e),
         }
     } else if let Some(p) = &scip_path {
@@ -222,7 +222,7 @@ fn run() -> Result<ExitCode, String> {
             matches!((m, made), (Some(m), Some(made)) if m > made)
         }).count();
         if newer > 0 {
-            eprintln!("fxmap: warning: {newer} source files changed after {} was made; it may be stale", p.display());
+            eprintln!("fnreach: warning: {newer} source files changed after {} was made; it may be stale", p.display());
         }
     }
     lap("index checked");
@@ -231,11 +231,11 @@ fn run() -> Result<ExitCode, String> {
     analyze::analyze(&mut k, &spec.effect_rules, index.as_ref(), &ext);
     lap("analysed");
     for w in k.warnings.iter().filter(|w| w.starts_with("scip:") || w.starts_with("deps:")) {
-        eprintln!("fxmap: warning: {w}");
+        eprintln!("fnreach: warning: {w}");
     }
     if let Some(base) = &base {
         if render::no_effects() {
-            return Err("this fxmap does not compute effects (FXMAP_NO_EFFECTS), so it cannot compare them".into());
+            return Err("this fnreach does not compute effects (FNREACH_NO_EFFECTS), so it cannot compare them".into());
         }
         let (dir, old_root) = changes::export(&root, base)?;
         let result = (|| {
@@ -248,7 +248,7 @@ fn run() -> Result<ExitCode, String> {
             // a change).
             let old_ext = deps::load(&old_root, &old_root, &root, &spec.effect_rules, index.as_ref(), &mut old.warnings);
             analyze::analyze(&mut old, &spec.effect_rules, index.as_ref(), &old_ext);
-            let note = (std::env::var_os("FXMAP_NO_REGISTRY").is_none() && !ext.is_empty()).then(|| {
+            let note = (std::env::var_os("FNREACH_NO_REGISTRY").is_none() && !ext.is_empty()).then(|| {
                 "registry dependencies' effects are those of the current Cargo.lock on both sides".to_string()
             });
             let mut r = changes::compare(&old, &k, base, changes::changed_files(&root, base)?, note);
@@ -390,7 +390,7 @@ fn run() -> Result<ExitCode, String> {
         }
         "check" => {
             if lock.is_none() {
-                println!("note: no {} yet, so review state is not checked (run `fxmap snapshot`)", lock::LOCK_FILE);
+                println!("note: no {} yet, so review state is not checked (run `fnreach snapshot`)", lock::LOCK_FILE);
             }
             for i in &issues {
                 let sev = match i.severity {
@@ -411,7 +411,7 @@ fn run() -> Result<ExitCode, String> {
             }
         }
         "diff" => {
-            let lock = lock.ok_or_else(|| format!("no {} yet; run `fxmap snapshot` first", lock::LOCK_FILE))?;
+            let lock = lock.ok_or_else(|| format!("no {} yet; run `fnreach snapshot` first", lock::LOCK_FILE))?;
             print!("{}", lock::diff(&k, &lock));
         }
         "snapshot" => {

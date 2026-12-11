@@ -52,7 +52,7 @@ pub fn check(k: &Crate, spec: &Spec, lock: Option<&Lock>) -> Vec<Issue> {
             .collect();
 
         let Some(m) = k.modules.get(path) else {
-            out.push(issue(path, Error, "missing", "module declared in spec does not exist (try `fxmap scaffold`)".into()));
+            out.push(issue(path, Error, "missing", "module declared in spec does not exist (try `fnreach scaffold`)".into()));
             continue;
         };
 
@@ -125,7 +125,7 @@ pub fn check(k: &Crate, spec: &Spec, lock: Option<&Lock>) -> Vec<Issue> {
                 // existing children.
                 let compatible = changes.iter().all(|c| c.starts_with("interface: +") || c.starts_with("effects: +"));
                 if !compatible {
-                    let mut i = issue(&id, Warning, "stale", format!("spec of {parent} changed since this node was reviewed (`fxmap ack {id}`)"));
+                    let mut i = issue(&id, Warning, "stale", format!("spec of {parent} changed since this node was reviewed (`fnreach ack {id}`)"));
                     i.detail = changes;
                     out.push(i);
                 }
@@ -250,7 +250,7 @@ pub fn witness_steps(k: &Crate, node: &str, effect: &str) -> Vec<(String, Option
 }
 
 /// Like `witness_steps`, for an effect that is unknown (see `Func::unknown`): the chain to the
-/// call fxmap could not follow.
+/// call fnreach could not follow.
 pub fn unknown_steps(k: &Crate, node: &str, effect: &str) -> Vec<(String, Option<String>)> {
     steps_in(k, node, effect, true)
 }

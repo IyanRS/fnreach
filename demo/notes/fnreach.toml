@@ -3,7 +3,7 @@
 # Per node:  intent    = what it is for (prose, for readers and reviewers)
 #            effects   = what it may do, transitively ([] = pure; "fs" covers fs.read/fs.write)
 #            interface = what it offers; `fn Type::method(...)` declares a method
-#            uses      = imports for `fxmap scaffold` (not part of the contract)
+#            uses      = imports for `fnreach scaffold` (not part of the contract)
 
 [node.crate]
 intent = "Command-line note keeper: add, list and search short tagged notes kept in a local file."

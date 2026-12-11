@@ -1,4 +1,4 @@
-//! The top-down half: `fxmap.toml` declares, per node, what it is for
+//! The top-down half: `fnreach.toml` declares, per node, what it is for
 //! (`intent`), what it may do (`effects`) and what it offers (`interface`).
 //! Specs are written before code and checked against derived facts; they are
 //! never regenerated from code.
@@ -11,15 +11,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::hash::hash_str;
 
-pub const SPEC_FILE: &str = "fxmap.toml";
-/// The spec's name before the tool was renamed (fxmap); still read when there is no `fxmap.toml`.
-pub const OLD_SPEC_FILE: &str = "lod.toml";
+pub const SPEC_FILE: &str = "fnreach.toml";
+/// The spec's names under the tool's earlier names; still read when there is no `fnreach.toml`.
+pub const OLD_SPEC_FILES: [&str; 2] = ["fxmap.toml", "lod.toml"];
 
-/// `fxmap.toml`, or `lod.toml` when only that exists.
+/// `fnreach.toml`, or a file under an earlier name when only that exists.
 pub fn spec_path(root: &Path) -> std::path::PathBuf {
     let p = root.join(SPEC_FILE);
-    let old = root.join(OLD_SPEC_FILE);
-    if !p.exists() && old.exists() { old } else { p }
+    if p.exists() {
+        return p;
+    }
+    OLD_SPEC_FILES.iter().map(|n| root.join(n)).find(|o| o.exists()).unwrap_or(p)
 }
 
 #[derive(Debug, Default, Deserialize)]
