@@ -36,11 +36,13 @@ usage: fxmap [--root DIR] [--scip FILE] <command> [args]
 commands:
   tree [--from MOD] [--depth N] [--all] [--json]
                      zoomable summary tree (pub items only unless --all)
-  show NODE.. [--full] [--effect NAME]
+  show NODE.. [--full] [--effect NAME[,NAME..]]
                      nodes in detail (several in one run): each effect with every
                      place it happens, what is not ruled out and the calls that
-                     hinges on, callers and callees (at most 8). --effect: the call
-                     chain to one effect, with the code at each step; --full: all
+                     hinges on, its own calls (the condition each is under and the
+                     effects it brings), callers. --effect: the call chain to an
+                     effect (several: `net,process`), with the code at each step;
+                     --full: all
   in FILE [A B]      the functions defined in FILE (lines A to B), one line each:
                      effects, number of callers and callees
   in [FILE] --json   the same for every function (or FILE's), with spans, as JSON
@@ -308,7 +310,7 @@ fn run() -> Result<ExitCode, String> {
                     Ok(id) => id,
                     Err(e) => {
                         match query::find_ext(&ext, name) {
-                            Some(p) => print!("{}", render::show_ext(&ext, &p, opt("--effect").as_deref())),
+                            Some(p) => print!("{}", render::show_ext(&ext, &p, opt("--effect").as_deref().and_then(|e| e.split(',').next()))),
                             None if many => {
                                 println!("`{name}`: {e}");
                                 failed = Some(e);
@@ -318,8 +320,25 @@ fn run() -> Result<ExitCode, String> {
                         continue;
                     }
                 };
-                let o = render::ShowOpts { full: flag("--full"), effect: opt("--effect") };
-                print!("{}", render::show(&k, &spec, &issues, &id, &o)?);
+                // `--effect net,process`: one answer after the other, in one run.
+                let effects: Vec<Option<String>> = match opt("--effect") {
+                    Some(e) => e.split(',').filter(|e| !e.is_empty()).map(|e| Some(e.to_string())).collect(),
+                    None => vec![None],
+                };
+                let mut assumed = false;
+                for (j, effect) in effects.into_iter().enumerate() {
+                    if j > 0 {
+                        println!();
+                    }
+                    let o = render::ShowOpts { full: flag("--full"), effect };
+                    let mut text = render::show(&k, &spec, &issues, &id, &o)?;
+                    // What a "no" assumes, once.
+                    if assumed {
+                        text = text.replace(render::NO_ASSUMES, "A proof, under the assumptions above.");
+                    }
+                    assumed |= text.contains(render::NO_ASSUMES);
+                    print!("{text}");
+                }
             }
             if failed.is_some() {
                 return Ok(ExitCode::FAILURE);

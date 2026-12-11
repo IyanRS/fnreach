@@ -1413,16 +1413,20 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
             puts.entry(fld.clone()).or_default().push((named(g, st), *kind, g.owner.clone().unwrap_or_else(|| g.id.clone())));
         }
     }
-    let handed_in = |st: Option<&str>, fld: &str| -> Option<Vec<String>> {
+    let put_in = |st: Option<&str>, fld: &str| -> Vec<&(Option<String>, u8, String)> {
         // A struct whose name is not known on one side: any of that field name.
-        let all = puts.get(fld)?;
-        let mut mine: Vec<&(Option<String>, u8, String)> = all.iter().filter(|(s, _, _)| s.as_deref().zip(st).is_none_or(|(a, b)| a == b)).collect();
+        let Some(all) = puts.get(fld) else { return vec![] };
+        let mine: Vec<&(Option<String>, u8, String)> = all.iter().filter(|(s, _, _)| s.as_deref().zip(st).is_none_or(|(a, b)| a == b)).collect();
         // A copy of the field of that name of another struct (a builder's, in `build`): what is
         // put in that one counts.
         if mine.iter().any(|(_, kind, _)| *kind == 2) {
-            mine = all.iter().collect();
+            return all.iter().collect();
         }
-        if mine.iter().any(|(_, kind, _)| *kind == 3) {
+        mine
+    };
+    let handed_in = |st: Option<&str>, fld: &str| -> Option<Vec<String>> {
+        let mine = put_in(st, fld);
+        if mine.iter().any(|(_, kind, _)| *kind >= 3) {
             return None;
         }
         let by: BTreeSet<String> = mine.iter().filter(|(_, kind, _)| *kind == 1).map(|(_, _, p)| p.clone()).collect();
@@ -1451,6 +1455,9 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         // In a field that only parameters go into, not the closures written straight into
         // another field of the struct.
         let mut traced: BTreeSet<(usize, usize)> = BTreeSet::new();
+        // Fields that, besides the closures followed, get a value fxmap cannot follow (what
+        // a call returned): the calls of those are not all known.
+        let mut also_made: Vec<(usize, String)> = vec![];
         for (targets, line, col) in stored_calls.get(id).into_iter().flatten() {
             let targets: Vec<String> = if given_at.contains_key(&(*line, *col)) {
                 targets.iter().filter(|c| matches!(k.fns[*c].sink, Some(Sink::Call { .. }))).cloned().collect()
@@ -1461,6 +1468,12 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                 continue;
             }
             traced.insert((*line, *col));
+            if let Some((base, n)) = k.fns[id].fn_calls.iter().find(|(_, l, c)| (l, c) == (line, col)).and_then(|(t, _, _)| named_field(t)) {
+                let st = if matches!(base, RTy::SelfTy) { self_tys[id].as_deref() } else { None };
+                if put_in(st, n).iter().any(|(_, kind, _)| *kind == 4) {
+                    also_made.push((*line, n.to_string()));
+                }
+            }
             let hop = if targets.len() > 1 { Hop::OneOf(targets.len()) } else { Hop::Call };
             sr.push((k.fns[id].guards.get(&(*line, *col)).cloned().unwrap_or_default(), Src::Site(s.len())));
             s.push((targets, *line, hop, None));
@@ -1469,6 +1482,15 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         // function is given, such as a closure parameter, is the caller's: its body is linked
         // where it is written.)
         let mut holes = holes;
+        for (line, fld) in also_made {
+            holes.push(Hole {
+                line,
+                what: format!("a call of a function value kept in the field `{fld}`: besides the closures fxmap followed, the field gets a value it could not trace (what another call returned)"),
+                name: None,
+                fx: BTreeSet::new(),
+                via: vec![],
+            });
+        }
         let mut given_calls = vec![];
         for (st, fld, line) in &field_calls[id] {
             match handed_in(st.as_deref(), fld) {
@@ -3579,6 +3601,13 @@ impl Walk {
 pub struct Queue;
 impl Queue { pub fn execute(&self, n: u8) { std::fs::write("q", [n]).ok(); } }
 pub fn two_args(c: &Conn) { c.execute("sql", 1); }
+pub struct Sig { on: Box<dyn Fn()> }
+impl Sig {
+    pub fn new() -> Sig { Sig { on: Box::new(|| { eprintln!("s"); }) } }
+    pub fn swap(&mut self) { self.on = made(); }
+    pub fn fire(&self) { (self.on)() }
+}
+pub fn made() -> Box<dyn Fn()> { unimplemented!() }
 pub fn one_arg(c: &Conn) { c.execute(1); }
 "#,
         )
@@ -3597,6 +3626,13 @@ pub fn one_arg(c: &Conn) { c.execute(1); }
         assert_eq!(step.given_calls.len(), 1);
         assert_eq!((step.given_calls[0].1.as_str(), &step.given_calls[0].2), ("filter", &vec!["crate::Walk::filter_entry".to_string()]));
         assert_eq!(fx("Walk::note"), ["stderr"]);
+        assert!(k.fns["crate::Walk::note"].holes.is_empty());
+        // A field that also gets what a call returned: the closure written into it is
+        // followed, and the call is still not fully known.
+        let fire = &k.fns["crate::Sig::fire"];
+        assert_eq!(fx("Sig::fire"), ["stderr"]);
+        assert!(fire.holes.iter().any(|h| h.what.contains("besides the closures")), "{:?}", fire.holes.iter().map(|h| &h.what).collect::<Vec<_>>());
+        assert!(fire.unknown.contains_key("fs.write"), "{:?}", fire.unknown);
         // A link by name needs as many arguments as the method takes.
         assert!(fx("two_args").is_empty());
         assert_eq!(fx("one_arg"), ["fs.write?"]);

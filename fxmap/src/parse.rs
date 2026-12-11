@@ -1211,13 +1211,15 @@ impl BodyVisitor {
         struct Parts {
             idents: Vec<String>,
             fields: Vec<String>,
-            /// A closure, or a call that is not a constructor or a conversion: what is stored
+            /// A closure written here: followed where it is written.
+            closure: bool,
+            /// A call that is not a constructor or a conversion, or a macro: what is stored
             /// is not what the expression names.
             made: bool,
         }
         impl<'ast> Visit<'ast> for Parts {
             fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {
-                self.made = true;
+                self.closure = true;
             }
             fn visit_expr_path(&mut self, p: &'ast syn::ExprPath) {
                 if let Some(i) = p.path.get_ident() {
@@ -1259,6 +1261,9 @@ impl BodyVisitor {
         let mut p = Parts::default();
         p.visit_expr(e);
         if p.made {
+            return 4;
+        }
+        if p.closure || p.idents.iter().any(|i| self.closure_vars.contains(i)) {
             return 3;
         }
         if p.idents.iter().any(|i| self.fn_params.contains(i)) {
@@ -1266,6 +1271,11 @@ impl BodyVisitor {
         }
         if p.fields.iter().any(|f| f == field) || p.idents.iter().any(|i| self.from_field.get(i).is_some_and(|(_, f)| f == field)) {
             return 2;
+        }
+        // A local or another field: what it holds is not known here. A path that is neither
+        // (`default_hook`) names a function.
+        if !p.fields.is_empty() || p.idents.iter().any(|i| self.env.contains_key(i)) {
+            return 4;
         }
         3
     }

@@ -272,7 +272,10 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
         // Those linked only by method name or as one of several implementations apart.
         let weak = |t: &str| f.calls.iter().filter(|(c, _, _)| c == t).all(|(_, _, h)| matches!(h, Hop::Name(_) | Hop::Impl(_)));
         let (maybe, callees): (Vec<&str>, Vec<&str>) = f.callees.keys().map(String::as_str).partition(|t| weak(t));
-        out.push_str(&format!("calls:     {}\n", capped(&callees, o.full)));
+        match calls_lines(k, f, &callees, o.full) {
+            Some(lines) => out.push_str(&lines),
+            None => out.push_str(&format!("calls:     {}\n", capped(&callees, o.full))),
+        }
         if !maybe.is_empty() {
             out.push_str(&format!(
                 "may call:  {}  (linked by method name only, or one of several implementations of a trait from elsewhere: the receiver's type is not known)\n",
@@ -600,6 +603,64 @@ fn siblings<'a>(k: &'a Crate, f: &Func) -> Vec<&'a Func> {
     v
 }
 
+/// Calls `show` gives a line each, unless `--full`.
+const CALLS_SHOWN: usize = 30;
+
+/// The calls `f` makes itself, one a line in the order of the source: the line, the
+/// condition it is under and the effects it brings. With the places above, it says which
+/// branch does what (`if opt.no_deps` calls nothing with an effect). `None` when no call
+/// brings anything: the names are enough then.
+fn calls_lines(k: &Crate, f: &crate::model::Func, callees: &[&str], full: bool) -> Option<String> {
+    let brings = |t: &str| -> String {
+        let Some(g) = k.fns.get(t) else { return "-".into() };
+        let mut fx: Vec<String> = g.effects.keys().map(|e| if g.unsure.contains(e) { format!("{e}?") } else { e.clone() }).collect();
+        if !g.unknown.is_empty() {
+            let u: Vec<&str> = g.unknown.keys().map(String::as_str).collect();
+            fx.push(if u.len() > 4 { format!("(not ruled out: {} others)", u.len()) } else { format!("(not ruled out: {})", u.join(" ")) });
+        }
+        if fx.is_empty() { "-".into() } else { fx.join(" ") }
+    };
+    if !callees.iter().any(|t| brings(t) != "-") {
+        return None;
+    }
+    // (first line, text)
+    let mut rows: Vec<(usize, String)> = vec![];
+    for t in callees {
+        let lines: BTreeSet<usize> = f.calls.iter().filter(|(c, _, _)| c == t).map(|(_, l, _)| *l).collect();
+        // The lines under one condition together: `41,57 (under `if x`); 80`.
+        let mut at: Vec<(String, Vec<String>)> = vec![];
+        for l in &lines {
+            let note = crate::check::call_note(k, &f.id, *l, t);
+            match at.iter_mut().find(|(n, _)| *n == note) {
+                Some((_, ls)) => ls.push(l.to_string()),
+                None => at.push((note, vec![l.to_string()])),
+            }
+        }
+        let at: Vec<String> = at.iter().map(|(n, ls)| format!("{}{n}", ls.join(","))).collect();
+        let name = t.strip_prefix(&format!("{}::", f.id)).unwrap_or(t.trim_start_matches("crate::"));
+        // Not a plain call: its effects are possible ones.
+        let hops: Vec<&Hop> = f.calls.iter().filter(|(c, _, _)| c == t).map(|(_, _, h)| h).collect();
+        let kind = if hops.iter().any(|h| matches!(h, Hop::Call)) {
+            ""
+        } else if hops.iter().all(|h| matches!(h, Hop::Drop)) {
+            " (its `Drop`, if a value is dropped here)"
+        } else {
+            " (one of several the call can run)"
+        };
+        rows.push((lines.first().copied().unwrap_or(0), format!("  {name}{kind}  at {}:  {}\n", at.join("; "), brings(t))));
+    }
+    rows.sort_by_key(|(l, _)| *l);
+    let shown = if full { rows.len() } else { rows.len().min(CALLS_SHOWN) };
+    let mut out = format!("calls ({}, in source order: the line, the condition it is under, the effects it brings; `-` none):\n", rows.len());
+    for (_, r) in &rows[..shown] {
+        out.push_str(r);
+    }
+    if shown < rows.len() {
+        out.push_str(&format!("  {} more (--full)\n", rows.len() - shown));
+    }
+    Some(out)
+}
+
 fn capped(items: &[&str], full: bool) -> String {
     if items.is_empty() {
         return "-".into();
@@ -841,10 +902,11 @@ fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, Strin
 /// The distinct places effect `e` happens in what `id` reaches: each call into std or another
 /// crate that does it (for a dependency, where its own chain ends), with the shortest chain of
 /// this crate's calls to it.
-/// The place to show first: a certain one, under the fewest conditions on the whole way to
-/// it, this crate's before a dependency's.
+/// The place to show first: a certain one, this crate's before a dependency's (a temporary
+/// file removed deep in one says little), then the one under the fewest conditions on the
+/// whole way to it.
 fn best_place(ranked: &[(bool, bool, usize, String)]) -> Option<&str> {
-    ranked.iter().filter(|(maybe, ..)| !maybe).min_by_key(|(_, outside, conds, _)| (*conds, *outside)).map(|(.., s)| s.as_str())
+    ranked.iter().filter(|(maybe, ..)| !maybe).min_by_key(|(_, outside, conds, _)| (*outside, *conds)).map(|(.., s)| s.as_str())
 }
 
 /// A place with its way there, the middle of a long way left out: `--full` has all of it.
@@ -887,18 +949,32 @@ fn via_steps(k: &Crate, p: &str) -> Option<Vec<(String, Option<String>)>> {
 /// `sinks`, with what orders them: (maybe, in a dependency, conditions on the way, text).
 fn sinks_ranked(k: &Crate, id: &str, e: &str) -> Vec<(bool, bool, usize, String)> {
     let mut seen: BTreeSet<String> = BTreeSet::from([id.to_string()]);
-    let mut queue: std::collections::VecDeque<(String, Vec<String>, usize)> = std::collections::VecDeque::from([(id.to_string(), vec![], 0)]);
+    // (function, the way to it, conditions on the way, reached only through an uncertain call)
+    let mut queue: std::collections::VecDeque<(String, Vec<String>, usize, bool)> = std::collections::VecDeque::from([(id.to_string(), vec![], 0, false)]);
+    // Functions found through a call that can run one of several functions, or a drop: taken
+    // up once every function that plain calls reach is done, so that each of those has a
+    // certain way, and the places of the others are "maybe".
+    let mut later: std::collections::VecDeque<(String, Vec<String>, usize)> = std::collections::VecDeque::new();
     // (maybe, in a dependency, conditions, text)
     let mut out: Vec<(bool, bool, usize, String)> = vec![];
     // Each place once (by what is called and where, its argument aside), at its index in `out`.
     let mut found: BTreeMap<String, usize> = BTreeMap::new();
-    while let Some((g, path, way)) = queue.pop_front() {
+    // A place in a dependency (by its index in `out`): where it is, and each call of this
+    // crate that goes there: (maybe, conditions, the call, its note, the way to it).
+    let mut entered: BTreeMap<usize, (String, Vec<(bool, usize, String, String, String)>)> = BTreeMap::new();
+    while let Some((g, path, way, weak)) = queue.pop_front().or_else(|| loop {
+        let (t, p, w) = later.pop_front()?;
+        if seen.insert(t.clone()) {
+            break Some((t, p, w, true));
+        }
+    }) {
         let Some(f) = k.fns.get(&g) else { continue };
         let file = k.rel(&f.file);
         for (fx, p, line, unsure, chain) in &f.ext_sites {
             if fx != e {
                 continue;
             }
+            let unsure = &(*unsure || weak);
             // Where it happens: the end of the dependency's chain, or the call itself.
             let place = match chain.rsplit(" -> ").find(|h| h.contains(" at ")).or(chain.rsplit(" -> ").next()).filter(|_| !chain.is_empty()) {
                 Some(end) => end.to_string(),
@@ -911,19 +987,30 @@ fn sinks_ranked(k: &Crate, id: &str, e: &str) -> Vec<(bool, bool, usize, String)
             let called = if called.starts_with("std::fs::OpenOptions::") { "std::fs::OpenOptions" } else { called };
             let key = format!("{called} at {}", tail.split(" (").next().unwrap_or(tail));
             let has_arg = head.contains('(');
+            let via: Vec<String> = path.iter().cloned().chain([format!("{}:{line}", f.id.trim_start_matches("crate::"))]).collect();
             // In a dependency: the call of this crate that goes there says what it is for
-            // (`File::set_times` in filetime, from `set_file_handle_times` in `unpack`).
-            let outside = !chain.is_empty();
-            let place = if outside { format!("{place}, from `{p}` at {file}:{line}{}", crate::check::call_note(k, &f.id, *line, p)) } else { place };
-            if let Some(&i) = found.get(&key) {
-                // Another call of this crate that ends at the same place in the dependency.
-                let from = format!("`{p}` at {file}:{line}");
-                if outside && !out[i].3.contains(&from) && out[i].3.matches(", and from `").count() < 3 {
-                    if let Some((a, b)) = out[i].3.clone().split_once("  (via ") {
-                        out[i].3 = format!("{a}, and from {from}  (via {b}");
-                    }
-                    continue;
+            // (`File::set_times` in filetime, from `set_file_handle_times` in `unpack`). The
+            // text is written once every such call is known.
+            if !chain.is_empty() {
+                let note = crate::check::call_note(k, &f.id, *line, p);
+                let conds = way + note.matches("(under ").count() + chain.matches("(under ").count();
+                let i = *found.entry(key).or_insert_with(|| {
+                    out.push((*unsure, true, conds, String::new()));
+                    out.len() - 1
+                });
+                let (end, calls) = entered.entry(i).or_insert_with(|| (place.clone(), vec![]));
+                if has_arg && !end.split(" at ").next().unwrap_or("").contains('(') {
+                    *end = place.clone();
                 }
+                // One call site once, whatever paths its method name was matched to.
+                let site = format!(" at {file}:{line}");
+                if !calls.iter().any(|c| c.2.ends_with(&site)) {
+                    calls.push((*unsure, conds, format!("`{p}`{site}"), note, via.join(" -> ")));
+                }
+                continue;
+            }
+            let outside = false;
+            if let Some(&i) = found.get(&key) {
                 // The same place seen without its argument: keep the one with it.
                 let (u, o, c, old) = &out[i];
                 if has_arg && !old.split(" at ").next().unwrap_or("").contains('(') {
@@ -934,19 +1021,40 @@ fn sinks_ranked(k: &Crate, id: &str, e: &str) -> Vec<(bool, bool, usize, String)
                 continue;
             }
             found.insert(key, out.len());
-            let via: Vec<String> = path.iter().cloned().chain([format!("{}:{line}", f.id.trim_start_matches("crate::"))]).collect();
             let conds = way + place.matches("(under ").count() + chain.matches("(under ").count();
             out.push((*unsure, outside, conds, format!("{}{place}  (via {})", if *unsure { "maybe: " } else { "" }, via.join(" -> "))));
         }
-        for (t, line, _) in &f.calls {
-            if k.fns.get(t).is_some_and(|c| c.effects.contains_key(e)) && seen.insert(t.clone()) {
+        for (t, line, hop) in &f.calls {
+            let plain = weak || matches!(hop, Hop::Call);
+            if k.fns.get(t).is_some_and(|c| c.effects.contains_key(e)) && if plain { seen.insert(t.clone()) } else { !seen.contains(t) } {
                 let mut p = path.clone();
                 // Every line it is called from (`_unpack:241,254`: files and directories).
                 let lines: BTreeSet<usize> = f.calls.iter().filter(|(u, _, _)| u == t).map(|(_, l, _)| *l).chain([*line]).collect();
                 let lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
                 p.push(format!("{}:{}", f.id.trim_start_matches("crate::"), lines.join(",")));
-                queue.push_back((t.clone(), p, way + crate::check::call_note(k, &f.id, *line, t).matches("(under ").count()));
+                let conds = way + crate::check::call_note(k, &f.id, *line, t).matches("(under ").count();
+                if plain {
+                    queue.push_back((t.clone(), p, conds, weak));
+                } else {
+                    later.push_back((t.clone(), p, conds));
+                }
             }
+        }
+    }
+    // A place in a dependency: the call that surely goes there under the fewest conditions
+    // first, with the way to that one (not the first one found, which may be a rare branch).
+    for (i, (end, mut calls)) in entered {
+        if out[i].3.is_empty() {
+            calls.sort_by_key(|(u, c, ..)| (*u, *c));
+            let (unsure, conds, from, note, via) = calls[0].clone();
+            let mut text = format!("{}{end}, from {from}{note}", if unsure { "maybe: " } else { "" });
+            for c in calls.iter().skip(1).take(3) {
+                text.push_str(&format!(", and from {}", c.2));
+            }
+            if calls.len() > 4 {
+                text.push_str(&format!(", and from {} more", calls.len() - 4));
+            }
+            out[i] = (unsure, true, conds, format!("{text}  (via {via})"));
         }
     }
     // Certain ones first, this crate's before a dependency's, then those under fewer

@@ -260,8 +260,9 @@ pub struct Func {
     pub field_calls: Vec<(String, String, usize)>,
     /// What this body puts in fields: the struct (its name in a literal, `Self` for
     /// `self.f = ..`, else `*`), the field, and 0 nothing (`None`, `Vec::new()`), 1 a
-    /// parameter of the function (wrapped or not), 2 a copy of a field of that name, 3
-    /// anything else.
+    /// parameter of the function (wrapped or not), 2 a copy of a field of that name, 3 a
+    /// closure written there or a function named there, 4 anything else (what a call
+    /// returned, a local, another field).
     pub field_stores: Vec<(String, String, u8)>,
     /// Calls of a function value kept in a field that only parameters are put in: the code
     /// of the crate's user. (line, the field, the functions that take it.)
