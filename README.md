@@ -65,19 +65,17 @@ Who has to change if `Recipe::run` gets a new parameter?
 $ fxmap callers Recipe::run
 crate::recipe::Recipe::run  (src/recipe.rs:236)
   <- crate::justfile::Justfile::run_recipe  (calls it at src/justfile.rs:557)
-    <- crate::justfile::Justfile::run  (calls it at src/justfile.rs:251)
-      <- crate::subcommand::Subcommand::choose  (calls it at src/subcommand.rs:372)
-        <- crate::subcommand::Subcommand::execute  (calls it at src/subcommand.rs:101)
+    <- crate::justfile::Justfile::run  (calls it at src/justfile.rs:251 under `match &config.subcommand: Subcommand::Choose { .. } | Subcommand::Run { .. }` and `for invocation in invocations`)
+      <- crate::subcommand::Subcommand::choose  (calls it at src/subcommand.rs:372 under `for line in stdout.lines()`)
+        <- crate::subcommand::Subcommand::execute  (calls it at src/subcommand.rs:101 under `match self: Choose { chooser }`)
           <- crate::run::run::{closure@22}  (calls it at src/run.rs:24)
             <- crate::run::run  (calls it at src/run.rs:22)
               <- crate::bin_just::main  (calls it at src/main.rs:23)
-      <- crate::subcommand::Subcommand::execute  (calls it at src/subcommand.rs:109)  (its callers are listed above)
+      <- crate::subcommand::Subcommand::execute  (calls it at src/subcommand.rs:109 under `match self: Command { .. } | Evaluate { .. }`)  (its callers are listed above)
       <- crate::subcommand::Subcommand::run  (calls it at src/subcommand.rs:219)
-        <- crate::subcommand::Subcommand::execute  (calls it at src/subcommand.rs:115)  (its callers are listed above)
-    <- crate::justfile::Justfile::run_dependencies  (calls it at src/justfile.rs:658)
-      <- crate::justfile::Justfile::run_recipe  (calls it at src/justfile.rs:546, 567)  (its callers are listed above)
+        <- crate::subcommand::Subcommand::execute  (calls it at src/subcommand.rs:115 under `match self: Run { arguments }`)  (its callers are listed above)
     ...
-all transitive callers: 11 functions (all through plain calls), in 4 modules: [...]
+all transitive callers (each can reach it; the conditions on the way decide whether it does): 11 functions (all through plain calls), in 4 modules: [...]
 ```
 
 ## Install
@@ -110,8 +108,8 @@ command and option. [docs/usage.md](docs/usage.md) has the details: exact method
 with a rust-analyzer index, dependencies, your own effect rules, `--assume dry_run=true`.
 
 The first run on a crate reads its dependencies from cargo's source cache and summarizes each
-one, which takes minutes on a large dependency tree. The summaries are cached per crate
-version, and later runs take seconds.
+one, which takes minutes on a large dependency tree (it prints how far it is). The summaries
+are cached per crate version, and later runs take seconds: 3 on just, 15 on cargo.
 
 ### Effects
 
@@ -154,14 +152,21 @@ Measured with Claude models as the agent; the full method, every run and the cav
 | Effect questions on cargo, 105k lines ("can this function reach the network?") | Sonnet: 29 turns down to 4, same answers. A small local model: 33% right up to 96%. Best case: the author wrote these questions. |
 | Six everyday tasks on just, fxmap available but not suggested | No saving. Agents ignored it in four of six. Answer quality equal. |
 | Three of those tasks again, with the note for agents | 15% to 42% fewer tokens. Not independent: the note was written from these tasks. |
+| Three new tasks on cargo, written before fxmap was run on them, with the note | A third fewer tokens (6% to 50% by task). Answers as good on two tasks and worse on one, where agents read "can reach" in the call graph as "does". Slower on the clock. |
 | Finding the files to change from an issue's text | No gain. Grep is enough. |
 
-In short: it pays when the question is about effects or call chains across many files, and
-does not when a grep answers it. It has been measured on two crates by its author and by no
-one else.
+In short: it saves tokens when the question is about effects or call chains across many
+files, and nothing when a grep answers it. What it prints is what can happen, not what does:
+an agent that stops reading the code because of it gives worse answers. It has been measured
+on two crates by its author and by no one else.
 
 ## Limits
 
+- **Can, not does.** The graph has every call a function contains, whatever the arguments. A
+  function that calls `save` in one arm of a `match` makes all of its callers callers of
+  `save`, including those that always take another arm. fxmap prints the condition each call
+  is under and does not evaluate it. This is the right side to err on for a "no", and a reason
+  to read the function before saying "yes, this command does that".
 - **No type inference without an index.** A method call on a value whose type the code does not
   spell out is linked to every method of that name in the crate, and effects through it are
   marked possible. A rust-analyzer SCIP index (`--scip`) makes calls exact.

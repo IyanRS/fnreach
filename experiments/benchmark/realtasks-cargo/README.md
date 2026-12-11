@@ -1,0 +1,24 @@
+# Unseen tasks on cargo
+
+The runs behind section 3 of [docs/benchmarks.md](../../../docs/benchmarks.md): a test of the
+note for agents on tasks and a crate that neither the note nor fxmap's output had been tuned on.
+
+- Crate: [cargo](https://github.com/rust-lang/cargo) 0.103.0, a checkout from December 2026.
+- Agent: Claude Sonnet 5.5 as a subagent, read-only, two runs per task and arm.
+- Arms: the same prompt, with and without the note from [docs/agents.md](../../../docs/agents.md)
+  (as it was before the sentence on conditions was added).
+- The tasks were written before fxmap was run on any of them, and fxmap was not changed between
+  writing them and running them.
+- Judge: Claude Opus 5.5, one per task, the four answers under letters, each claim checked
+  against the source.
+- `measure.py`: the three tasks as given, the agent ids of each run, and the script that counts
+  turns and context tokens from the transcripts and writes each task's four answers under
+  letters for the judge.
+- `prompt-example.txt`: the full prompt of one run of the fxmap arm. The other arm's prompt is
+  the same without the paragraph on fxmap.
+- `answers/C1.md` to `C3.md`: the question and the four answers as the judge saw them;
+  `answers/key.json` says which letter was which arm.
+- `answers/C1-rerun.md`: the first task again after fxmap was changed (see the section), next to
+  the two grep-only answers of the first round.
+
+The transcripts themselves are not in the repository.

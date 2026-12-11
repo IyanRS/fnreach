@@ -1,0 +1,66 @@
+{
+ "C1A": [
+  "plain",
+  "a58765d92e187e74f"
+ ],
+ "C1B": [
+  "fxmap",
+  "a5419897bc2aafada"
+ ],
+ "C1C": [
+  "fxmap",
+  "a66c113fd88e3c4f3"
+ ],
+ "C1D": [
+  "plain",
+  "a3036137b4f29e882"
+ ],
+ "C2A": [
+  "fxmap",
+  "a91cd8149e15c7414"
+ ],
+ "C2B": [
+  "fxmap",
+  "a4b4400adddf15687"
+ ],
+ "C2C": [
+  "plain",
+  "a2268ad6098ddf821"
+ ],
+ "C2D": [
+  "plain",
+  "a76d73c30f4a0199a"
+ ],
+ "C3A": [
+  "fxmap",
+  "ae1ca734819bb0d05"
+ ],
+ "C3B": [
+  "plain",
+  "a355d9810c2a6bf68"
+ ],
+ "C3C": [
+  "plain",
+  "a697ce4375df38666"
+ ],
+ "C3D": [
+  "fxmap",
+  "a394dc79d91e713c4"
+ ],
+ "C1-rerun-A": [
+  "fxmap",
+  "afacece2051dbc8ac"
+ ],
+ "C1-rerun-B": [
+  "fxmap",
+  "a2e9680caa46365eb"
+ ],
+ "C1-rerun-C": [
+  "plain",
+  "a3036137b4f29e882"
+ ],
+ "C1-rerun-D": [
+  "plain",
+  "a58765d92e187e74f"
+ ]
+}

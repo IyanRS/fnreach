@@ -10,6 +10,10 @@ Short version:
 - With a short note telling the agent which questions fxmap is for, the three tasks it applies
   to cost 15% to 42% less. Those are the tasks the note and several fixes were derived from, so
   this is not an independent result.
+- On three new tasks in cargo, written before fxmap was run on them, agents with the note used
+  a third fewer tokens (6% to 50% by task). Their answers were as good on two tasks and worse
+  on the third, where both took "this function can reach that one" from the call graph as
+  "it does" and named commands that never get there. They also took longer on the clock.
 - For finding the files to change from an issue's text, fxmap does not help.
 
 Every number below is a small sample. Nothing here has been reproduced by anyone else.
@@ -98,9 +102,65 @@ attached two line numbers to the wrong step of a chain.
 
 This is not independent evidence: the fixes and the note came from these very tasks. It shows
 that the cost of the first round was mostly agents not reaching for the tool, and a slow tool.
-A fair test of the note needs tasks and a crate it has not seen.
+The fair test of the note, on tasks it had not seen, is the next section.
 
-## 3. Finding where to change (no gain)
+## 3. Unseen tasks on cargo, with the note (the fair test of the note)
+
+Three tasks on cargo 0.103 (105k lines), written before fxmap was run on any of them and with
+no change to fxmap or to the note in between. Sonnet, read-only, two runs per arm; the fxmap arm
+got the note from [agents.md](agents.md), the other arm the same prompt without it. One Opus
+judge per task saw the four answers under letters and checked each claim against the source.
+Runs, prompts and answers: [realtasks-cargo](../experiments/benchmark/realtasks-cargo/README.md).
+
+| Task | grep and read | fxmap with the note | tokens | judge, grep | judge, fxmap |
+|---|---|---|---|---|---|
+| C1 Every call site of a function, and which subcommands reach two of them | 313k, 370k | 208k, 209k | -39% | 9, 10 | 7, 5 |
+| C2 What `cargo new foo` does, from `main` to the write of `Cargo.toml` | 443k, 435k | 396k, 427k | -6% | 8, 8 | 8, 9 |
+| C3 Can `cargo clean --dry-run` delete or write anything? | 610k, 694k | 276k, 372k | -50% | 9, 10 | 9, 8 |
+
+Tokens are the context sent to the model, summed over turns. Every run of the fxmap arm called
+it two or three times.
+
+What this shows:
+
+- **The saving is real on tasks that are about call chains and effects, and absent otherwise.**
+  C3 took half the tokens: one `show --effect fs.write` call replaced the reading of five files.
+  C2 was mostly about what the code does with a name and a path, and fxmap saved little.
+- **The answers were worse on C1.** `save_credentials` is called from the login and the logout
+  arm of a `match action` in `TokenCredential::perform`. `cargo publish`, `owner`, `yank` and
+  `search` go through `perform` with another action and never reach it, but they are callers in
+  the graph, and fxmap listed them. One answer gave a `publish` chain as fact, the other
+  mentioned the four commands as unverified. Neither read a single file: both arms' answers on
+  call sites were otherwise complete and correct. The grep-only agents read `perform` and got it
+  right.
+- **It was slower on the clock.** A call took 15 seconds or more on cargo, with six agents
+  running at once: the fxmap runs took 2 to 4 minutes each, the others 65 to 85 seconds.
+
+fxmap's graph is an over-approximation by design: a function "can reach" another when some
+chain of calls exists, whatever the values passed. That is the right side to err on for a proof
+that something cannot happen, and the wrong thing to hand an agent as a list of who does.
+
+### What this changed in fxmap
+
+- `callers` now prints the condition each call is under (`calls it at token.rs:50 under
+  `match action: Action::Login(options)`; at 66 under `match action: Action::Logout``), and
+  its summary says that a transitive caller can reach the function, not that it does.
+- The note for agents says the same, and asks for one read of the function a conditional call
+  is in before naming who reaches something through it.
+
+C1 was then run twice more with that build and that note, and judged again next to the two
+grep-only answers of the first round: 212k and 213k tokens (38% under grep), scores 10 and 7
+against 9 and 6. One answer left the four commands out and said why ("they do not run the
+`Login` or `Logout` arms"); the other named `login` and `logout` and listed the four as
+possible and not traced. Neither gave a false chain. This task is now a seen one, so this is a
+check of the fix and not a new measurement.
+
+It also shows how much a judge's score moves: the same grep-only answer got 9 from the first
+judge and 6 from the second. Differences of a point or two between arms in the table above
+mean nothing; the C1 gap in the first round (7 and 5 against 9 and 10) rests on a false claim
+both judges would count, and is the one to take seriously.
+
+## 4. Finding where to change (no gain)
 
 Eleven cargo issues: name the files a fix has to touch, from the issue's text. fxmap did not
 help. Grep finds an error message or a flag name in one or two calls, and fxmap has nothing to
@@ -111,6 +171,8 @@ add to that.
 - Tasks that end in a code change graded by the project's tests. Forty cargo fixes are being prepared
   for this in [experiments/benchmark](../experiments/benchmark/DESIGN.md) and have not been run.
 - Any crate other than cargo and just, any model family other than Claude and one small Qwen.
+- More than three unseen tasks. Section 3 is six runs per arm: enough to see a pattern, not to
+  put a number on it.
 - Whether fxmap's "no" answers are right. They are proofs under assumptions fxmap prints; the
   assumptions have been checked by hand on a few functions only.
 - An arm with the call graph but without effects, to tell which of the two does the work.

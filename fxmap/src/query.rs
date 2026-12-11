@@ -204,6 +204,31 @@ fn site(k: &Crate, caller: &str, line: usize) -> String {
     k.fns.get(caller).map(|f| format!("{}:{line}", k.rel(&f.file))).unwrap_or_default()
 }
 
+/// `at src/a.rs:50 under `match x: A`; at 66 under `match x: B``: a caller's calls of a
+/// function, the lines under one condition together. A line with calls under different
+/// conditions names none, as in `check::call_note`.
+fn sites(k: &Crate, caller: &str, lines: &BTreeSet<usize>) -> String {
+    let Some(f) = k.fns.get(caller) else { return String::new() };
+    let mut groups: Vec<(Option<&String>, Vec<String>)> = vec![];
+    for &l in lines {
+        let on: BTreeSet<&String> = f.conds.range((l, 0)..(l + 1, 0)).map(|(_, c)| c).collect();
+        let c = if on.len() == 1 { on.first().copied() } else { None };
+        let l = if groups.is_empty() { format!("{}:{l}", k.rel(&f.file)) } else { l.to_string() };
+        match groups.iter_mut().find(|g| g.0 == c) {
+            Some(g) => g.1.push(l),
+            None => groups.push((c, vec![l])),
+        }
+    }
+    let parts: Vec<String> = groups
+        .iter()
+        .map(|(c, ls)| match c {
+            Some(c) => format!("at {} under `{c}`", ls.join(", ")),
+            None => format!("at {}", ls.join(", ")),
+        })
+        .collect();
+    parts.join("; ")
+}
+
 /// `fxmap callers NODE`: the functions that call NODE, as a tree upward to `depth` levels,
 /// then every transitive caller summed up by module. For a module, the calls into it
 /// from outside it.
@@ -271,10 +296,11 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
                 return;
             }
             let ind = "  ".repeat(d);
-            // The caller's other calls of it, by line.
-            let more: BTreeSet<usize> = k.fns[c].calls.iter().filter(|(t, l, _)| t == id && *l != line).map(|(_, l, _)| *l).collect();
-            let more: String = more.iter().map(|l| format!(", {l}")).collect();
-            let mut l = format!("{ind}<- {c}  (calls it at {}{more}){}", site(k, c, line), hop_note(hop));
+            // Every call of it in the caller, by line, with the condition each is under: what
+            // tells a caller that can reach it from one that does.
+            let mut all: BTreeSet<usize> = k.fns[c].calls.iter().filter(|(t, _, _)| t == id).map(|(_, l, _)| *l).collect();
+            all.insert(line);
+            let mut l = format!("{ind}<- {c}  (calls it {}){}", sites(k, c, &all), hop_note(hop));
             let n_up = rev.get(c).map_or(0, |v| v.iter().filter(|e| !skip.contains(e.0)).count());
             let expand = d + 1 < depth;
             let again = seen.contains(c);
@@ -389,7 +415,7 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
         )
     };
     out.push_str(&format!(
-        "\nall transitive callers: {} functions ({how}), in {} modules: {}{more}\n",
+        "\nall transitive callers (each can reach it; the conditions on the way decide whether it does): {} functions ({how}), in {} modules: {}{more}\n",
         dist.len(),
         mods.len(),
         shown.join(", ")

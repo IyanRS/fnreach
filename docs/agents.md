@@ -2,8 +2,8 @@
 
 Agents given fxmap without a word on when to use it mostly do not use it (see
 [benchmarks.md](benchmarks.md)). Paste the note below into the file your agent reads at the
-start of a session (`CLAUDE.md`, `AGENTS.md`, a system prompt). It is the text the second round
-of the just benchmark used.
+start of a session (`CLAUDE.md`, `AGENTS.md`, a system prompt). It is the text the benchmarks
+used, plus the sentence on conditions that the cargo round showed was missing.
 
 ```markdown
 ## fxmap
@@ -22,6 +22,9 @@ NODE is a path or a unique tail of one (`Config::load`, `main`), or FILE.rs:LINE
 Effects: fs.read fs.write fs env net process thread time random panic unsafe stdin stdout stderr.
 `?` after an effect = possible, unproven. `maybe reached:` before a place = reached only
 through such a call. An effect neither listed nor under `unknown` is ruled out.
+A caller in the graph *can* reach the function; a call printed `under` a condition (a `match`
+arm, an `if`) runs only when it holds. Before saying that a caller does reach it through such
+a call, read that one function and check which value the caller passes.
 Add `2>/dev/null` to drop warnings. For anything else (what the code does with values,
 messages, parsing), read the source.
 ```
@@ -33,6 +36,11 @@ messages, parsing), read the source.
   assumptions fxmap prints with it.
 - **They call fxmap once per function in a loop.** `show A B C --effect x,y` takes several
   functions and several effects in one call.
+- **They read "can reach" as "does".** fxmap's graph has every call a function contains, whatever
+  the arguments. In cargo, `save_credentials` is called from two arms of a `match action`
+  (login and logout); `cargo publish` goes through the same function with another action and
+  never gets there, yet it is among the transitive callers. `callers` prints the condition
+  each call is under for this reason.
 - **They read `?` as yes.** It means fxmap found a path it cannot be sure is taken: a method
   call on a value whose type it could not tell, one of several trait implementations, or a
   `Drop`.

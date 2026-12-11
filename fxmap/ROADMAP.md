@@ -341,7 +341,6 @@ Fixed from that run:
 - `maybe:` is now `maybe reached:`.
 
 Still open:
-- The first run on a large dependency tree takes minutes. Nothing is shown while it runs.
 - A warm run spends 1.5 s analysing the crate itself; the analysed crate could be cached, keyed
   by its sources.
 - An audit of several functions for several effects prints every chain. A one-line-per-answer
@@ -349,4 +348,35 @@ Still open:
 - A method linked by name ignores the number of arguments (`.get()` matched to a three-argument
   `get`).
 - Deeply nested conditions keep the last three; an outer `match` arm can be dropped.
-- The note for agents has only been tried on the tasks it was written from.
+
+## Unseen tasks on cargo (2026-12-11)
+
+Three tasks written before fxmap was run on them, with the note for agents, against grep and
+read (docs/benchmarks.md, section 3): a third fewer tokens, the answers as good on two tasks and
+worse on the third.
+
+What went wrong on the third: `callers save_credentials` lists `publish`, `owner`, `yank` and
+`search`, which never reach it. They call `credential_action` with `Action::Get`; `perform`
+calls `save_credentials` only in its `Login` and `Logout` arms. Both agents reported the graph's
+answer without opening a file.
+
+Done since:
+- `callers` prints the condition each call is under, and says that a transitive caller can
+  reach the function, not that it does. On the same task the two answers then named `login`
+  and `logout` only.
+- The note for agents says to read the function a conditional call is in.
+- A first run prints how far it is every five seconds while it summarizes dependencies.
+
+Still open, in order of value:
+- **Follow an enum argument the way a `bool` one is followed.** `guards` already records the
+  calls only reached when a `bool` parameter has a given value, and drops a caller that passes
+  the other literal. The same for a parameter matched against enum variants (`match action {
+  Action::Login(..) => .. }`), with the value forwarded through one or two calls
+  (`credential_action(.., Action::Get(..))` to `provider.perform(.., &action, ..)`), would have
+  removed the four commands from the list.
+- **Keep the analysed crate between calls.** A call takes 10 to 15 s on cargo, all of it
+  analysis of the crate itself. With six agents at once the fxmap runs took two to four minutes
+  against 65 to 85 s for grep. A cache keyed by the sources (or a process that stays up) would
+  make the second call instant.
+- `callers` lines are 10% to 25% longer with the conditions. One condition instead of the last
+  three may be enough there.

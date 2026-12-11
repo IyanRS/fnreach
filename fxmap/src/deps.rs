@@ -569,7 +569,9 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
     // Each crate's library name, and the ones of every crate it depends on, directly or not.
     let mut names: BTreeMap<usize, String> = BTreeMap::new();
     let mut below: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+    let (n_all, mut seen, mut said) = (order.len(), 0usize, 0u64);
     for i in order {
+        seen += 1;
         let p = &pkgs[i];
         let mut b: BTreeSet<String> = BTreeSet::new();
         for j in p.deps.iter().filter_map(|d| resolve(d)) {
@@ -619,6 +621,11 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
             continue;
         }
         let Some(name) = lib_name(&dir) else { continue };
+        // The first run on a large dependency tree takes minutes: say so, and how far it is.
+        if t0.elapsed().as_secs() >= said + 5 {
+            said = t0.elapsed().as_secs();
+            eprintln!("fxmap: summarizing dependencies (once per crate version, then cached): {seen} of {n_all}, at {name} {}", p.version);
+        }
         let mut k = match parse::load_crate_with(&dir, enabled) {
             Ok(k) => k,
             Err(e) => {
