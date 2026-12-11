@@ -105,6 +105,43 @@ there are more than 5 (`--full` lists them). When the value comes from a std col
 from one of the crate's functions (`ws.members()`), fxmap links only the impls of the types
 that function names.
 
+## Arguments written out at the call
+
+A call made only for some values of a parameter is not counted for a caller that passes
+another value. Three things are read from syntax:
+
+- **What the callee tests.** `if create { .. }` on a `bool` parameter;
+  `match action { Action::Login(..) => .., Action::Logout => .. }`, `if let Some(dir) = dir`,
+  `let Some(x) = opt else { return }` and `opt.is_some()` on any parameter. Each call inside is
+  recorded as made only for those values. A `_` arm is "none of the variants the arms above
+  take whole".
+- **What the caller writes.** `open(path, false)`, `perform(Action::Get(op))`, `run(None)`: a
+  literal `bool`, or an enum variant written out, compared by the variant's name.
+- **What is passed on.** `fn act(action: Action) { perform(&action) }` hands its parameter to
+  `perform` as it is, so `act(Action::Get)` is `perform(&Action::Get)`.
+
+In cargo, `cargo publish` asks for a token with `credential_action(.., Action::Get(..))`,
+`credential_action` passes `&action` to `perform`, and `perform` writes the credentials file
+only in its `Login` and `Logout` arms. So `publish` is not a caller of `save_credentials`:
+`callers` lists 13 functions there instead of 232, says how many it left out and names one of
+them with the value it passes.
+
+This is used in three places: an effect does not go up through such a call (followed three
+calls deep), `callers` leaves the caller out (to any depth), and `path` does not take the call
+and says where the chain stops.
+
+What keeps it from ruling out too much:
+
+- A parameter counts only while its name still means what the caller passed: not after
+  `let action = ..`, not inside `if let Some(action) = action`, never when it is `mut` or
+  `&mut`.
+- Only a variant written out at the call counts. A value that is computed, read from a field
+  or returned by a call says nothing, and the call is kept.
+- A pattern with something under the variant (`Some(0)`, an arm with an `if`) is that variant
+  for its own arm, and does not take the whole variant away from a later `_`.
+- A name the crate imports under another name (`use Action::Login as DoLogin`) is not compared.
+- Constants (`MAX`) are not variants: a pattern compares them by value.
+
 ## Yes, no and unknown
 
 `show FN --effect E` gives one of four answers:

@@ -229,6 +229,183 @@ fn sites(k: &Crate, caller: &str, lines: &BTreeSet<usize>) -> String {
     parts.join("; ")
 }
 
+/// What a function's parameters must be for it to reach what `callers` was asked about: any
+/// one of these sets of values. `None`: nothing is required of them.
+type Req = Option<Vec<Guard>>;
+
+/// Past this many sets, a function counts as reaching it whatever it is given.
+const MAX_ALTS: usize = 6;
+
+/// The callers that can reach a set of functions, once the values they pass are followed: a
+/// call made only under `match action: Action::Login(..)` is not reached by a caller that
+/// passes `Action::Get(..)`, directly or through functions that pass their parameter on.
+struct Live<'a> {
+    /// The functions that can reach them -> what their parameters must be for it.
+    req: HashMap<&'a str, Req>,
+    /// (caller, callee) -> the lines of the calls that can lead there.
+    lines: HashMap<(&'a str, &'a str), BTreeSet<usize>>,
+}
+
+/// What one caller's calls of one function give: see `via`.
+struct Via {
+    req: Option<Req>,
+    lines: BTreeSet<usize>,
+    /// When a call is ruled out by a literal argument: who passes what, and what was needed.
+    why: Option<String>,
+}
+
+fn lit_text(l: &ArgLit) -> String {
+    match l {
+        ArgLit::Bool(b) => b.to_string(),
+        ArgLit::Variant(v) => v.clone(),
+    }
+}
+
+/// Can all of these hold at once?
+fn consistent(g: &Guard) -> bool {
+    g.iter().enumerate().all(|(i, (n, a))| {
+        g[i + 1..].iter().filter(|(m, _)| m == n).all(|(_, b)| match (a, b) {
+            (Want::Is(x), Want::Is(y)) => x == y,
+            (Want::In(x), Want::In(y)) => x.iter().any(|v| y.contains(v)),
+            (Want::In(x), Want::NotIn(y)) | (Want::NotIn(y), Want::In(x)) => x.iter().any(|v| !y.contains(v)),
+            _ => true,
+        })
+    })
+}
+
+/// What `c` must be given to reach the targets through its calls of `g`, which needs `rg`
+/// itself, and the lines of the calls that can lead there. `req` is `None` when none can.
+fn via(k: &Crate, c: &str, g: &str, rg: &Req) -> Via {
+    let (fc, fg) = (&k.fns[c], &k.fns[g]);
+    // A closure written in `c` tests `c`'s parameters under their own names.
+    let owned = fg.owner.as_deref() == Some(c);
+    let base: Vec<Guard> = match rg {
+        None => vec![vec![]],
+        Some(a) => a.clone(),
+    };
+    let mut out = Via { req: None, lines: BTreeSet::new(), why: None };
+    let mut alts: Vec<Guard> = vec![];
+    let mut any = false;
+    for (targets, line, guard, args) in &fc.call_sites {
+        if !targets.iter().any(|t| t == g) {
+            continue;
+        }
+        for alt in &base {
+            let mut need = guard.clone();
+            let mut ok = true;
+            for (p, want) in alt {
+                if owned {
+                    need.push((p.clone(), want.clone()));
+                    continue;
+                }
+                // What this call passes for `g`'s parameter `p`: a value that settles it, a
+                // parameter of `c` that then must be so, or something not known.
+                let (Some(pos), Some(a)) = (fg.params.iter().find(|(_, n)| n == p).map(|(i, _)| *i), args) else { continue };
+                let at = pos + (a.path_call && fg.is_method) as usize;
+                if let Some((_, lit)) = a.lits.iter().find(|(i, _)| *i == at) {
+                    if !want.admits(lit) {
+                        ok = false;
+                        if out.why.is_none() {
+                            // Every variant it would go on for, over the alternatives.
+                            let mut wanted: BTreeSet<&str> = BTreeSet::new();
+                            let mut plain = true;
+                            for al in &base {
+                                match al.iter().find(|(n, _)| n == p) {
+                                    Some((_, Want::In(vs))) => wanted.extend(vs.iter().map(String::as_str)),
+                                    _ => plain = false,
+                                }
+                            }
+                            let only = match want {
+                                _ if plain && !wanted.is_empty() => {
+                                    format!("only for `{}`", wanted.into_iter().collect::<Vec<_>>().join("` or `"))
+                                }
+                                Want::Is(b) => format!("only for `{b}`"),
+                                Want::In(vs) => format!("only for `{}`", vs.join("` or `")),
+                                Want::NotIn(vs) => format!("not for `{}`", vs.join("` or `")),
+                            };
+                            out.why = Some(format!(
+                                "{} passes `{}` to {} at {}, which goes on {only}",
+                                c.trim_start_matches("crate::"),
+                                lit_text(lit),
+                                g.trim_start_matches("crate::"),
+                                site(k, c, *line)
+                            ));
+                        }
+                        break;
+                    }
+                } else if let Some((_, q)) = a.fwd.iter().find(|(i, _)| *i == at) {
+                    need.push((q.clone(), want.clone()));
+                }
+            }
+            if !ok || !consistent(&need) {
+                continue;
+            }
+            out.lines.insert(*line);
+            if need.is_empty() {
+                any = true;
+            } else {
+                need.sort();
+                need.dedup();
+                if !alts.contains(&need) {
+                    alts.push(need);
+                }
+            }
+        }
+    }
+    out.req = if any {
+        Some(None)
+    } else if alts.is_empty() {
+        None
+    } else {
+        Some(Some(alts))
+    };
+    out
+}
+
+fn live<'a>(k: &'a Crate, rev: &HashMap<&'a str, Vec<Edge<'a>>>, targets: &BTreeSet<&'a str>) -> Live<'a> {
+    let mut req: HashMap<&str, Req> = targets.iter().map(|t| (*t, None)).collect();
+    let mut q: VecDeque<&str> = targets.iter().copied().collect();
+    while let Some(g) = q.pop_front() {
+        let rg = req[g].clone();
+        for &(c, _, _) in rev.get(g).into_iter().flatten() {
+            if targets.contains(c) || matches!(req.get(c), Some(None)) {
+                continue;
+            }
+            let Some(new) = via(k, c, g, &rg).req else { continue };
+            let merged: Req = match (req.get(c), new) {
+                (None, n) => n,
+                (Some(Some(old)), Some(n)) => {
+                    let mut all = old.clone();
+                    for a in n {
+                        if !all.contains(&a) {
+                            all.push(a);
+                        }
+                    }
+                    if all.len() == old.len() {
+                        continue;
+                    }
+                    Some(all)
+                }
+                (Some(Some(_)), None) => None,
+                (Some(None), _) => continue,
+            };
+            // Too many ways to tell apart: whatever it is given.
+            req.insert(c, merged.filter(|a| a.len() <= MAX_ALTS));
+            q.push_back(c);
+        }
+    }
+    let mut lines = HashMap::new();
+    for (&g, rg) in &req {
+        for &(c, _, _) in rev.get(g).into_iter().flatten() {
+            let v = via(k, c, g, rg);
+            if !v.lines.is_empty() {
+                lines.insert((c, g), v.lines);
+            }
+        }
+    }
+    Live { req, lines }
+}
+
 /// `fxmap callers NODE`: the functions that call NODE, as a tree upward to `depth` levels,
 /// then every transitive caller summed up by module. For a module, the calls into it
 /// from outside it.
@@ -257,8 +434,18 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
             (want.to_string(), Some(by))
         }
     };
-    let rev = reverse(k);
+    let rev_all = reverse(k);
     let inside: BTreeSet<String> = members(k, &id).into_iter().collect();
+    // The callers that can get here with the values they pass (see `Live`).
+    let targets: BTreeSet<&str> = match &ext {
+        Some(by) => by.keys().copied().collect(),
+        None => inside.iter().filter_map(|s| k.fns.get_key_value(s).map(|(n, _)| n.as_str())).collect(),
+    };
+    let lv = live(k, &rev_all, &targets);
+    let rev: HashMap<&str, Vec<Edge>> = rev_all
+        .iter()
+        .map(|(g, es)| (*g, es.iter().filter(|(c, _, _)| lv.lines.contains_key(&(*c, *g))).copied().collect()))
+        .collect();
     let is_mod = k.modules.contains_key(&id);
     let mut out = String::new();
     let mut lines = 0;
@@ -277,6 +464,7 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
         lines: &mut usize,
         cut: &mut bool,
         full: bool,
+        live: &HashMap<(&'a str, &'a str), BTreeSet<usize>>,
     ) {
         let edges: Vec<&Edge> = rev.get(id).into_iter().flatten().filter(|e| !skip.contains(e.0)).collect();
         let n_weak = edges.iter().filter(|e| weak(e.2)).count();
@@ -298,8 +486,10 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
             let ind = "  ".repeat(d);
             // Every call of it in the caller, by line, with the condition each is under: what
             // tells a caller that can reach it from one that does.
-            let mut all: BTreeSet<usize> = k.fns[c].calls.iter().filter(|(t, _, _)| t == id).map(|(_, l, _)| *l).collect();
-            all.insert(line);
+            let all: BTreeSet<usize> = match live.iter().find(|((a, b), _)| *a == c && *b == id) {
+                Some((_, ls)) => ls.clone(),
+                None => k.fns[c].calls.iter().filter(|(t, _, _)| t == id).map(|(_, l, _)| *l).chain([line]).collect(),
+            };
             let mut l = format!("{ind}<- {c}  (calls it {}){}", sites(k, c, &all), hop_note(hop));
             let n_up = rev.get(c).map_or(0, |v| v.iter().filter(|e| !skip.contains(e.0)).count());
             let expand = d + 1 < depth;
@@ -314,7 +504,7 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
             *lines += 1;
             if !again && expand {
                 seen.insert(c);
-                up(k, rev, c, d + 1, depth, skip, seen, out, lines, cut, full);
+                up(k, rev, c, d + 1, depth, skip, seen, out, lines, cut, full, live);
             }
         }
     }
@@ -332,7 +522,7 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
             }
             out.push_str(&format!("{f}\n"));
             lines += 1;
-            up(k, &rev, f, 1, depth, &inside, &mut seen, &mut out, &mut lines, &mut cut, full);
+            up(k, &rev, f, 1, depth, &inside, &mut seen, &mut out, &mut lines, &mut cut, full, &lv.lines);
         }
     } else if let Some(by) = &ext {
         out.push_str(&format!(
@@ -354,7 +544,7 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
             out.push('\n');
             lines += 1;
             if depth > 1 && seen.insert(c) {
-                up(k, &rev, c, 2, depth + 1, &inside, &mut seen, &mut out, &mut lines, &mut cut, full);
+                up(k, &rev, c, 2, depth + 1, &inside, &mut seen, &mut out, &mut lines, &mut cut, full, &lv.lines);
             }
         }
         if cut {
@@ -365,7 +555,7 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
         let f = &k.fns[&id];
         out.push_str(&format!("{id}  ({}:{})\n", k.rel(&f.file), f.line));
         seen.insert(&f.id);
-        up(k, &rev, &id, 1, depth, &inside, &mut seen, &mut out, &mut lines, &mut cut, full);
+        up(k, &rev, &id, 1, depth, &inside, &mut seen, &mut out, &mut lines, &mut cut, full, &lv.lines);
     }
     if cut {
         out.push_str(&format!("... more not shown (output is capped at {MAX_LINES} lines; use a smaller depth, or ask for one caller)\n"));
@@ -382,8 +572,40 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
             }
         }
     }
+    // The functions the values passed rule out: they call the way here, never with a value
+    // the call on the way is made for.
+    let mut blind: BTreeSet<&str> = BTreeSet::new();
+    let mut q: VecDeque<&str> = inside.iter().map(String::as_str).collect();
+    while let Some(cur) = q.pop_front() {
+        for &(c, _, _) in rev_all.get(cur).into_iter().flatten() {
+            if !inside.contains(c) && blind.insert(c) {
+                q.push_back(c);
+            }
+        }
+    }
+    let left_out = blind.iter().filter(|c| !dist.contains_key(*c)).count();
+    let left_note = if left_out == 0 {
+        String::new()
+    } else {
+        let mut near: Vec<(&str, usize)> = inside.iter().map(|s| (s.as_str(), 0)).chain(dist.iter().map(|(c, d)| (*c, *d))).collect();
+        near.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(b.0)));
+        let mut why: Vec<String> = vec![];
+        for (g, _) in near {
+            let Some(rg) = lv.req.get(g) else { continue };
+            for &(c, _, _) in rev_all.get(g).into_iter().flatten() {
+                if why.len() < 2 && !lv.lines.contains_key(&(c, g)) {
+                    why.extend(via(k, c, g, rg).why);
+                }
+            }
+        }
+        format!(
+            "not counted: {left_out} function{} that call the way here only with a value the call is not made for{}\n",
+            if left_out == 1 { "" } else { "s" },
+            if why.is_empty() { String::new() } else { format!(" ({})", why.join("; ")) }
+        )
+    };
     if dist.is_empty() {
-        out.push_str(&format!("no callers ({SCOPE_NOTE})\n"));
+        out.push_str(&format!("no callers ({SCOPE_NOTE})\n{left_note}"));
         return Ok(out);
     }
     // The same, through plain calls only (no dynamic calls or drops).
@@ -428,6 +650,7 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
         let more = if public.len() > 15 { format!(", and {} more", public.len() - 15) } else { String::new() };
         out.push_str(&format!("public functions among them ({}, nearest first): {}{more}\n", public.len(), shown.join(", ")));
     }
+    out.push_str(&left_note);
     out.push_str(&format!("({SCOPE_NOTE})\n"));
     Ok(out)
 }
@@ -442,7 +665,7 @@ pub fn path(k: &Crate, from: &str, to: &str) -> Result<String, String> {
     if src.is_empty() || dst.is_empty() {
         return Err(format!("`{}` has no functions", if src.is_empty() { &from } else { &to }));
     }
-    let found = bfs(k, &src, &dst);
+    let found = bfs(k, &src, &dst, true);
     let mut out = String::new();
     match found {
         Some(chain) => {
@@ -459,7 +682,9 @@ pub fn path(k: &Crate, from: &str, to: &str) -> Result<String, String> {
         None => {
             out.push_str(&format!("no call path from {from} to {to}"));
             let back: BTreeSet<String> = src.iter().cloned().collect();
-            if bfs(k, &dst.iter().cloned().collect::<Vec<_>>(), &back).is_some() {
+            if let Some(chain) = bfs(k, &src, &dst, false) {
+                out.push_str(&format!(" for the values passed on the way\n  {}", blocked(k, &chain)));
+            } else if bfs(k, &dst.iter().cloned().collect::<Vec<_>>(), &back, true).is_some() {
                 out.push_str(&format!(" (but {to} reaches {from}; ask for that path)"));
             }
             out.push_str(&format!("\n({SCOPE_NOTE}; calls through function pointers are not followed)\n"));
@@ -504,7 +729,7 @@ pub fn path_ext(k: &Crate, from: &str, to: &str) -> Result<String, String> {
         .filter(|f| f.ext_sites.iter().any(|(_, p, _, _, c)| hit(p, c)) || f.ext_calls.iter().any(|(p, _)| p == to))
         .map(|f| f.id.clone())
         .collect();
-    let Some(chain) = bfs(k, &src, &dst) else {
+    let Some(chain) = bfs(k, &src, &dst, true) else {
         return Ok(format!(
             "not recorded: fxmap has no chain from {from} to {to}. This is not a proof that there is none. \r
              Inside a dependency fxmap keeps only the chains to where effects happen, so it finds `{to}` \r
@@ -531,39 +756,111 @@ pub fn path_ext(k: &Crate, from: &str, to: &str) -> Result<String, String> {
     Ok(out)
 }
 
+/// A function on a chain, and the values of its parameters that the chain settles.
+type State = (String, Vec<(String, ArgLit)>);
+
+/// The parameters of `t` whose value is known when `cur` calls it with `args`: the literal
+/// arguments, and what `cur` passes on of its own. A closure written in `cur` sees `cur`'s.
+fn passed_on(k: &Crate, cur: &State, t: &str, args: &Option<CallArgs>) -> Vec<(String, ArgLit)> {
+    let g = &k.fns[t];
+    let mut fixed = if g.owner.as_deref() == Some(cur.0.as_str()) {
+        cur.1.clone()
+    } else {
+        args.as_ref().map(|a| crate::analyze::fixed_params(g, a, &cur.1)).unwrap_or_default()
+    };
+    fixed.sort();
+    fixed.dedup();
+    fixed
+}
+
 /// Shortest chain of (function, line of the call that reached it, hop) from any of `src`
 /// to any of `dst`. Certain calls are preferred: `Drop` edges are only used when there is
-/// no chain without them.
-fn bfs(k: &Crate, src: &[String], dst: &BTreeSet<String>) -> Option<Vec<(String, usize, Hop)>> {
+/// no chain without them. With `values`, a call made only for some values of a parameter
+/// (`match action: Action::Login(..)`) is not taken on a chain that passed another.
+fn bfs(k: &Crate, src: &[String], dst: &BTreeSet<String>, values: bool) -> Option<Vec<(String, usize, Hop)>> {
     if let Some(s) = src.iter().find(|s| dst.contains(*s)) {
         return Some(vec![(s.clone(), 0, Hop::Call)]);
     }
+    let starts: BTreeSet<&str> = src.iter().map(String::as_str).collect();
     for allow_drop in [false, true] {
-        let mut prev: HashMap<&str, (&str, usize, Hop)> = HashMap::new();
-        let mut q: VecDeque<&str> = src.iter().map(String::as_str).collect();
-        let starts: BTreeSet<&str> = src.iter().map(String::as_str).collect();
+        let mut prev: BTreeMap<State, (State, usize, Hop)> = BTreeMap::new();
+        let mut q: VecDeque<State> = src.iter().map(|s| (s.clone(), vec![])).collect();
         while let Some(cur) = q.pop_front() {
-            for (t, line, hop) in &k.fns[cur].calls {
-                if (*hop == Hop::Drop && !allow_drop) || starts.contains(t.as_str()) || prev.contains_key(t.as_str()) {
+            let f = &k.fns[&cur.0];
+            for (targets, line, guard, args) in &f.call_sites {
+                if guard.iter().any(|(n, want)| cur.1.iter().any(|(m, lit)| m == n && !want.admits(lit))) {
                     continue;
                 }
-                prev.insert(t, (cur, *line, *hop));
-                if dst.contains(t) {
-                    let mut chain = vec![];
-                    let mut at: &str = t;
-                    while let Some(&(p, line, hop)) = prev.get(at) {
-                        chain.push((at.to_string(), line, hop));
-                        at = p;
+                for t in targets {
+                    let hop = f.calls.iter().find(|(x, l, _)| x == t && l == line).map_or(Hop::Call, |c| c.2);
+                    if (hop == Hop::Drop && !allow_drop) || starts.contains(t.as_str()) {
+                        continue;
                     }
-                    chain.push((at.to_string(), 0, Hop::Call));
-                    chain.reverse();
-                    return Some(chain);
+                    let next: State = (t.clone(), if values { passed_on(k, &cur, t, args) } else { vec![] });
+                    if prev.contains_key(&next) {
+                        continue;
+                    }
+                    prev.insert(next.clone(), (cur.clone(), *line, hop));
+                    if dst.contains(t) {
+                        let mut chain = vec![];
+                        let mut at = next;
+                        while let Some((p, line, hop)) = prev.get(&at) {
+                            chain.push((at.0.clone(), *line, *hop));
+                            at = p.clone();
+                        }
+                        chain.push((at.0, 0, Hop::Call));
+                        chain.reverse();
+                        return Some(chain);
+                    }
+                    q.push_back(next);
                 }
-                q.push_back(t);
             }
         }
     }
     None
+}
+
+/// Where a chain that exists in the graph stops once the values passed along it are followed.
+fn blocked(k: &Crate, chain: &[(String, usize, Hop)]) -> String {
+    let mut cur: State = (chain[0].0.clone(), vec![]);
+    // Who passed each value that is known: the parameter -> (the function, the line).
+    let mut origin: BTreeMap<String, (String, usize)> = BTreeMap::new();
+    for w in chain.windows(2) {
+        let (t, line, _) = &w[1];
+        let f = &k.fns[&cur.0];
+        let Some((_, _, guard, args)) = f.call_sites.iter().find(|(ts, l, _, _)| l == line && ts.contains(t)) else { break };
+        if let Some((n, _)) = guard.iter().find(|(n, want)| cur.1.iter().any(|(m, lit)| m == n && !want.admits(lit))) {
+            let lit = &cur.1.iter().find(|(m, _)| m == n).unwrap().1;
+            let by = origin.get(n).map(|(p, l)| format!(" (passed by {p} at {})", site(k, p, *l))).unwrap_or_default();
+            return format!(
+                "the shortest chain in the graph stops in {}: it is called with `{n}` = `{}`{by}, and its call of {t} is {}",
+                cur.0,
+                lit_text(lit),
+                sites(k, &cur.0, &BTreeSet::from([*line]))
+            );
+        }
+        let g = &k.fns[t];
+        let mut next_origin = BTreeMap::new();
+        if g.owner.as_deref() == Some(cur.0.as_str()) {
+            next_origin = origin.clone();
+        } else if let Some(a) = args {
+            let shift = (a.path_call && g.is_method) as usize;
+            let name = |pos: usize| pos.checked_sub(shift).and_then(|p| g.params.iter().find(|(q, _)| *q == p)).map(|(_, n)| n.clone());
+            for (pos, _) in &a.lits {
+                if let Some(n) = name(*pos) {
+                    next_origin.insert(n, (cur.0.clone(), *line));
+                }
+            }
+            for (pos, p) in &a.fwd {
+                if let (Some(n), Some(o)) = (name(*pos), origin.get(p)) {
+                    next_origin.insert(n, o.clone());
+                }
+            }
+        }
+        cur = (t.clone(), passed_on(k, &cur, t, args));
+        origin = next_origin;
+    }
+    "a call on the shortest chain in the graph is made only for other values".to_string()
 }
 
 #[cfg(test)]
@@ -595,5 +892,86 @@ mod tests {
         let p = path(&k, "crate::main", "storage::append").unwrap();
         assert!(p.contains("-> crate::cli::run") && p.contains("-> crate::storage::append"), "{p}");
         assert!(path(&k, "storage::append", "crate::main").unwrap().starts_with("no call path"));
+    }
+
+    /// A call made in some arms of a `match` on a parameter is not reached by a caller that
+    /// passes another variant, directly or through a function that passes it on.
+    #[test]
+    fn values_passed_are_followed() {
+        let dir = std::env::temp_dir().join(format!("fxmap-test-values-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]
+name = \"demo\"
+version = \"0.1.0\"
+").unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            r#"
+pub enum Action { Get, Login(String), Logout }
+fn save() { std::fs::write("creds", "").ok(); }
+fn perform(action: &Action) {
+    match action {
+        Action::Get => { std::env::var("TOKEN").ok(); }
+        Action::Login(_) => save(),
+        Action::Logout => save(),
+    }
+}
+fn act(action: Action) { perform(&action); }
+pub fn token() { act(Action::Get); }
+pub fn login(t: String) { act(Action::Login(t)); }
+pub fn logout() { act(Action::Logout); }
+// A local under the parameter's name: nothing is concluded from the argument.
+fn shadowed(action: Option<Action>) {
+    let action = action.unwrap_or(Action::Logout);
+    match action {
+        Action::Logout => save(),
+        _ => {}
+    }
+}
+pub fn uses_shadowed() { shadowed(Some(Action::Get)); }
+fn maybe(dir: Option<&str>) {
+    if let Some(d) = dir { std::fs::create_dir_all(d).ok(); }
+}
+pub fn without() { maybe(None); }
+pub fn with() { maybe(Some("x")); }
+fn rest(action: Action) {
+    match action {
+        Action::Get => {}
+        _ => save(),
+    }
+}
+pub fn rest_get() { rest(Action::Get); }
+pub fn rest_logout() { rest(Action::Logout); }
+// A wrapper that derefs to the enum matched: its own name says nothing of the variant.
+pub struct Wrapped(Action);
+impl std::ops::Deref for Wrapped { type Target = Action; fn deref(&self) -> &Action { &self.0 } }
+fn through(w: Wrapped) {
+    match *w {
+        Action::Logout => save(),
+        _ => {}
+    }
+}
+pub fn wraps() { through(Wrapped(Action::Logout)); }
+"#,
+        )
+        .unwrap();
+        let mut k = crate::parse::load_crate(&dir).unwrap();
+        crate::analyze::analyze(&mut k, &BTreeMap::new(), None, &Default::default());
+        std::fs::remove_dir_all(&dir).ok();
+        let has = |f: &str, e: &str| k.fns[f].effects.contains_key(e);
+        assert!(has("crate::token", "env") && !has("crate::token", "fs.write"), "{:?}", k.fns["crate::token"].effects.keys());
+        assert!(has("crate::login", "fs.write") && has("crate::logout", "fs.write"));
+        assert!(has("crate::uses_shadowed", "fs.write"));
+        assert!(!has("crate::without", "fs.write") && has("crate::with", "fs.write"));
+        assert!(!has("crate::rest_get", "fs.write") && has("crate::rest_logout", "fs.write"));
+        assert!(has("crate::wraps", "fs.write"));
+        let c = callers(&k, "save", 16, false).unwrap();
+        assert!(c.contains("<- crate::login") && c.contains("<- crate::logout") && c.contains("<- crate::uses_shadowed"), "{c}");
+        assert!(c.contains("<- crate::rest_logout") && !c.contains("<- crate::rest_get"), "{c}");
+        assert!(!c.contains("<- crate::token"), "{c}");
+        assert!(c.contains("not counted: 2 functions") && c.contains("passes `Action::Get` to act"), "{c}");
+        let p = path(&k, "crate::token", "save").unwrap();
+        assert!(p.starts_with("no call path") && p.contains("for the values passed") && p.contains("`action` = `Action::Get`"), "{p}");
+        assert!(path(&k, "crate::login", "save").unwrap().contains("-> crate::save"));
     }
 }

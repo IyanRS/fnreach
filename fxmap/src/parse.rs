@@ -14,6 +14,11 @@ use syn::visit_mut::VisitMut;
 use crate::hash::hash_str;
 use crate::model::*;
 
+thread_local! {
+    /// Names a `use .. as ..` gives or hides in the crate being read (both sides).
+    static RENAMED: std::cell::RefCell<BTreeSet<String>> = const { std::cell::RefCell::new(BTreeSet::new()) };
+}
+
 pub fn load_crate(root: &Path) -> Result<Crate, String> {
     load(root, None, true)
 }
@@ -27,6 +32,7 @@ pub fn load_crate_with(root: &Path, features: Option<&BTreeSet<String>>) -> Resu
 /// `bins`: also read the crate's binaries (`src/main.rs`, `src/bin/`, `[[bin]] path`), each
 /// as a module `crate::bin_<name>` of the library, so that `main` is a function like others.
 fn load(root: &Path, features: Option<&BTreeSet<String>>, bins: bool) -> Result<Crate, String> {
+    RENAMED.with(|s| s.borrow_mut().clear());
     // The library's root file: `[lib] path` in Cargo.toml if set, else src/lib.rs or src/main.rs.
     let manifest = std::fs::read_to_string(root.join("Cargo.toml")).ok().and_then(|t| toml::from_str::<toml::Value>(&t).ok());
     let lib_path = manifest.as_ref().and_then(|t| t.get("lib")?.get("path")?.as_str().map(|p| root.join(p)));
@@ -59,6 +65,22 @@ fn load(root: &Path, features: Option<&BTreeSet<String>>, bins: bool) -> Result<
         for (name, file) in bin_targets(root, manifest.as_ref(), &package) {
             if file != entry {
                 walk_bin(&mut k, &lib, &name, file);
+            }
+        }
+    }
+    // A variant imported under another name (`use Action::Login as DoLogin`) does not match
+    // itself by name: nothing is concluded from a name that is renamed anywhere in the crate.
+    let renamed = RENAMED.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    if !renamed.is_empty() {
+        for f in k.fns.values_mut() {
+            for g in f.guards.values_mut() {
+                g.retain(|(_, w)| match w {
+                    Want::In(vs) | Want::NotIn(vs) => !vs.iter().any(|v| v.split("::").any(|n| renamed.contains(n))),
+                    Want::Is(_) => true,
+                });
+            }
+            for c in f.const_args.values_mut() {
+                c.lits.retain(|(_, l)| !matches!(l, ArgLit::Variant(v) if v.split("::").any(|n| renamed.contains(n))));
             }
         }
     }
@@ -501,11 +523,36 @@ fn make_fn(
         generics_of(g, &mut generics);
     }
     generics_of(&sig.generics, &mut generics);
+    // Every parameter with a name, by position among the arguments (the receiver not counted).
+    let params: Vec<(usize, String)> = sig
+        .inputs
+        .iter()
+        .filter(|a| matches!(a, syn::FnArg::Typed(_)))
+        .enumerate()
+        .filter_map(|(i, a)| match a {
+            syn::FnArg::Typed(pt) => match &*pt.pat {
+                syn::Pat::Ident(pi) => Some((i, pi.ident.to_string())),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
     let mut v = BodyVisitor { bool_params: bool_params.iter().map(|(_, n)| n.clone()).collect(), ..Default::default() };
+    // `Self::Login` in an `impl Action`: `Action::Login`.
+    v.self_name = self_ty
+        .map(|t| t.rsplit([' ', '&', '*']).next().unwrap_or(t))
+        .map(|t| t.split('<').next().unwrap_or(t))
+        .map(|t| t.rsplit("::").next().unwrap_or(t).to_string())
+        .filter(|t| is_variant_name(t));
     for a in &sig.inputs {
         if let syn::FnArg::Typed(pt) = a {
             if let syn::Pat::Ident(pi) = &*pt.pat {
                 v.env.insert(pi.ident.to_string(), dty(&pt.ty, &generics).map(RTy::Decl));
+                // A parameter the body cannot change: `#name` is in scope for as long as the
+                // name still means what the caller passed (see `intact_param`).
+                if pi.mutability.is_none() && !matches!(&*pt.ty, syn::Type::Reference(r) if r.mutability.is_some()) {
+                    v.env.insert(format!("#{}", pi.ident), None);
+                }
                 v.given.insert(pi.ident.to_string());
                 v.fn_params.insert(pi.ident.to_string());
             }
@@ -572,7 +619,7 @@ fn make_fn(
         ret,
         errors: error_types(sig),
         ret_types: ret_types(sig, self_ty),
-        bool_params,
+        params,
         ..Func::from_body(v.body)
     };
     (f, v.closures)
@@ -740,7 +787,7 @@ impl Func {
             direct: b.direct,
             errors: BTreeSet::new(),
             ret_types: vec![],
-            bool_params: vec![],
+            params: vec![],
             guards: b.guards,
             conds: b.conds,
             const_args: b.const_args,
@@ -760,6 +807,7 @@ impl Func {
             holes: vec![],
             callees: BTreeMap::new(),
             calls: vec![],
+            call_sites: vec![],
             effects: BTreeMap::new(),
             unsure: BTreeSet::new(),
             recv_types: BTreeMap::new(),
@@ -1133,7 +1181,7 @@ struct Body {
     direct: Vec<(String, String, usize)>,
     guards: BTreeMap<(usize, usize), Guard>,
     conds: BTreeMap<(usize, usize), String>,
-    const_args: BTreeMap<(usize, usize), (Vec<(usize, bool)>, bool)>,
+    const_args: BTreeMap<(usize, usize), CallArgs>,
     fn_calls: Vec<(RTy, usize, usize)>,
     struct_fns: Vec<(Segs, Segs)>,
     value_calls: Vec<(String, usize)>,
@@ -1187,7 +1235,9 @@ struct BodyVisitor {
     sinks: BTreeMap<(usize, usize), Sink>,
     todo: bool,
     bool_params: Vec<String>,
-    /// The `bool` parameter values the code being visited runs under.
+    /// The type of the `impl` the function is in, by its name alone.
+    self_name: Option<String>,
+    /// The parameter values the code being visited runs under.
     guard: Guard,
     /// The conditions (branches, arms, loops) the code being visited runs under, innermost last.
     cond: Vec<String>,
@@ -1485,13 +1535,80 @@ impl BodyVisitor {
         }
     }
 
-    /// What `cond` being true, and being false, says about `bool` parameters.
+    /// `e` is a parameter of the function as the caller passed it, not a local of the same
+    /// name: `action`, `&action`, `*action`, `action.clone()`, `opt.as_ref()`.
+    fn intact_param(&self, e: &syn::Expr) -> Option<String> {
+        match e {
+            syn::Expr::Paren(p) => self.intact_param(&p.expr),
+            syn::Expr::Group(g) => self.intact_param(&g.expr),
+            syn::Expr::Reference(r) => self.intact_param(&r.expr),
+            syn::Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => self.intact_param(&u.expr),
+            syn::Expr::MethodCall(m)
+                if m.args.is_empty() && ["as_ref", "as_deref", "clone"].contains(&m.method.to_string().as_str()) =>
+            {
+                self.intact_param(&m.receiver)
+            }
+            syn::Expr::Path(p) => {
+                let n = p.path.get_ident()?.to_string();
+                self.env.contains_key(&format!("#{n}")).then_some(n)
+            }
+            _ => None,
+        }
+    }
+
+    /// What the arguments of a call say: see `CallArgs`.
+    fn call_args<'a>(&self, args: impl Iterator<Item = &'a syn::Expr>, path_call: bool) -> Option<CallArgs> {
+        let mut c = CallArgs { path_call, ..Default::default() };
+        for (i, a) in args.enumerate() {
+            if let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Bool(b), .. }) = a {
+                c.lits.push((i, ArgLit::Bool(b.value)));
+            } else if let Some(v) = variant_lit(a, self.self_name.as_deref()) {
+                c.lits.push((i, ArgLit::Variant(v)));
+            } else if let Some(p) = self.intact_param(a) {
+                c.fwd.push((i, p));
+            }
+        }
+        (!c.lits.is_empty() || !c.fwd.is_empty()).then_some(c)
+    }
+
+    /// What `if let PAT = param` matching, and not matching, says about the parameter. Of
+    /// `a && b`, the first only: a later one may test a name the first has bound.
+    fn let_guard(&self, cond: &syn::Expr) -> (Guard, Guard) {
+        match cond {
+            syn::Expr::Paren(p) => self.let_guard(&p.expr),
+            syn::Expr::Binary(b) if matches!(b.op, syn::BinOp::And(_)) => (self.let_guard(&b.left).0, vec![]),
+            syn::Expr::Let(l) => match (self.intact_param(&l.expr), pat_kind(&l.pat, self.self_name.as_deref())) {
+                (Some(n), PatKind::Variants(vs, total)) => {
+                    let no = if total { vec![(n.clone(), Want::NotIn(vs.clone()))] } else { vec![] };
+                    (vec![(n, Want::In(vs))], no)
+                }
+                _ => (vec![], vec![]),
+            },
+            _ => (vec![], vec![]),
+        }
+    }
+
+    /// What `cond` being true, and being false, says about parameters.
     fn cond_guard(&self, cond: &syn::Expr) -> (Guard, Guard) {
         match cond {
             syn::Expr::Path(p) => match p.path.get_ident().map(|i| i.to_string()) {
-                Some(n) if self.bool_params.contains(&n) => (vec![(n.clone(), true)], vec![(n, false)]),
+                Some(n) if self.bool_params.contains(&n) => (vec![(n.clone(), Want::Is(true))], vec![(n, Want::Is(false))]),
                 _ => (vec![], vec![]),
             },
+            // `opt.is_some()`, `res.is_err()` on a parameter.
+            syn::Expr::MethodCall(m) if m.args.is_empty() => {
+                let (yes, no) = match m.method.to_string().as_str() {
+                    "is_some" => ("Some", "None"),
+                    "is_none" => ("None", "Some"),
+                    "is_ok" => ("Ok", "Err"),
+                    "is_err" => ("Err", "Ok"),
+                    _ => return (vec![], vec![]),
+                };
+                match self.intact_param(&m.receiver) {
+                    Some(n) => (vec![(n.clone(), Want::In(vec![yes.to_string()]))], vec![(n, Want::In(vec![no.to_string()]))]),
+                    None => (vec![], vec![]),
+                }
+            }
             syn::Expr::Unary(u) if matches!(u.op, syn::UnOp::Not(_)) => {
                 let (t, f) = self.cond_guard(&u.expr);
                 (f, t)
@@ -1512,14 +1629,116 @@ impl BodyVisitor {
     }
 }
 
-/// Literal `true`/`false` arguments: (position, value).
-fn const_bools<'a>(args: impl Iterator<Item = &'a syn::Expr>) -> Vec<(usize, bool)> {
-    args.enumerate()
-        .filter_map(|(i, a)| match a {
-            syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Bool(b), .. }) => Some((i, b.value)),
+/// A name that reads as an enum variant: `Login`, `Some`. Not a constant (`MAX`, `A`), which
+/// a pattern compares by value.
+fn is_variant_name(n: &str) -> bool {
+    n.chars().next().is_some_and(|c| c.is_uppercase()) && n.chars().any(|c| c.is_lowercase())
+}
+
+/// `Action::Login` for a path that reads as an enum variant, with `Self` named when the
+/// `impl`'s type is known; `Some`, `None`, `Ok` and `Err` without their enum; the name alone
+/// when no enum is written (`Login`, `module::Unit`).
+fn variant_path(p: &syn::Path, self_name: Option<&str>) -> Option<String> {
+    let mut it = p.segments.iter().rev();
+    let last = it.next()?.ident.to_string();
+    if !is_variant_name(&last) {
+        return None;
+    }
+    if ["Some", "None", "Ok", "Err"].contains(&last.as_str()) {
+        return Some(last);
+    }
+    Some(match (it.next().map(|s| s.ident.to_string()), self_name) {
+        (Some(e), Some(n)) if e == "Self" => format!("{n}::{last}"),
+        (Some(e), _) if e != "Self" && is_variant_name(&e) => format!("{e}::{last}"),
+        _ => last,
+    })
+}
+
+/// The variant an argument is, when it is written out: `Action::Get(op)`, `None`,
+/// `Mode::Edit { path }`, behind `&` or not.
+fn variant_lit(e: &syn::Expr, self_name: Option<&str>) -> Option<String> {
+    match e {
+        syn::Expr::Paren(p) => variant_lit(&p.expr, self_name),
+        syn::Expr::Group(g) => variant_lit(&g.expr, self_name),
+        syn::Expr::Reference(r) => variant_lit(&r.expr, self_name),
+        syn::Expr::Path(p) if p.qself.is_none() => variant_path(&p.path, self_name),
+        syn::Expr::Call(c) => match &*c.func {
+            syn::Expr::Path(p) if p.qself.is_none() => variant_path(&p.path, self_name),
             _ => None,
-        })
-        .collect()
+        },
+        syn::Expr::Struct(s) if s.qself.is_none() => variant_path(&s.path, self_name),
+        _ => None,
+    }
+}
+
+/// What a pattern says of the value it is matched against.
+enum PatKind {
+    /// It is one of these variants; `true` when every value of those variants matches.
+    Variants(Vec<String>, bool),
+    /// Anything matches: `_`, a name.
+    Any,
+    /// Nothing that can be told by a variant's name.
+    Other,
+}
+
+fn pat_kind(p: &syn::Pat, self_name: Option<&str>) -> PatKind {
+    let named = |path: &syn::Path, total: bool| match variant_path(path, self_name) {
+        Some(n) => PatKind::Variants(vec![n], total),
+        None => PatKind::Other,
+    };
+    match p {
+        syn::Pat::Wild(_) => PatKind::Any,
+        syn::Pat::Paren(p) => pat_kind(&p.pat, self_name),
+        syn::Pat::Reference(r) => pat_kind(&r.pat, self_name),
+        syn::Pat::Ident(i) => match &i.subpat {
+            Some((_, sub)) => pat_kind(sub, self_name),
+            None => {
+                let n = i.ident.to_string();
+                if is_variant_name(&n) {
+                    PatKind::Variants(vec![n], true)
+                } else if n.chars().next().is_some_and(|c| c.is_lowercase() || c == '_') {
+                    PatKind::Any
+                } else {
+                    PatKind::Other
+                }
+            }
+        },
+        syn::Pat::Path(p) if p.qself.is_none() => named(&p.path, true),
+        syn::Pat::TupleStruct(t) if t.qself.is_none() => named(&t.path, t.elems.iter().all(irrefutable)),
+        syn::Pat::Struct(st) if st.qself.is_none() => named(&st.path, st.fields.iter().all(|f| irrefutable(&f.pat))),
+        syn::Pat::Or(o) => {
+            let mut all = vec![];
+            let mut total = true;
+            for c in &o.cases {
+                match pat_kind(c, self_name) {
+                    PatKind::Variants(vs, t) => {
+                        all.extend(vs);
+                        total &= t;
+                    }
+                    PatKind::Any => return PatKind::Any,
+                    PatKind::Other => return PatKind::Other,
+                }
+            }
+            PatKind::Variants(all, total)
+        }
+        _ => PatKind::Other,
+    }
+}
+
+/// A pattern every value matches: `_`, `..`, a name, a tuple of those.
+fn irrefutable(p: &syn::Pat) -> bool {
+    match p {
+        syn::Pat::Wild(_) | syn::Pat::Rest(_) => true,
+        syn::Pat::Ident(i) => {
+            let n = i.ident.to_string();
+            n.chars().next().is_some_and(|c| c.is_lowercase() || c == '_') && i.subpat.as_ref().is_none_or(|(_, s)| irrefutable(s))
+        }
+        syn::Pat::Reference(r) => irrefutable(&r.pat),
+        syn::Pat::Paren(p) => irrefutable(&p.pat),
+        syn::Pat::Type(t) => irrefutable(&t.pat),
+        syn::Pat::Tuple(t) => t.elems.iter().all(irrefutable),
+        _ => false,
+    }
 }
 
 impl<'ast> Visit<'ast> for BodyVisitor {
@@ -1527,6 +1746,8 @@ impl<'ast> Visit<'ast> for BodyVisitor {
     // pattern in a `match`, `for`, closure) hides an outer one of the same name.
     fn visit_block(&mut self, b: &'ast syn::Block) {
         let saved = self.env.clone();
+        // What a `let .. else` in the block says of a parameter ends with the block.
+        let n_guard = self.guard.len();
         // A `fn` declared in the block is callable anywhere in it (`fn open(..) -> io::Result<File>`).
         let saved_fns = self.local_fns.clone();
         let saved_uses = self.local_uses.clone();
@@ -1547,6 +1768,7 @@ impl<'ast> Visit<'ast> for BodyVisitor {
             Some(syn::Stmt::Expr(e, None)) => self.rty(e),
             _ => None,
         };
+        self.guard.truncate(n_guard);
         self.env = saved;
         self.local_fns = saved_fns;
         self.local_uses = saved_uses;
@@ -1669,9 +1891,26 @@ impl<'ast> Visit<'ast> for BodyVisitor {
             self.visit_attribute(a);
         }
         let from = self.field_of(&e.expr);
+        // `match action { Action::Login(..) => .. }` on a parameter: what each arm says of it.
+        // `_` after arms that take every `Get` and every `Login` is neither.
+        let param = self.intact_param(&e.expr);
+        let mut covered: Vec<String> = vec![];
         self.visit_expr(&e.expr);
         for arm in &e.arms {
             let saved = self.env.clone();
+            let n_guard = self.guard.len();
+            if let Some(p) = &param {
+                match pat_kind(&arm.pat, self.self_name.as_deref()) {
+                    PatKind::Variants(vs, total) => {
+                        self.guard.push((p.clone(), Want::In(vs.clone())));
+                        if total && arm.guard.is_none() {
+                            covered.extend(vs);
+                        }
+                    }
+                    PatKind::Any if !covered.is_empty() => self.guard.push((p.clone(), Want::NotIn(covered.clone()))),
+                    _ => {}
+                }
+            }
             for a in &arm.attrs {
                 self.visit_attribute(a);
             }
@@ -1690,6 +1929,7 @@ impl<'ast> Visit<'ast> for BodyVisitor {
             self.cond.push(c);
             self.visit_expr(&arm.body);
             self.cond.pop();
+            self.guard.truncate(n_guard);
             self.env = saved;
         }
     }
@@ -1721,16 +1961,25 @@ impl<'ast> Visit<'ast> for BodyVisitor {
 
     fn visit_pat_ident(&mut self, p: &'ast syn::PatIdent) {
         self.env.insert(p.ident.to_string(), None);
+        // A new value under a parameter's name: the name no longer says what the caller passed.
+        self.env.remove(&format!("#{}", p.ident));
         self.from_field.remove(&p.ident.to_string());
         visit::visit_pat_ident(self, p);
     }
 
     fn visit_local(&mut self, l: &'ast syn::Local) {
+        // `let Some(x) = opt else { return };` on a parameter: the rest of the block runs for
+        // that variant only.
+        let after = l.init.as_ref().filter(|i| i.diverge.is_some()).and_then(|i| match (self.intact_param(&i.expr), pat_kind(&l.pat, self.self_name.as_deref())) {
+            (Some(n), PatKind::Variants(vs, _)) => Some((n, Want::In(vs))),
+            _ => None,
+        });
         // `let Some(x) = opt else { .. }`: `x` is what `opt` holds.
         if let (Some(n), Some(init)) = (unwrapped_ident(&l.pat), &l.init) {
             let held = self.rty(&init.expr).map(|t| RTy::Unwrap(Box::new(t)));
             visit::visit_local(self, l);
             self.env.insert(n, held);
+            self.guard.extend(after);
             return;
         }
         let (name, declared) = match &l.pat {
@@ -1784,6 +2033,7 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         } else if let (syn::Pat::Struct(_) | syn::Pat::Tuple(_), Some(t)) = (&l.pat, inferred) {
             self.bind(&l.pat, t);
         }
+        self.guard.extend(after);
     }
 
     fn visit_expr_path(&mut self, e: &'ast syn::ExprPath) {
@@ -1815,9 +2065,8 @@ impl<'ast> Visit<'ast> for BodyVisitor {
             self.body.args.push((name, at.line, cond_text(a)));
         }
         if let Some(at) = named {
-            let c = const_bools(e.args.iter());
-            if !c.is_empty() {
-                self.body.const_args.insert((at.line, at.column), (c, true));
+            if let Some(c) = self.call_args(e.args.iter(), true) {
+                self.body.const_args.insert((at.line, at.column), c);
             }
             for a in &e.args {
                 self.sink(a, Sink::Call { at: (at.line, at.column), recv: None });
@@ -1980,9 +2229,8 @@ impl<'ast> Visit<'ast> for BodyVisitor {
             self.body.recv_call.insert((at.line, at.column), c);
         }
         self.at(at.line, at.column);
-        let c = const_bools(e.args.iter());
-        if !c.is_empty() {
-            self.body.const_args.insert((at.line, at.column), (c, false));
+        if let Some(c) = self.call_args(e.args.iter(), false) {
+            self.body.const_args.insert((at.line, at.column), c);
         }
         self.visit_expr(&e.receiver);
         let elem = if ELEM_CLOSURE_METHODS.contains(&e.method.to_string().as_str()) {
@@ -2014,8 +2262,12 @@ impl<'ast> Visit<'ast> for BodyVisitor {
     fn visit_expr_if(&mut self, e: &'ast syn::ExprIf) {
         // Names bound in the condition (`if let`) are in scope in the first branch only.
         let saved = self.env.clone();
+        // `if let Some(x) = opt` on a parameter, read before the pattern's names hide it.
+        let (let_true, let_false) = self.let_guard(&e.cond);
         self.visit_expr(&e.cond);
-        let (on_true, on_false) = self.cond_guard(&e.cond);
+        let (mut on_true, mut on_false) = self.cond_guard(&e.cond);
+        on_true.extend(let_true);
+        on_false.extend(let_false);
         let n = self.guard.len();
         let text = cond_text(&e.cond);
         // `--assume NAME=VALUE`: a branch the assumed values rule out is not read.
@@ -2121,6 +2373,11 @@ fn flatten_use(tree: &syn::UseTree, prefix: Segs, out: &mut BTreeMap<String, Seg
             if n != "self" {
                 full.push(n);
             }
+            RENAMED.with(|s| {
+                let mut s = s.borrow_mut();
+                s.insert(r.rename.to_string());
+                s.extend(full.last().cloned());
+            });
             out.insert(r.rename.to_string(), full);
         }
         syn::UseTree::Glob(_) => globs.push(prefix),

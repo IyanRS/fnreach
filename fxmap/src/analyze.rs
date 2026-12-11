@@ -609,9 +609,9 @@ fn type_text(r: &Resolver, module: &str, d: &DTy, params: &[String], prefix: &st
     })
 }
 
-/// A call site: the functions it can run, the line, how it was found, and its literal
-/// `bool` arguments (see `Func::const_args`).
-type Site = (Vec<String>, usize, Hop, Option<(Vec<(usize, bool)>, bool)>);
+/// A call site: the functions it can run, the line, how it was found, and what its
+/// arguments say (see `Func::const_args`).
+type Site = (Vec<String>, usize, Hop, Option<CallArgs>);
 
 /// What the first pass finds for one function: its call sites, the effects of its own code
 /// (and which of those are only possible), where each effect comes from, and the targets of
@@ -1582,8 +1582,15 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         sites.get_mut(id).unwrap().extend(drops);
     }
     for id in &ids {
-        k.fns.get_mut(id).unwrap().calls =
-            sites[id].iter().flat_map(|(t, line, hop, _)| t.iter().map(move |x| (x.clone(), *line, *hop))).collect();
+        let mut under: Vec<Guard> = vec![vec![]; sites[id].len()];
+        for (g, src) in &srcs[id] {
+            if let Src::Site(i) = src {
+                under[*i] = g.clone();
+            }
+        }
+        let f = k.fns.get_mut(id).unwrap();
+        f.calls = sites[id].iter().flat_map(|(t, line, hop, _)| t.iter().map(move |x| (x.clone(), *line, *hop))).collect();
+        f.call_sites = sites[id].iter().zip(under).map(|((t, line, _, args), g)| (t.clone(), *line, g, args.clone())).collect();
     }
 
     // Propagate effects along the call graph until nothing changes: first the certain ones
@@ -2218,56 +2225,85 @@ fn missing(p: &str, ext: &Extern, line: usize) -> Option<Hole> {
     })
 }
 
-/// Can `callee` have `effect` when called with these literal `bool` arguments? Not if every
-/// source of the effect in it runs only under parameter values the arguments rule out
-/// (`fn open(.., create: bool)` creates directories only `if create`; `open(.., false)` does
-/// not). One level deep: the callee's own callees are taken whole.
+/// Can `callee` have `effect` when called with these arguments? Not if every source of the
+/// effect in it runs only under parameter values the arguments rule out: `fn open(.., create:
+/// bool)` creates directories only `if create`, and `open(.., false)` does not; the arm
+/// `Action::Login(..)` of a `match action` is not run by `perform(Action::Get(..))`. A
+/// parameter the callee passes on as it is takes its value with it, a few calls deep.
 fn allowed(
     k: &Crate,
     sites: &BTreeMap<String, Vec<Site>>,
     srcs: &BTreeMap<String, Vec<(Guard, Src)>>,
     callee: &str,
-    consts: &Option<(Vec<(usize, bool)>, bool)>,
+    args: &Option<CallArgs>,
     effect: &str,
 ) -> bool {
-    let Some((args, path_call)) = consts else { return true };
-    let g = &k.fns[callee];
-    // In a path call `T::f(x, ..)` to a method, the receiver is the first argument.
-    let shift = (*path_call && g.is_method) as usize;
-    let fixed: Vec<(&str, bool)> = args
-        .iter()
-        .filter_map(|&(pos, v)| {
-            let pos = pos.checked_sub(shift)?;
-            g.bool_params.iter().find(|(p, _)| *p == pos).map(|(_, n)| (n.as_str(), v))
-        })
-        .collect();
+    let Some(args) = args else { return true };
+    if args.lits.is_empty() {
+        return true;
+    }
+    let fixed = fixed_params(&k.fns[callee], args, &[]);
     if fixed.is_empty() {
         return true;
     }
-    guarded_has(k, sites, srcs, callee, &fixed, effect)
+    guarded_has(k, sites, srcs, callee, &fixed, effect, FWD_DEPTH)
 }
 
-/// Does `f` have `effect` with its `bool` parameters fixed as in `fixed`? A closure written in
-/// `f` is part of its body: its `if create { .. }` tests `f`'s parameter.
+/// How many calls a fixed parameter is followed through when it is passed on.
+const FWD_DEPTH: usize = 3;
+
+/// The parameters of `g` whose value a call's arguments give: the literal ones, and the
+/// caller's own parameters of known value (`known`) passed on as they are.
+pub fn fixed_params(g: &Func, args: &CallArgs, known: &[(String, ArgLit)]) -> Vec<(String, ArgLit)> {
+    // In a path call `T::f(x, ..)` to a method, the receiver is the first argument.
+    let shift = (args.path_call && g.is_method) as usize;
+    let name = |pos: usize| pos.checked_sub(shift).and_then(|p| g.params.iter().find(|(q, _)| *q == p)).map(|(_, n)| n.clone());
+    let mut out = vec![];
+    for (pos, lit) in &args.lits {
+        if let Some(n) = name(*pos) {
+            out.push((n, lit.clone()));
+        }
+    }
+    for (pos, p) in &args.fwd {
+        if let (Some(n), Some((_, lit))) = (name(*pos), known.iter().find(|(m, _)| m == p)) {
+            out.push((n, lit.clone()));
+        }
+    }
+    out
+}
+
+/// Does `f` have `effect` with its parameters fixed as in `fixed`? A closure written in `f` is
+/// part of its body: its `if create { .. }` tests `f`'s parameter.
 fn guarded_has(
     k: &Crate,
     sites: &BTreeMap<String, Vec<Site>>,
     srcs: &BTreeMap<String, Vec<(Guard, Src)>>,
     f: &str,
-    fixed: &[(&str, bool)],
+    fixed: &[(String, ArgLit)],
     effect: &str,
+    depth: usize,
 ) -> bool {
-    let ruled_out = |guard: &Guard| guard.iter().any(|(n, v)| fixed.iter().any(|(m, w)| m == n && v != w));
+    let ruled_out = |guard: &Guard| guard.iter().any(|(n, want)| fixed.iter().any(|(m, lit)| m == n && !want.admits(lit)));
     let own = |t: &String| k.fns[f].closures.iter().any(|(c, _, _)| c == t);
     srcs[f].iter().filter(|(guard, _)| !ruled_out(guard)).any(|(_, src)| match src {
         Src::Fx(fx) => fx.iter().any(|e| e == effect),
-        Src::Site(i) => sites[f][*i].0.iter().any(|t| {
-            if own(t) {
-                guarded_has(k, sites, srcs, t, fixed, effect)
-            } else {
-                k.fns[t].effects.contains_key(effect)
-            }
-        }),
+        Src::Site(i) => {
+            let (targets, _, _, args) = &sites[f][*i];
+            targets.iter().any(|t| {
+                if own(t) {
+                    guarded_has(k, sites, srcs, t, fixed, effect, depth)
+                } else if !k.fns[t].effects.contains_key(effect) {
+                    false
+                } else {
+                    // What `f` passes on to `t` of the values it was given.
+                    let next = match args {
+                        Some(a) if depth > 0 => fixed_params(&k.fns[t], a, fixed),
+                        _ => vec![],
+                    };
+                    next.is_empty() || guarded_has(k, sites, srcs, t, &next, effect, depth - 1)
+                }
+            })
+        }
     })
 }
 

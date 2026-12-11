@@ -147,6 +147,10 @@ that something cannot happen, and the wrong thing to hand an agent as a list of 
   its summary says that a transitive caller can reach the function, not that it does.
 - The note for agents says the same, and asks for one read of the function a conditional call
   is in before naming who reaches something through it.
+- After that rerun, arguments written out at a call are followed into the `match` that tests
+  them ([how-it-works.md](how-it-works.md#arguments-written-out-at-the-call)). `callers
+  save_credentials` now lists the 13 functions of the login and logout chains instead of 232,
+  and `path publish::exec save_credentials` answers that there is none and where it stops.
 
 C1 was then run twice more with that build and that note, and judged again next to the two
 grep-only answers of the first round: 212k and 213k tokens (38% under grep), scores 10 and 7

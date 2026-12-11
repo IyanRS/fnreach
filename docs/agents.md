@@ -36,11 +36,11 @@ messages, parsing), read the source.
   assumptions fxmap prints with it.
 - **They call fxmap once per function in a loop.** `show A B C --effect x,y` takes several
   functions and several effects in one call.
-- **They read "can reach" as "does".** fxmap's graph has every call a function contains, whatever
-  the arguments. In cargo, `save_credentials` is called from two arms of a `match action`
-  (login and logout); `cargo publish` goes through the same function with another action and
-  never gets there, yet it is among the transitive callers. `callers` prints the condition
-  each call is under for this reason.
+- **They read "can reach" as "does".** A function is a caller of everything its body calls.
+  fxmap leaves out a caller that passes a value written out at the call (`Action::Get(..)`,
+  `false`, `None`) for which the call is not made, and `callers` says how many it left out. For
+  a value computed at run time it cannot: the call is listed with the condition it is under,
+  and that function is the one to read.
 - **They read `?` as yes.** It means fxmap found a path it cannot be sure is taken: a method
   call on a value whose type it could not tell, one of several trait implementations, or a
   `Drop`.

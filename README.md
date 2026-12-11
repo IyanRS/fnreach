@@ -162,11 +162,12 @@ on two crates by its author and by no one else.
 
 ## Limits
 
-- **Can, not does.** The graph has every call a function contains, whatever the arguments. A
-  function that calls `save` in one arm of a `match` makes all of its callers callers of
-  `save`, including those that always take another arm. fxmap prints the condition each call
-  is under and does not evaluate it. This is the right side to err on for a "no", and a reason
-  to read the function before saying "yes, this command does that".
+- **Can, not does.** A function is a caller of everything its body calls. fxmap follows the
+  arguments written out at a call (`open(path, false)`, `perform(Action::Get(..))`,
+  `run(None)`) into the `if`, `match` or `if let` that tests them, through functions that pass
+  them on, and leaves out the calls made only for other values. A value computed at run time
+  it does not evaluate: it prints the condition each call is under, and that is the function
+  to read before saying "yes, this command does that".
 - **No type inference without an index.** A method call on a value whose type the code does not
   spell out is linked to every method of that name in the crate, and effects through it are
   marked possible. A rust-analyzer SCIP index (`--scip`) makes calls exact.

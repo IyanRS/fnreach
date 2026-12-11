@@ -70,8 +70,56 @@ pub type EffectMap = BTreeMap<String, Reason>;
 /// chain inside that crate, if its summary has one).
 pub type ExtSite = (String, String, usize, bool, String);
 
-/// Values of `bool` parameters under which code runs.
-pub type Guard = Vec<(String, bool)>;
+/// What a parameter must be for code to run: a `bool` value, or one of (none of) these enum
+/// variants, each as `Enum::Variant` (`Action::Login` for `Action::Login(..)`), or the
+/// variant's name alone where that is all that is written.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Want {
+    Is(bool),
+    In(Vec<String>),
+    NotIn(Vec<String>),
+}
+
+/// An argument written out at a call: `true`, `false`, or an enum variant (`Action::Get(op)`,
+/// `None`), named as in `Want`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ArgLit {
+    Bool(bool),
+    Variant(String),
+}
+
+impl Want {
+    /// Can code under this run when the parameter is `lit`? A variant is told apart only from
+    /// others of the same enum, by the enum's name as written on both sides (`Action::Get`
+    /// against `Action::Login`), or among `Some`, `None`, `Ok` and `Err`. A name alone could be
+    /// another type's: a wrapper that derefs to the enum matched, an `as_ref()` to another one.
+    pub fn admits(&self, lit: &ArgLit) -> bool {
+        let std = |v: &str| ["Some", "None", "Ok", "Err"].contains(&v);
+        let same_enum = |vs: &[String], v: &str| match v.rsplit_once("::") {
+            Some((e, _)) => vs.iter().any(|w| w.rsplit_once("::").is_some_and(|(f, _)| f == e)),
+            None => std(v) && vs.iter().all(|w| std(w)),
+        };
+        match (self, lit) {
+            (Want::Is(a), ArgLit::Bool(b)) => a == b,
+            (Want::In(vs), ArgLit::Variant(v)) => !same_enum(vs, v) || vs.contains(v),
+            (Want::NotIn(vs), ArgLit::Variant(v)) => !(vs.contains(v) && (v.contains("::") || std(v))),
+            _ => true,
+        }
+    }
+}
+
+/// Values of parameters under which code runs: all of them hold.
+pub type Guard = Vec<(String, Want)>;
+
+/// What the arguments of a call say: the ones written out as a literal, the ones that are a
+/// parameter of the calling function passed on as it is (`f(&action)`), each by position, and
+/// whether it is a path call `T::f(x, ..)`, where a receiver would be the first argument.
+#[derive(Debug, Clone, Default)]
+pub struct CallArgs {
+    pub lits: Vec<(usize, ArgLit)>,
+    pub fwd: Vec<(usize, String)>,
+    pub path_call: bool,
+}
 
 #[derive(Debug, Clone)]
 pub struct TypeItem {
@@ -233,18 +281,17 @@ pub struct Func {
     pub errors: BTreeSet<String>,
     /// Type names in the return type (`Self` resolved), for finding `Drop` edges.
     pub ret_types: Vec<String>,
-    /// `bool` parameters: position among the arguments (the receiver not counted), name.
-    pub bool_params: Vec<(usize, String)>,
+    /// Parameters with a name: position among the arguments (the receiver not counted), name.
+    pub params: Vec<(usize, String)>,
     /// Calls and paths (by line and column, as in `refs`/`method_calls`) that are only reached
-    /// when `bool` parameters have given values: `if create { .. }` gives `[("create", true)]`.
+    /// when parameters have given values: `if create { .. }` gives `[("create", Is(true))]`,
+    /// an arm `Action::Login(..)` of `match action` gives `[("action", In(["Login"]))]`.
     pub guards: BTreeMap<(usize, usize), Guard>,
     /// Calls and paths (by line and column) inside a branch, an arm or a loop: the innermost
     /// condition they run under, as written (`if !opt.no_deps`, `match kind: Kind::Lib`).
     pub conds: BTreeMap<(usize, usize), String>,
-    /// Calls (by line and column of the name) with literal `true`/`false` arguments:
-    /// (argument position, value), and whether it is a path call `T::f(x, ..)`, where a
-    /// receiver would be the first argument.
-    pub const_args: BTreeMap<(usize, usize), (Vec<(usize, bool)>, bool)>,
+    /// Calls (by line and column of the name) whose arguments say something: see `CallArgs`.
+    pub const_args: BTreeMap<(usize, usize), CallArgs>,
     /// Calls of a value rather than a named function (`(self.work)(state)`, `f(x)` for a
     /// variable `f`): what syntax says about the value's type, line, column.
     pub fn_calls: Vec<(RTy, usize, usize)>,
@@ -291,6 +338,9 @@ pub struct Func {
     /// Every call edge: (target, line of the call site, how it was found). Includes `Drop`
     /// edges; a call with several possible targets gives one edge per target.
     pub calls: Vec<(String, usize, Hop)>,
+    /// The same by call site: its possible targets, its line, the parameter values it runs
+    /// under, and what its arguments say.
+    pub call_sites: Vec<(Vec<String>, usize, Guard, Option<CallArgs>)>,
     pub effects: EffectMap,
     /// Effects every witness of which is uncertain (see `Hop`).
     pub unsure: BTreeSet<String>,

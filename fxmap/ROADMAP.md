@@ -366,14 +366,17 @@ Done since:
   and `logout` only.
 - The note for agents says to read the function a conditional call is in.
 - A first run prints how far it is every five seconds while it summarizes dependencies.
+- An enum argument is followed the way a `bool` one was: the arms of a `match` on a parameter,
+  `if let`, `let .. else` and `is_some()` say which values a call is made for; a variant
+  written out at a call, and a parameter passed on as it is, say which value arrives. Effects
+  (three calls deep), `callers` (any depth) and `path` use it. `callers save_credentials` on
+  cargo lists 13 functions instead of 232 and says what it left out.
 
 Still open, in order of value:
-- **Follow an enum argument the way a `bool` one is followed.** `guards` already records the
-  calls only reached when a `bool` parameter has a given value, and drops a caller that passes
-  the other literal. The same for a parameter matched against enum variants (`match action {
-  Action::Login(..) => .. }`), with the value forwarded through one or two calls
-  (`credential_action(.., Action::Get(..))` to `provider.perform(.., &action, ..)`), would have
-  removed the four commands from the list.
+- Values are followed only when written out at the call. A value built just before
+  (`let action = Action::Get(op); f(action)`), a field of a struct passed down, and early
+  returns (`if opt.is_none() { return }`) are the next steps, in that order.
+- Receivers are not followed (`match self { .. }` with `Kind::A.run()`).
 - **Keep the analysed crate between calls.** A call takes 10 to 15 s on cargo, all of it
   analysis of the crate itself. With six agents at once the fxmap runs took two to four minutes
   against 65 to 85 s for grep. A cache keyed by the sources (or a process that stays up) would
