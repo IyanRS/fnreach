@@ -787,12 +787,14 @@ fn bfs(k: &Crate, src: &[String], dst: &BTreeSet<String>, values: bool) -> Optio
         let mut q: VecDeque<State> = src.iter().map(|s| (s.clone(), vec![])).collect();
         while let Some(cur) = q.pop_front() {
             let f = &k.fns[&cur.0];
+            // The first hop recorded for each (callee, line): a function can have thousands of calls.
+            let hops: HashMap<(&str, usize), Hop> = f.calls.iter().rev().map(|(t, l, h)| ((t.as_str(), *l), *h)).collect();
             for (targets, line, guard, args) in &f.call_sites {
                 if guard.iter().any(|(n, want)| cur.1.iter().any(|(m, lit)| m == n && !want.admits(lit))) {
                     continue;
                 }
                 for t in targets {
-                    let hop = f.calls.iter().find(|(x, l, _)| x == t && l == line).map_or(Hop::Call, |c| c.2);
+                    let hop = hops.get(&(t.as_str(), *line)).copied().unwrap_or(Hop::Call);
                     if (hop == Hop::Drop && !allow_drop) || starts.contains(t.as_str()) {
                         continue;
                     }
