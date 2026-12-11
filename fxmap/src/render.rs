@@ -352,21 +352,15 @@ fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<Stri
         let w = if full { witness(k, id, e) } else { short_witness(&witness_hops(k, id, e)) };
         let n = entries(k, id, e, false).len();
         // Where it happens, deeper down: `unpack` calls `_unpack` once, which writes in 14 places.
-        let ps = sinks(k, id, e);
+        let ranked = sinks_ranked(k, id, e);
+        let ps: Vec<&str> = ranked.iter().map(|r| r.3.as_str()).collect();
         let places = ps.len();
-        // The witness may end deep in a dependency (a temporary file removed on drop) while
-        // this crate has a certain place of its own: that one says more, with the way to it
-        // (`function:line` of each call).
+        // The witness may be a rare branch, or end deep in a dependency (a temporary file
+        // removed on drop), while there is a certain place under fewer conditions: that one
+        // says more, with the way to it (`function:line` of each call).
         let end = place_key(w.rsplit(" -> ").next().unwrap_or(&w));
-        let own: Vec<&str> = ps.iter().map(String::as_str).filter(|p| !p.starts_with("maybe: ") && !p.contains(", from `")).collect();
-        let w = match own.first() {
-            Some(p) if listed(e) && !own.iter().any(|p| place_key(p.split("  (via ").next().unwrap_or(p)) == end) => {
-                let (place, via) = p.split_once("  (via ").unwrap_or((p, ""));
-                let hops: Vec<&str> = via.trim_end_matches(')').split(" -> ").collect();
-                let n = hops.len();
-                let way = if n > 5 { format!("{} -> {} -> ({} more) -> {} -> {}", hops[0], hops[1], n - 4, hops[n - 2], hops[n - 1]) } else { hops.join(" -> ") };
-                format!("{place}  (via {way})")
-            }
+        let w = match best_place(&ranked) {
+            Some(p) if listed(e) && place_key(p.split("  (via ").next().unwrap_or(p)) != end => short_via(p),
             _ => w,
         };
         let mut notes = vec![];
@@ -745,7 +739,17 @@ fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, Strin
         }
         return Ok(no_effect(k, id, e, &have));
     }
-    let steps = witness_steps(k, id, e);
+    let ranked = sinks_ranked(k, id, e);
+    let mut steps = witness_steps(k, id, e);
+    // Not a rare branch when a certain place under fewer conditions exists (see `effect_lines`).
+    if let Some(best) = best_place(&ranked) {
+        let end = steps.last().map(|(h, _)| place_key(h)).unwrap_or_default();
+        if place_key(best.split("  (via ").next().unwrap_or(best)) != end {
+            if let Some(v) = via_steps(k, best) {
+                steps = v;
+            }
+        }
+    }
     let sure = !unsure.contains(e);
     let mut out = if sure {
         format!("{id}: yes, {e}. One call chain that does it (each call with its site):\n")
@@ -764,7 +768,7 @@ fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, Strin
             None => out.push_str(&format!("  {:>2}. {h}\n", i + 1)),
         }
     }
-    let places = sinks(k, id, e);
+    let places: Vec<String> = ranked.into_iter().map(|r| if full { r.3 } else { short_via(&r.3) }).collect();
     if places.len() > 1 {
         out.push_str(&format!("Distinct places where `{e}` happens in what `{id}` calls ({}; certain ones first, each with the shortest way there):\n", places.len()));
         for p in places.iter().take(shown) {
@@ -837,14 +841,58 @@ fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, Strin
 /// The distinct places effect `e` happens in what `id` reaches: each call into std or another
 /// crate that does it (for a dependency, where its own chain ends), with the shortest chain of
 /// this crate's calls to it.
-fn sinks(k: &Crate, id: &str, e: &str) -> Vec<String> {
+/// The place to show first: a certain one, under the fewest conditions on the whole way to
+/// it, this crate's before a dependency's.
+fn best_place(ranked: &[(bool, bool, usize, String)]) -> Option<&str> {
+    ranked.iter().filter(|(maybe, ..)| !maybe).min_by_key(|(_, outside, conds, _)| (*conds, *outside)).map(|(.., s)| s.as_str())
+}
+
+/// A place with its way there, the middle of a long way left out: `--full` has all of it.
+fn short_via(p: &str) -> String {
+    let Some((place, via)) = p.split_once("  (via ") else { return p.to_string() };
+    let hops: Vec<&str> = via.trim_end_matches(')').split(" -> ").collect();
+    let n = hops.len();
+    if n <= 6 {
+        return p.to_string();
+    }
+    format!("{place}  (via {} -> {} -> ({} more) -> {} -> {})", hops[0], hops[1], n - 4, hops[n - 2], hops[n - 1])
+}
+
+/// The chain to a place `sinks` found, as `witness_steps` gives one: each call with its site.
+fn via_steps(k: &Crate, p: &str) -> Option<Vec<(String, Option<String>)>> {
+    let (place, via) = p.split_once("  (via ")?;
+    let hops: Vec<(&str, usize)> = via
+        .trim_end_matches(')')
+        .split(" -> ")
+        .map(|h| {
+            let (f, lines) = h.rsplit_once(':')?;
+            Some((f, lines.split(',').next()?.parse().ok()?))
+        })
+        .collect::<Option<_>>()?;
+    let mut steps = vec![];
+    for (i, (f, line)) in hops.iter().enumerate() {
+        let caller = k.fns.get(&format!("crate::{f}"))?;
+        let site = Some(format!("{}:{line}", k.rel(&caller.file)));
+        match hops.get(i + 1) {
+            Some((next, _)) => {
+                let callee = format!("crate::{next}");
+                steps.push((format!("{callee}{}", crate::check::call_note(k, &caller.id, *line, &callee)), site));
+            }
+            None => steps.push((place.to_string(), site)),
+        }
+    }
+    Some(steps)
+}
+
+/// `sinks`, with what orders them: (maybe, in a dependency, conditions on the way, text).
+fn sinks_ranked(k: &Crate, id: &str, e: &str) -> Vec<(bool, bool, usize, String)> {
     let mut seen: BTreeSet<String> = BTreeSet::from([id.to_string()]);
-    let mut queue: std::collections::VecDeque<(String, Vec<String>)> = std::collections::VecDeque::from([(id.to_string(), vec![])]);
+    let mut queue: std::collections::VecDeque<(String, Vec<String>, usize)> = std::collections::VecDeque::from([(id.to_string(), vec![], 0)]);
     // (maybe, in a dependency, conditions, text)
     let mut out: Vec<(bool, bool, usize, String)> = vec![];
     // Each place once (by what is called and where, its argument aside), at its index in `out`.
     let mut found: BTreeMap<String, usize> = BTreeMap::new();
-    while let Some((g, path)) = queue.pop_front() {
+    while let Some((g, path, way)) = queue.pop_front() {
         let Some(f) = k.fns.get(&g) else { continue };
         let file = k.rel(&f.file);
         for (fx, p, line, unsure, chain) in &f.ext_sites {
@@ -887,7 +935,7 @@ fn sinks(k: &Crate, id: &str, e: &str) -> Vec<String> {
             }
             found.insert(key, out.len());
             let via: Vec<String> = path.iter().cloned().chain([format!("{}:{line}", f.id.trim_start_matches("crate::"))]).collect();
-            let conds = place.matches("(under ").count() + chain.matches("(under ").count();
+            let conds = way + place.matches("(under ").count() + chain.matches("(under ").count();
             out.push((*unsure, outside, conds, format!("{}{place}  (via {})", if *unsure { "maybe: " } else { "" }, via.join(" -> "))));
         }
         for (t, line, _) in &f.calls {
@@ -897,14 +945,14 @@ fn sinks(k: &Crate, id: &str, e: &str) -> Vec<String> {
                 let lines: BTreeSet<usize> = f.calls.iter().filter(|(u, _, _)| u == t).map(|(_, l, _)| *l).chain([*line]).collect();
                 let lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
                 p.push(format!("{}:{}", f.id.trim_start_matches("crate::"), lines.join(",")));
-                queue.push_back((t.clone(), p));
+                queue.push_back((t.clone(), p, way + crate::check::call_note(k, &f.id, *line, t).matches("(under ").count()));
             }
         }
     }
     // Certain ones first, this crate's before a dependency's, then those under fewer
     // conditions; else nearest first.
     out.sort_by_key(|(u, o, c, _)| (*u, *o, *c));
-    out.into_iter().map(|(_, _, _, s)| s).collect()
+    out
 }
 
 /// The last segment of a path.
@@ -1378,7 +1426,7 @@ fn unknown_effect(k: &Crate, id: &str, e: &str) -> String {
 pub const NO_ASSUMES: &str = "A proof, assuming: std, FFI and `*-sys` functions do only what the effect rules say; \
 macros do nothing beyond the arguments fxmap parses; calls std or a library makes back into this crate \
 (`Display` in `format!`, a callback a library keeps) are not followed; and a method call on a value of \
-unknown type does at most what the methods of that name do.";
+unknown type does at most what the methods of that name do (for a name like `clone` or `iter`, those of this crate).";
 
 /// The answer when `id` lacks effect `e`: what was searched, so that "no" can be trusted.
 fn no_effect(k: &Crate, id: &str, e: &str, have: &[&str]) -> String {

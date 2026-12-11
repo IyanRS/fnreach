@@ -510,6 +510,18 @@ const WRAPPER_METHODS: &[&str] = &[
     "is_some", "is_none", "ok_or", "ok_or_else", "context", "with_context", "inspect_err", "transpose", "flatten",
 ];
 
+/// Method names that are conversions, comparisons and walks of a value in memory wherever
+/// they are defined. (Not `get`, `insert`, `send`, `read`, `next`, `lock`: a client or a file
+/// has those.)
+const PLAIN_METHODS: &[&str] = &[
+    "clone", "cloned", "copied", "iter", "iter_mut", "into_iter", "len", "is_empty", "as_ref", "as_mut", "as_str", "as_slice", "as_bytes", "as_deref",
+    "to_string", "to_owned", "into", "eq", "ne", "cmp", "partial_cmp", "hash", "is_some", "is_none", "is_ok", "is_err", "borrow", "borrow_mut", "map",
+    "map_err", "and_then", "or_else", "ok", "err", "ok_or", "ok_or_else", "unwrap_or", "unwrap_or_else", "unwrap_or_default", "filter", "filter_map",
+    "flat_map", "enumerate", "rev", "zip", "chain", "skip", "take", "any", "all", "count", "position", "fold", "for_each", "collect", "first", "last",
+    "keys", "values", "contains", "contains_key", "starts_with", "ends_with", "trim", "chars", "bytes", "to_path_buf", "file_name", "extension",
+    "parent", "display", "default",
+];
+
 /// In the text of a hole: a call on a private trait whose implementations fxmap cannot see.
 const OWN_TRAIT: &str = "fxmap found no implementation of";
 
@@ -1739,7 +1751,11 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         if debug_name.as_deref() == Some(last_seg(p)) {
             eprintln!("name_fx {p}: {:?}", fx.iter().map(|(e, _, _)| e.as_str()).collect::<Vec<_>>());
         }
-        name_fx.entry(last_seg(p).to_string()).or_default().extend(fx.iter().filter(|(e, _, _)| !e.starts_with('?')).map(|(e, _, _)| e.clone()));
+        // On a value of unknown type, `.clone()` or `.iter()` is not some dependency's method
+        // of that name that reads a socket: those of this crate and of std count.
+        if !PLAIN_METHODS.contains(&last_seg(p)) {
+            name_fx.entry(last_seg(p).to_string()).or_default().extend(fx.iter().filter(|(e, _, _)| !e.starts_with('?')).map(|(e, _, _)| e.clone()));
+        }
         ext_fx.entry(last_seg(p).to_string()).or_default().extend(fx.iter().filter(|(e, _, _)| !e.starts_with('?')).map(|(e, _, _)| e.clone()));
     }
     // Methods of std types with an effect (`Command::output`), but not the modes set on an
