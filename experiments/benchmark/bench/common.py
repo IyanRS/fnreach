@@ -264,13 +264,25 @@ def run_suite(ws: Path, target_dir: Path, timeout: float = 1800, filters: list[s
     if b.returncode != 0:
         return SuiteResult(False, {}, time.time() - t0, b.stderr.decode(errors="replace")[-4000:])
     # no --quiet here: libtest would print dots instead of one line per test
-    args = [CARGO, "test", "--test", test_bin, "--"]
-    if filters:
-        args += filters + (["--exact"] if exact else [])
-    p = run_code(args, cwd=ws, env=env, timeout=timeout)
-    out = p.stdout.decode(errors="replace")
-    results = {m.group(1): m.group(2) for m in TEST_LINE.finditer(out)}
-    return SuiteResult(True, results, time.time() - t0, (out + p.stderr.decode(errors="replace"))[-4000:])
+    base = [CARGO, "test", "--test", test_bin, "--"]
+    tail = ["--exact"] if (filters and exact) else []
+    # Windows starts a process as another user with a command line of at most 1024 characters
+    # (CreateProcessWithLogonW): many filters (a change that touches 94 test modules) go in
+    # several runs, and the results are merged.
+    groups, cur = [], []
+    for f in filters or []:
+        if cur and len(subprocess.list2cmdline([str(a) for a in base + cur + [f] + tail])) > 900:
+            groups.append(cur)
+            cur = []
+        cur.append(f)
+    groups.append(cur)
+    results, out = {}, ""
+    for g in groups:
+        p = run_code(base + g + tail, cwd=ws, env=env, timeout=timeout)
+        o = p.stdout.decode(errors="replace")
+        results.update({m.group(1): m.group(2) for m in TEST_LINE.finditer(o)})
+        out += o + p.stderr.decode(errors="replace")
+    return SuiteResult(True, results, time.time() - t0, out[-4000:])
 
 
 def load_json(p: Path):
