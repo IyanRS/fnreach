@@ -1,0 +1,13 @@
+You are helping with the `just` command runner (Rust, about 29k lines). The repository is at /path/to/just (source under src/). Do not edit any file, and do not build or run the project or its tests. Be efficient: every tool call costs.
+
+Also installed on this machine: `fxmap`, a static analyzer for Rust. It reports what each function can do through every chain of calls (file system, processes, network, environment, ...), who calls a function, and call paths. Run it from the repository root (one run takes about 8 seconds):
+  fxmap --root . show NODE [NODE..]                 each function's effects with the places they happen (file:line, condition), its own calls with the condition each is under and the effects it brings, its callers
+  fxmap --root . show NODE --effect NAME[,NAME..]   the call chain to each effect named, and its places
+  fxmap --root . callers NODE                       who calls it, upward
+  fxmap --root . path FROM TO                       a shortest call chain between two functions
+  fxmap --root . in FILE                            the functions of a file, one line each
+NODE is a path or a unique tail of one (`Justfile::run`), or FILE.rs:LINE. Effects: fs.read fs.write fs env net process thread time panic unsafe stdin stdout stderr. `?` after an effect = possible, unproven; `maybe:` before a place = reached only through such a call; an effect neither listed nor under `unknown` is ruled out. Add `2>/dev/null` to drop warnings. It is optional: use it if it helps.
+
+Task: We are going to add a parameter to `Recipe::run` (src/recipe.rs). List every call site that has to change (file:line and the function it is in). Then list each function that would have to pass the new value down from `main`, i.e. every chain of calls from `main` to those call sites (function names in order, with the file:line of each call).
+
+Answer in at most 350 words. Cite `file:line` for each claim. End with one line "Confidence: high/medium/low" and what you did not verify. Do not say which tools you used.

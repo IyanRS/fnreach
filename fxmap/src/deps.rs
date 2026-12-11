@@ -206,7 +206,7 @@ fn load_dep(dir: &Path, base: &Base, done: &mut BTreeMap<PathBuf, String>, ext: 
     });
     let key = file.as_ref().map(|(_, k)| k.clone()).unwrap_or_default();
     done.insert(dir.to_path_buf(), key.clone());
-    if let Some(fx) = file.as_ref().and_then(|(f, _)| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str::<Extern>(&t).ok()) {
+    if let Some(fx) = file.as_ref().and_then(|(f, _)| std::fs::read_to_string(f).ok()).and_then(|t| unpack(&t)) {
         // Used now: `prune_cache` keeps it.
         if let Some((f, _)) = &file {
             let _ = std::fs::File::options().write(true).open(f).and_then(|h| h.set_modified(std::time::SystemTime::now()));
@@ -240,7 +240,7 @@ fn load_dep(dir: &Path, base: &Base, done: &mut BTreeMap<PathBuf, String>, ext: 
     export_aliases(&k, &prefix, &mut fx, ext);
     if let Some((f, _)) = &file {
         let _ = std::fs::create_dir_all(f.parent().unwrap());
-        let _ = std::fs::write(f, serde_json::to_string(&fx).unwrap_or_default());
+        let _ = std::fs::write(f, pack(&fx));
     }
     ext.extend(fx);
     key
@@ -461,7 +461,7 @@ fn read_toml(p: &Path) -> Option<toml::Value> {
 }
 
 /// Bumped when what a summary holds or how it is made changes, so old cache files are not used.
-const SUMMARY_VERSION: &str = "45";
+const SUMMARY_VERSION: &str = "46";
 
 /// The `Extern` key, while a dependency is analyzed, of the crates it depends on (directly or
 /// not): the code its calls can reach.
@@ -609,7 +609,7 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
         let key = crate::hash::hash_str(&format!("{}-{}|{rules_key}|{fkey}|{}", p.name, p.version, dep_keys.join(",")));
         keys.insert(i, key.clone());
         let file = cache.as_ref().map(|c| c.join(format!("{}-{}-{key}.json", p.name, p.version)));
-        if let Some(fx) = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str::<Extern>(&t).ok()) {
+        if let Some(fx) = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| unpack(&t)) {
             // Used now: `prune_cache` keeps it.
             if let Some(f) = &file {
                 let _ = std::fs::File::options().write(true).open(f).and_then(|h| h.set_modified(std::time::SystemTime::now()));
@@ -655,7 +655,7 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
         export_aliases(&k, &prefix, &mut fx, ext);
         if let Some(f) = &file {
             let _ = std::fs::create_dir_all(f.parent().unwrap());
-            let _ = std::fs::write(f, serde_json::to_string(&fx).unwrap_or_default());
+            let _ = std::fs::write(f, pack(&fx));
         }
         ext.extend(fx);
         made += 1;
@@ -736,16 +736,68 @@ fn prune_cache(dir: &Path) {
     let now = SystemTime::now();
     let stamp = dir.join(".pruned");
     let age = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok());
-    if age(&stamp).is_some_and(|a| a < Duration::from_secs(24 * 3600)) {
+    // The stamp holds the newest summary format that pruned here. Summaries of an older
+    // format are never read again: the first run of a newer fxmap removes every file this
+    // run did not read or write (an older fxmap run later removes nothing of the newer's).
+    let seen: u32 = std::fs::read_to_string(&stamp).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
+    let current: u32 = SUMMARY_VERSION.parse().unwrap_or(0);
+    let outdated = STARTED.get().filter(|_| seen < current);
+    if outdated.is_none() && age(&stamp).is_some_and(|a| a < Duration::from_secs(24 * 3600)) {
         return;
     }
-    let _ = std::fs::write(&stamp, "");
+    let _ = std::fs::write(&stamp, seen.max(current).to_string());
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let p = e.path();
-        if p.extension().is_some_and(|x| x == "json") && age(&p).is_some_and(|a| a > CACHE_KEEP) {
+        if p.extension().is_none_or(|x| x != "json") {
+            continue;
+        }
+        let stale = outdated.is_some_and(|t| std::fs::metadata(&p).and_then(|m| m.modified()).is_ok_and(|m| m < *t));
+        if stale || age(&p).is_some_and(|a| a > CACHE_KEEP) {
             let _ = std::fs::remove_file(&p);
         }
     }
+}
+
+/// When this run first asked for the cache directory: before it read or wrote a summary.
+static STARTED: std::sync::OnceLock<std::time::SystemTime> = std::sync::OnceLock::new();
+
+/// A summary on disk: each distinct witness once. A crate's functions repeat a few long
+/// chains thousands of times (jiff: 71 000 entries, 1 500 distinct witnesses; 49 MB written
+/// out in full, which is what made a run with every summary cached take seconds).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Packed {
+    w: Vec<String>,
+    f: std::collections::BTreeMap<String, Vec<(String, u32, bool)>>,
+}
+
+fn pack(fx: &Extern) -> String {
+    let mut index: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
+    let mut w: Vec<String> = vec![];
+    let mut f = std::collections::BTreeMap::new();
+    for (k, v) in fx {
+        let v = v
+            .iter()
+            .map(|(effect, witness, possible)| {
+                let n = *index.entry(witness.as_str()).or_insert_with(|| {
+                    w.push(witness.clone());
+                    w.len() as u32 - 1
+                });
+                (effect.clone(), n, *possible)
+            })
+            .collect();
+        f.insert(k.clone(), v);
+    }
+    serde_json::to_string(&Packed { w, f }).unwrap_or_default()
+}
+
+fn unpack(text: &str) -> Option<Extern> {
+    let Packed { w, f } = serde_json::from_str(text).ok()?;
+    f.into_iter()
+        .map(|(k, v)| {
+            let v: Option<Vec<_>> = v.into_iter().map(|(effect, n, possible)| Some((effect, w.get(n as usize)?.clone(), possible))).collect();
+            Some((k, v?))
+        })
+        .collect()
 }
 
 /// cargo's unpacked registry sources: `$CARGO_HOME/registry/src/*`.
@@ -761,6 +813,7 @@ fn registry_src_dirs() -> Vec<PathBuf> {
 
 /// Where dependency summaries are cached: `FXMAP_CACHE_DIR`, else the user's cache directory.
 fn cache_dir() -> Option<PathBuf> {
+    STARTED.get_or_init(std::time::SystemTime::now);
     if let Some(d) = std::env::var_os("FXMAP_CACHE_DIR") {
         return Some(PathBuf::from(d).join("deps"));
     }

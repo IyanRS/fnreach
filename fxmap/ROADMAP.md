@@ -322,3 +322,31 @@ of one branch (`no_deps`).
 - CodeCompass / The Navigation Paradox: https://arxiv.org/html/2602.20048v1
 - Cost-inefficient behaviors of coding agents: https://arxiv.org/abs/2609.30725
 - Serena, Rarefaction, lsp-mcp-server, rust-analyzer-mcp: LSP navigation as MCP tools.
+
+## A fresh crate and everyday tasks (2026-12-11)
+
+fxmap was run on `just` for the first time, and six tasks written beforehand were given to
+Sonnet with and without it ([docs/benchmarks.md](../docs/benchmarks.md)). With fxmap only
+available, agents ignored it in four tasks and it saved nothing in the other two.
+
+Fixed from that run:
+- Binaries are read (`crate::bin_<name>`), so `main` is a function and `path main X` works.
+- `callers` prints the whole tree when it is short, and each line says `calls it at`.
+- Dependency summaries hold each witness once (jiff: 49 MB to 2 MB), and summaries of an older
+  format are removed. A warm run on just went from 8 s to 2.6 s.
+- `std::env::VarError` is no effect; `Command::resolve(..)` goes to the crate's own trait
+  implementation for `Command`, not to `std::process`.
+- `show` groups calls under a shared condition and does not repeat a first call's condition on
+  each effect line (18% shorter on `Justfile::run`).
+- `maybe:` is now `maybe reached:`.
+
+Still open:
+- The first run on a large dependency tree takes minutes. Nothing is shown while it runs.
+- A warm run spends 1.5 s analysing the crate itself; the analysed crate could be cached, keyed
+  by its sources.
+- An audit of several functions for several effects prints every chain. A one-line-per-answer
+  form (`--brief`) would have answered the audit task in about 1 KB instead of 28 KB.
+- A method linked by name ignores the number of arguments (`.get()` matched to a three-argument
+  `get`).
+- Deeply nested conditions keep the last three; an outer `match` arm can be dropped.
+- The note for agents has only been tried on the tasks it was written from.

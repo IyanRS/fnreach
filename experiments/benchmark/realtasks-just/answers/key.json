@@ -1,0 +1,98 @@
+{
+ "T1A": [
+  "plain",
+  "a73b8d29239780892"
+ ],
+ "T1B": [
+  "plain",
+  "a39654447ce7192ef"
+ ],
+ "T1C": [
+  "fxmap",
+  "a5bc682f0c6f980c4"
+ ],
+ "T1D": [
+  "fxmap",
+  "a8ef55fea503e17e8"
+ ],
+ "T2A": [
+  "fxmap",
+  "a85e7179324fbcc23"
+ ],
+ "T2B": [
+  "fxmap",
+  "a8ce4c24d18892be7"
+ ],
+ "T2C": [
+  "plain",
+  "af5b3d4afa8de7d94"
+ ],
+ "T2D": [
+  "plain",
+  "a3215e1e4d91e98f9"
+ ],
+ "T3A": [
+  "fxmap",
+  "a9faa07058b2c2646"
+ ],
+ "T3B": [
+  "fxmap",
+  "ab8b792ba7bee3b7d"
+ ],
+ "T3C": [
+  "plain",
+  "a306425f1ada5fccd"
+ ],
+ "T3D": [
+  "plain",
+  "a623173954c64ecef"
+ ],
+ "T4A": [
+  "plain",
+  "a155ef7f43c7aa613"
+ ],
+ "T4B": [
+  "fxmap",
+  "a36f48bb194ef9fb5"
+ ],
+ "T4C": [
+  "fxmap",
+  "a33fe4ae8c45186c2"
+ ],
+ "T4D": [
+  "plain",
+  "a389289e78b8c8078"
+ ],
+ "T5A": [
+  "plain",
+  "aa2ac68728490fac3"
+ ],
+ "T5B": [
+  "plain",
+  "ad3d3d1df13495c3b"
+ ],
+ "T5C": [
+  "fxmap",
+  "a8fe108982c067a45"
+ ],
+ "T5D": [
+  "fxmap",
+  "af7fddf89724732e3"
+ ],
+ "T6A": [
+  "fxmap",
+  "af8055e20e4abfba6"
+ ],
+ "T6B": [
+  "plain",
+  "ac85bbcbb298f7a44"
+ ],
+ "T6C": [
+  "plain",
+  "a446e069d46943652"
+ ],
+ "T6D": [
+  "fxmap",
+  "a740299ca8049065e"
+ ]
+}

@@ -231,7 +231,7 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
         if let Some(e) = ns.and_then(|s| s.effects.as_ref()) {
             out.push_str(&format!("contract: effects <= {}\n", fmt_set(e)));
         }
-        effect_lines(k, id, &m.effects, &m.unsure, o.full, &mut out);
+        effect_lines(k, id, &m.effects, &m.unsure, o.full, None, &mut out);
         unknown_line(k, id, &m.unknown, &mut out);
         given_line(k, id, &mut out);
         if !m.errors.is_empty() {
@@ -263,16 +263,17 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
         if let Some((m, _)) = k.unread.iter().find(|(m, _)| f.module == *m || f.module.starts_with(&format!("{m}::"))) {
             out.push_str(&format!("platform:  one platform's code (`{m}` has a file per `#[cfg]`); not read: {}\n", k.unread.iter().filter(|(x, _)| x == m).map(|(_, f)| f.as_str()).collect::<Vec<_>>().join(", ")));
         }
-        effect_lines(k, id, &f.effects, &f.unsure, o.full, &mut out);
+        // Those linked only by method name or as one of several implementations apart.
+        let weak = |t: &str| f.calls.iter().filter(|(c, _, _)| c == t).all(|(_, _, h)| matches!(h, Hop::Name(_) | Hop::Impl(_)));
+        let (maybe, callees): (Vec<&str>, Vec<&str>) = f.callees.keys().map(String::as_str).partition(|t| weak(t));
+        let table = calls_lines(k, f, &callees, o.full);
+        effect_lines(k, id, &f.effects, &f.unsure, o.full, table.as_deref(), &mut out);
         unknown_line(k, id, &f.unknown, &mut out);
         given_line(k, id, &mut out);
         if !f.errors.is_empty() {
             out.push_str(&format!("errors:    {}\n", fmt_set(&f.errors.iter().collect::<Vec<_>>())));
         }
-        // Those linked only by method name or as one of several implementations apart.
-        let weak = |t: &str| f.calls.iter().filter(|(c, _, _)| c == t).all(|(_, _, h)| matches!(h, Hop::Name(_) | Hop::Impl(_)));
-        let (maybe, callees): (Vec<&str>, Vec<&str>) = f.callees.keys().map(String::as_str).partition(|t| weak(t));
-        match calls_lines(k, f, &callees, o.full) {
+        match table {
             Some(lines) => out.push_str(&lines),
             None => out.push_str(&format!("calls:     {}\n", capped(&callees, o.full))),
         }
@@ -333,7 +334,9 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
     Ok(out)
 }
 
-fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<String>, full: bool, out: &mut String) {
+/// `table`: the `calls` table printed below, for a function. It gives each call's condition,
+/// so the first call of a chain is named here without it.
+fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<String>, full: bool, table: Option<&str>, out: &mut String) {
     if no_effects() {
         return;
     }
@@ -345,6 +348,11 @@ fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<Stri
     } else {
         out.push_str("effects (one way it happens, then its other places; --effect NAME for the chains):\n");
     }
+    let in_table = |hop: &str| -> bool {
+        let name = hop.split(" (").next().unwrap_or(hop);
+        let name = name.strip_prefix(&format!("{id}::")).unwrap_or(name.trim_start_matches("crate::"));
+        table.is_some_and(|t| t.contains(&format!("  {name}  at ")))
+    };
     // What a reader asks of `fs`, `env`, `net` and the like is the list of places; `panic` and
     // `unsafe` have too many to be one.
     let listed = |e: &str| !full && e != "panic" && e != "unsafe";
@@ -352,7 +360,17 @@ fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<Stri
     let cap = (PLACES_SHOWN / n_listed).clamp(5, 30);
     for e in effects.keys() {
         let label = if unsure.contains(e) { format!("{e}?") } else { e.clone() };
-        let w = if full { witness(k, id, e) } else { short_witness(&witness_hops(k, id, e)) };
+        let w = if full {
+            witness(k, id, e)
+        } else {
+            let mut hops = witness_hops(k, id, e);
+            if hops.len() > 1 && !hops[0].contains(" at ") && hops[0].ends_with("`)") && in_table(&hops[0]) {
+                if let Some(i) = hops[0].find(" (under `") {
+                    hops[0].truncate(i);
+                }
+            }
+            short_witness(&hops)
+        };
         let n = entries(k, id, e, false).len();
         // Where it happens, deeper down: `unpack` calls `_unpack` once, which writes in 14 places.
         let ranked = sinks_ranked(k, id, e);
@@ -393,9 +411,9 @@ fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<Stri
     }
 }
 
-/// What is called and where, of a place as written (`maybe: std::fs::write(p) at a.rs:3 (under ..)`).
+/// What is called and where, of a place as written (`maybe reached: std::fs::write(p) at a.rs:3 (under ..)`).
 fn place_key(p: &str) -> String {
-    let p = p.trim_start_matches("maybe: ");
+    let p = p.trim_start_matches("maybe reached: ");
     let (head, tail) = p.split_once(" at ").unwrap_or((p, ""));
     format!("{} at {}", head.split('(').next().unwrap_or(head).trim_end(), tail.split([' ', ',']).next().unwrap_or(tail))
 }
@@ -408,13 +426,18 @@ const FILES_SHOWN: usize = 16;
 fn places_by_file(places: &[&str], indent: &str, e: &str) -> String {
     let mut files: Vec<(&str, BTreeMap<&str, Vec<String>>)> = vec![];
     for p in places {
-        let maybe = p.starts_with("maybe: ");
-        let Some((head, tail)) = p.trim_start_matches("maybe: ").split_once(" at ") else { continue };
-        let name = last_seg(head.split('(').next().unwrap_or(head));
+        let maybe = p.starts_with("maybe reached: ");
+        let Some((head, tail)) = p.trim_start_matches("maybe reached: ").split_once(" at ") else { continue };
+        let name = last_seg(head.split('(').next().unwrap_or(head)).trim();
         let Some((file, line)) = tail.split([' ', ',']).next().unwrap_or(tail).rsplit_once(':') else { continue };
         let line = format!("{line}{}", if maybe { "?" } else { "" });
         match files.iter_mut().find(|(f, _)| *f == file) {
-            Some((_, m)) => m.entry(name).or_default().push(line),
+            Some((_, m)) => {
+                let lines = m.entry(name).or_default();
+                if !lines.contains(&line) {
+                    lines.push(line);
+                }
+            }
             None => files.push((file, BTreeMap::from([(name, vec![line])]))),
         }
     }
@@ -623,8 +646,15 @@ fn calls_lines(k: &Crate, f: &crate::model::Func, callees: &[&str], full: bool) 
     if !callees.iter().any(|t| brings(t) != "-") {
         return None;
     }
-    // (first line, text)
-    let mut rows: Vec<(usize, String)> = vec![];
+    // (first line, name, where: (conditions, lines), effects)
+    let mut rows: Vec<(usize, String, Vec<(Vec<String>, String)>, String)> = vec![];
+    // ` (under `a` and `b`)` at the end of a note: what is before it, and the conditions.
+    let split = |note: &str| -> (String, Vec<String>) {
+        match note.rfind(" (under `").filter(|_| note.ends_with("`)")) {
+            Some(i) => (note[..i].to_string(), note[i + 9..note.len() - 2].split("` and `").map(str::to_string).collect()),
+            None => (note.to_string(), vec![]),
+        }
+    };
     for t in callees {
         let lines: BTreeSet<usize> = f.calls.iter().filter(|(c, _, _)| c == t).map(|(_, l, _)| *l).collect();
         // The lines under one condition together: `41,57 (under `if x`); 80`.
@@ -636,7 +666,13 @@ fn calls_lines(k: &Crate, f: &crate::model::Func, callees: &[&str], full: bool) 
                 None => at.push((note, vec![l.to_string()])),
             }
         }
-        let at: Vec<String> = at.iter().map(|(n, ls)| format!("{}{n}", ls.join(","))).collect();
+        let at: Vec<(Vec<String>, String)> = at
+            .iter()
+            .map(|(n, ls)| {
+                let (other, conds) = split(n);
+                (conds, format!("{}{other}", ls.join(",")))
+            })
+            .collect();
         let name = t.strip_prefix(&format!("{}::", f.id)).unwrap_or(t.trim_start_matches("crate::"));
         // Not a plain call: its effects are possible ones.
         let hops: Vec<&Hop> = f.calls.iter().filter(|(c, _, _)| c == t).map(|(_, _, h)| h).collect();
@@ -647,13 +683,34 @@ fn calls_lines(k: &Crate, f: &crate::model::Func, callees: &[&str], full: bool) 
         } else {
             " (one of several the call can run)"
         };
-        rows.push((lines.first().copied().unwrap_or(0), format!("  {name}{kind}  at {}:  {}\n", at.join("; "), brings(t))));
+        rows.push((lines.first().copied().unwrap_or(0), format!("{name}{kind}"), at, brings(t)));
     }
-    rows.sort_by_key(|(l, _)| *l);
+    rows.sort_by_key(|r| r.0);
     let shown = if full { rows.len() } else { rows.len().min(CALLS_SHOWN) };
     let mut out = format!("calls ({}, in source order: the line, the condition it is under, the effects it brings; `-` none):\n", rows.len());
-    for (_, r) in &rows[..shown] {
-        out.push_str(r);
+    let under = |conds: &[String], lead: &str| if conds.is_empty() { String::new() } else { format!(" ({lead} `{}`)", conds.join("` and `")) };
+    let listed = &rows[..shown];
+    let mut i = 0;
+    while i < listed.len() {
+        // Consecutive calls whose first condition is the same: it is written once, above them.
+        let first = listed[i].2.first().and_then(|(c, _)| c.first());
+        let n = match first {
+            Some(c) => listed[i..].iter().take_while(|r| r.2.first().and_then(|(c, _)| c.first()) == Some(c)).count(),
+            None => 1,
+        };
+        let grouped = n > 1;
+        if let (Some(c), true) = (first, grouped) {
+            out.push_str(&format!("  under `{c}`:\n"));
+        }
+        for (_, name, at, fx) in &listed[i..i + n] {
+            let at: Vec<String> = at
+                .iter()
+                .enumerate()
+                .map(|(j, (conds, ls))| if grouped && j == 0 { format!("{ls}{}", under(&conds[1..], "and")) } else { format!("{ls}{}", under(conds, "under")) })
+                .collect();
+            out.push_str(&format!("{}{name}  at {}:  {fx}\n", if grouped { "    " } else { "  " }, at.join("; ")));
+        }
+        i += n;
     }
     if shown < rows.len() {
         out.push_str(&format!("  {} more (--full)\n", rows.len() - shown));
@@ -848,7 +905,7 @@ fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, Strin
             all.len()
         ));
         for x in all.iter().take(shown) {
-            out.push_str(&format!("  - {}{}{}\n", if x.sure { "" } else { "maybe: " }, x.text, passed(k, id, x.line)));
+            out.push_str(&format!("  - {}{}{}\n", if x.sure { "" } else { "maybe reached: " }, x.text, passed(k, id, x.line)));
         }
         if all.len() > shown {
             out.push_str(&format!("  ({} more)\n", all.len() - shown));
@@ -1017,7 +1074,7 @@ fn sinks_ranked(k: &Crate, id: &str, e: &str) -> Vec<(bool, bool, usize, String)
                 let (u, o, c, old) = &out[i];
                 if has_arg && !old.split(" at ").next().unwrap_or("").contains('(') {
                     let rest = old.split_once("  (via ").map(|(_, v)| v.to_string()).unwrap_or_default();
-                    let pre = if *u { "maybe: " } else { "" };
+                    let pre = if *u { "maybe reached: " } else { "" };
                     out[i] = (*u, *o, *c, format!("{pre}{place}  (via {rest}"));
                 }
                 continue;
@@ -1025,7 +1082,7 @@ fn sinks_ranked(k: &Crate, id: &str, e: &str) -> Vec<(bool, bool, usize, String)
             found.insert(key, out.len());
             inside.insert(out.len(), g.clone());
             let conds = way + place.matches("(under ").count() + chain.matches("(under ").count();
-            out.push((*unsure, outside, conds, format!("{}{place}  (via {})", if *unsure { "maybe: " } else { "" }, via.join(" -> "))));
+            out.push((*unsure, outside, conds, format!("{}{place}  (via {})", if *unsure { "maybe reached: " } else { "" }, via.join(" -> "))));
         }
         for (t, line, hop) in &f.calls {
             let plain = weak || matches!(hop, Hop::Call);
@@ -1071,7 +1128,7 @@ fn sinks_ranked(k: &Crate, id: &str, e: &str) -> Vec<(bool, bool, usize, String)
         if out[i].3.is_empty() {
             calls.sort_by_key(|(u, c, ..)| (*u, *c));
             let (unsure, conds, from, note, via) = calls[0].clone();
-            let mut text = format!("{}{end}, from {from}{note}", if unsure { "maybe: " } else { "" });
+            let mut text = format!("{}{end}, from {from}{note}", if unsure { "maybe reached: " } else { "" });
             for c in calls.iter().skip(1).take(3) {
                 text.push_str(&format!(", and from {}", c.2));
             }
@@ -1298,7 +1355,7 @@ pub(crate) fn arg_note(k: &Crate, f: &crate::model::Func, line: usize, p: &str) 
     if vals.is_empty() {
         return format!("({a})");
     }
-    format!("({a}: {}; from all {calls} call{} of it in the crate)", some(&vals, 12), if calls == 1 { "" } else { "s" })
+    format!("({a}: {}; from {} of it in the crate)", some(&vals, 12), if calls == 1 { "the one call".to_string() } else { format!("all {calls} calls") })
 }
 
 /// For the uncertain step `i` of a chain: the declared type of the value the call is made on
@@ -1621,7 +1678,7 @@ pub fn show_ext(ext: &crate::analyze::Extern, id: &str, effect: Option<&str>) ->
             .into_iter()
             .flatten()
             .filter(|(x, _, _)| x == e)
-            .map(|(_, p, u)| format!("  - {}{p}\n", if *u { "maybe: " } else { "" }))
+            .map(|(_, p, u)| format!("  - {}{p}\n", if *u { "maybe reached: " } else { "" }))
             .collect();
         if !places.is_empty() {
             out.push_str(&format!("Distinct places where it does `{e}` (certain ones first):\n{}", places.concat()));
@@ -1656,7 +1713,7 @@ pub fn show_ext(ext: &crate::analyze::Extern, id: &str, effect: Option<&str>) ->
     if let Some(ps) = ext.get(&format!("places {id}")) {
         out.push_str("Distinct places where it does them (certain ones first):\n");
         for (x, p, u) in ps {
-            out.push_str(&format!("  {x}: {}{p}\n", if *u { "maybe: " } else { "" }));
+            out.push_str(&format!("  {x}: {}{p}\n", if *u { "maybe reached: " } else { "" }));
         }
     }
     out

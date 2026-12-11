@@ -431,6 +431,7 @@ pub(crate) const RULES: &[(&str, &str)] = &[
     ("std::env::join_paths", ""),
     ("std::env::SplitPaths", ""),
     ("std::env::consts", ""),
+    ("std::env::VarError", ""),
     ("std::time::SystemTime::now", "time"),
     ("std::time::Instant::now", "time"),
     ("chrono::Utc::now", "time"),
@@ -3277,6 +3278,18 @@ fn fn_targets(k: &Crate, p: &str, by_type: &BTreeMap<(String, String), Vec<Strin
         let key = (segs[segs.len() - 2].to_string(), segs[segs.len() - 1].to_string());
         if let Some(v) = by_type.get(&key) {
             return v.clone();
+        }
+    }
+    // `Command::resolve(..)` where the crate implements a trait of its own for a type of
+    // another crate (`impl CommandExt for Command`): that function, not one of the type's.
+    if segs.len() >= 3 && segs[0] != "crate" {
+        let key = (segs[segs.len() - 2].to_string(), segs[segs.len() - 1].to_string());
+        if let Some(v) = by_type.get(&key) {
+            let own_type = || k.modules.values().any(|m| m.types.iter().any(|t| t.name == key.0));
+            let v: Vec<String> = v.iter().filter(|id| k.fns[*id].trait_impl.is_some()).cloned().collect();
+            if !v.is_empty() && !own_type() {
+                return v;
+            }
         }
     }
     vec![]

@@ -274,7 +274,7 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
             // The caller's other calls of it, by line.
             let more: BTreeSet<usize> = k.fns[c].calls.iter().filter(|(t, l, _)| t == id && *l != line).map(|(_, l, _)| *l).collect();
             let more: String = more.iter().map(|l| format!(", {l}")).collect();
-            let mut l = format!("{ind}<- {c}  (call at {}{more}){}", site(k, c, line), hop_note(hop));
+            let mut l = format!("{ind}<- {c}  (calls it at {}{more}){}", site(k, c, line), hop_note(hop));
             let n_up = rev.get(c).map_or(0, |v| v.iter().filter(|e| !skip.contains(e.0)).count());
             let expand = d + 1 < depth;
             let again = seen.contains(c);
@@ -320,7 +320,7 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
             let first = *ls.iter().next().unwrap();
             let more: String = ls.iter().skip(1).map(|l| format!(", {l}")).collect();
             let n_up = rev.get(c).map_or(0, |v| v.len());
-            let mut l = format!("  <- {c}  (call at {}{more})", site(k, c, first));
+            let mut l = format!("  <- {c}  (calls it at {}{more})", site(k, c, first));
             if depth <= 1 && n_up > 0 {
                 l.push_str(&format!("  (+{n_up} caller{})", if n_up == 1 { "" } else { "s" }));
             }
@@ -564,7 +564,7 @@ mod tests {
     fn callers_and_path() {
         let k = demo();
         let c = callers(&k, "storage::append", 3, false).unwrap();
-        assert!(c.contains("<- crate::cli::run  (call at src/cli.rs:"), "{c}");
+        assert!(c.contains("<- crate::cli::run  (calls it at src/cli.rs:"), "{c}");
         assert!(c.contains("    <- crate::main"), "{c}");
         let p = path(&k, "crate::main", "storage::append").unwrap();
         assert!(p.contains("-> crate::cli::run") && p.contains("-> crate::storage::append"), "{p}");

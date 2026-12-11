@@ -15,17 +15,21 @@ use crate::hash::hash_str;
 use crate::model::*;
 
 pub fn load_crate(root: &Path) -> Result<Crate, String> {
-    load_crate_with(root, None)
+    load(root, None, true)
 }
 
 /// `load_crate`, leaving out code behind `#[cfg(feature = "..")]` for features not in
 /// `features` (a dependency, with the features cargo enables for it).
 pub fn load_crate_with(root: &Path, features: Option<&BTreeSet<String>>) -> Result<Crate, String> {
+    load(root, features, false)
+}
+
+/// `bins`: also read the crate's binaries (`src/main.rs`, `src/bin/`, `[[bin]] path`), each
+/// as a module `crate::bin_<name>` of the library, so that `main` is a function like others.
+fn load(root: &Path, features: Option<&BTreeSet<String>>, bins: bool) -> Result<Crate, String> {
     // The library's root file: `[lib] path` in Cargo.toml if set, else src/lib.rs or src/main.rs.
-    let lib_path = std::fs::read_to_string(root.join("Cargo.toml"))
-        .ok()
-        .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
-        .and_then(|t| t.get("lib")?.get("path")?.as_str().map(|p| root.join(p)));
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).ok().and_then(|t| toml::from_str::<toml::Value>(&t).ok());
+    let lib_path = manifest.as_ref().and_then(|t| t.get("lib")?.get("path")?.as_str().map(|p| root.join(p)));
     let entry = lib_path
         .into_iter()
         .chain(["lib.rs", "main.rs"].iter().map(|f| root.join("src").join(f)))
@@ -47,9 +51,120 @@ pub fn load_crate_with(root: &Path, features: Option<&BTreeSet<String>>) -> Resu
         CfgFilter(f).visit_file_mut(&mut file);
     }
     let mut k = Crate { root: root.to_path_buf(), modules: BTreeMap::new(), fns: BTreeMap::new(), warnings: vec![], unread: vec![], test_lines: BTreeMap::new(), activated: BTreeSet::new() };
-    let cx = ModCtx { path: "crate".into(), parent: None, file: entry, child_dir: src, inline: false, is_pub: true, features };
+    let cx = ModCtx { path: "crate".into(), parent: None, file: entry.clone(), child_dir: src, inline: false, is_pub: true, features, bin: None };
     walk_module(&mut k, cx, &file.attrs, &file.items)?;
+    if bins {
+        let package = manifest.as_ref().and_then(|t| t.get("package")?.get("name")?.as_str()).unwrap_or("main").to_string();
+        let lib = manifest.as_ref().and_then(|t| t.get("lib")?.get("name")?.as_str()).unwrap_or(&package).replace('-', "_");
+        for (name, file) in bin_targets(root, manifest.as_ref(), &package) {
+            if file != entry {
+                walk_bin(&mut k, &lib, &name, file);
+            }
+        }
+    }
     Ok(k)
+}
+
+/// The binaries of a package: (name, root file).
+fn bin_targets(root: &Path, manifest: Option<&toml::Value>, package: &str) -> Vec<(String, PathBuf)> {
+    let mut out: Vec<(String, PathBuf)> = vec![];
+    let main = root.join("src").join("main.rs");
+    if main.exists() {
+        out.push((package.to_string(), main));
+    }
+    if let Ok(dir) = std::fs::read_dir(root.join("src").join("bin")) {
+        let mut found: Vec<(String, PathBuf)> = dir
+            .flatten()
+            .filter_map(|e| {
+                let p = e.path();
+                let stem = p.file_stem()?.to_str()?.to_string();
+                if p.is_dir() {
+                    let m = p.join("main.rs");
+                    m.exists().then_some((stem, m))
+                } else {
+                    (p.extension()? == "rs").then_some((stem, p))
+                }
+            })
+            .collect();
+        found.sort();
+        out.extend(found);
+    }
+    for b in manifest.and_then(|t| t.get("bin")?.as_array().cloned()).unwrap_or_default() {
+        let Some(p) = b.get("path").and_then(|p| p.as_str()).map(|p| root.join(p)) else { continue };
+        let name = b.get("name").and_then(|n| n.as_str()).or_else(|| p.file_stem()?.to_str()).unwrap_or("bin").to_string();
+        if p.exists() && !out.iter().any(|(_, q)| *q == p) {
+            out.push((name, p));
+        }
+    }
+    out
+}
+
+fn walk_bin(k: &mut Crate, lib: &str, name: &str, file: PathBuf) {
+    let module = format!("bin_{}", name.replace(|c: char| !c.is_alphanumeric(), "_"));
+    let path = format!("crate::{module}");
+    if k.modules.contains_key(&path) {
+        return;
+    }
+    let mut f = match parse_file(&file) {
+        Ok(f) => f,
+        Err(e) => return k.warnings.push(e),
+    };
+    let bin = std::rc::Rc::new((lib.to_string(), module));
+    BinPaths(&bin).visit_file_mut(&mut f);
+    k.modules.get_mut("crate").unwrap().children.push(path.clone());
+    let child_dir = file.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let cx = ModCtx { path: path.clone(), parent: Some("crate".into()), file, child_dir, inline: false, is_pub: false, features: None, bin: Some(bin) };
+    if let Err(e) = walk_module(k, cx, &f.attrs, &f.items) {
+        k.warnings.push(e);
+        k.modules.get_mut("crate").unwrap().children.retain(|c| c != &path);
+    }
+}
+
+/// In a binary's files, `<the library's name>::x` is the library (`crate::x` here, where the
+/// binary is a module of it) and `crate::x` is the binary's own root (`crate::bin_<name>::x`).
+struct BinPaths<'a>(&'a (String, String));
+
+impl BinPaths<'_> {
+    fn use_tree(&self, t: &mut syn::UseTree) {
+        match t {
+            syn::UseTree::Group(g) => g.items.iter_mut().for_each(|t| self.use_tree(t)),
+            syn::UseTree::Path(p) if p.ident == self.0 .0.as_str() => p.ident = syn::Ident::new("crate", p.ident.span()),
+            syn::UseTree::Path(p) if p.ident == "crate" => {
+                let glob = syn::UseTree::Glob(syn::UseGlob { star_token: Default::default() });
+                let tree = Box::new(std::mem::replace(&mut *p.tree, glob));
+                *p.tree = syn::UseTree::Path(syn::UsePath { ident: syn::Ident::new(&self.0 .1, p.ident.span()), colon2_token: Default::default(), tree });
+            }
+            _ => {}
+        }
+    }
+}
+
+impl VisitMut for BinPaths<'_> {
+    fn visit_path_mut(&mut self, p: &mut syn::Path) {
+        if let Some(first) = p.segments.first_mut() {
+            if first.ident == self.0 .0.as_str() {
+                first.ident = syn::Ident::new("crate", first.ident.span());
+                p.leading_colon = None;
+            } else if first.ident == "crate" {
+                let seg = syn::PathSegment::from(syn::Ident::new(&self.0 .1, first.ident.span()));
+                p.segments.insert(1, seg);
+            }
+        }
+        syn::visit_mut::visit_path_mut(self, p);
+    }
+
+    fn visit_item_use_mut(&mut self, u: &mut syn::ItemUse) {
+        u.leading_colon = None;
+        self.use_tree(&mut u.tree);
+    }
+
+    fn visit_macro_mut(&mut self, m: &mut syn::Macro) {
+        if let Ok(mut args) = m.parse_body_with(Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated) {
+            args.iter_mut().for_each(|a| self.visit_expr_mut(a));
+            m.tokens = args.to_token_stream();
+        }
+        syn::visit_mut::visit_macro_mut(self, m);
+    }
 }
 
 pub fn parse_file(p: &Path) -> Result<syn::File, String> {
@@ -66,6 +181,8 @@ struct ModCtx {
     is_pub: bool,
     /// The enabled features, when code behind others is left out.
     features: Option<std::rc::Rc<BTreeSet<String>>>,
+    /// In a binary read as a module of the library: (the library's name, that module).
+    bin: Option<std::rc::Rc<(String, String)>>,
 }
 
 fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn::Item]) -> Result<(), String> {
@@ -277,6 +394,7 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
                 inline: true,
                 is_pub,
                 features: cx.features.clone(),
+                bin: cx.bin.clone(),
             };
             walk_module(k, ccx, &im.attrs, items)?;
         } else {
@@ -319,6 +437,9 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
             if let Some(feats) = &cx.features {
                 CfgFilter(feats).visit_file_mut(&mut f);
             }
+            if let Some(b) = &cx.bin {
+                BinPaths(b).visit_file_mut(&mut f);
+            }
             let mut all_attrs = im.attrs.clone();
             all_attrs.extend(f.attrs.iter().cloned());
             let ccx = ModCtx {
@@ -329,6 +450,7 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
                 inline: false,
                 is_pub,
                 features: cx.features.clone(),
+                bin: cx.bin.clone(),
             };
             walk_module(k, ccx, &all_attrs, &f.items)?;
         }

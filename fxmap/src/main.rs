@@ -47,7 +47,7 @@ commands:
                      effects, number of callers and callees
   in [FILE] --json   the same for every function (or FILE's), with spans, as JSON
   callers NODE [--depth N] [--full]
-                     who calls NODE, as a tree upward (default 3 levels), then every
+                     who calls NODE, as a tree upward (all of it when short), then every
                      transitive caller by module: what a change to NODE can affect
   path FROM TO       a shortest call chain from FROM to TO, with each call site
   check [--sarif]    spec vs code, stale reviews, stale docs (exit 1 on errors);
@@ -361,11 +361,19 @@ fn run() -> Result<ExitCode, String> {
         }
         "callers" => {
             let id = positional.first().ok_or("callers needs a NODE")?;
-            let depth = match opt("--depth") {
-                Some(d) => d.parse().map_err(|_| "--depth needs a number")?,
-                None => 3,
+            let text = match opt("--depth") {
+                Some(d) => query::callers(&k, id, d.parse().map_err(|_| "--depth needs a number")?, flag("--full"))?,
+                // Every caller up to the roots when that is short; else the nearest levels.
+                None => {
+                    let all = query::callers(&k, id, 16, flag("--full"))?;
+                    if all.lines().count() <= 40 {
+                        all
+                    } else {
+                        query::callers(&k, id, 3, flag("--full"))?
+                    }
+                }
             };
-            print!("{}", query::callers(&k, id, depth, flag("--full"))?);
+            print!("{text}");
         }
         "path" => {
             let [from, to] = positional[..] else { return Err("path needs FROM and TO".into()) };
