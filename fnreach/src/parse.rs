@@ -211,7 +211,7 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
     // Items written inside a macro call (`if_hyper! { mod blocking; }`, `cfg_rt! { .. }`,
     // `cfg_if! { if #[cfg(..)] { .. } }`): read as if written here.
     let expanded;
-    let items = if items.iter().any(|i| matches!(i, syn::Item::Macro(m) if macro_items(m).is_some())) {
+    let items = if items.iter().any(|i| matches!(i, syn::Item::Macro(m) if macro_items(m).is_some() || rules_items(m).is_some())) {
         expanded = expand_macro_items(items, 0);
         &expanded[..]
     } else {
@@ -338,7 +338,7 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
                 }
             }
             syn::Item::Struct(s) => add_struct(s, &mut m),
-            syn::Item::Enum(s) => m.types.push(ty_item("enum", &s.ident, &s.vis)),
+            syn::Item::Enum(s) => add_enum(s, &mut m),
             syn::Item::Trait(s) => {
                 m.types.push(ty_item("trait", &s.ident, &s.vis));
                 if !matches!(s.vis, syn::Visibility::Public(_)) {
@@ -572,6 +572,9 @@ fn make_fn(
         })
     });
     v.generics = generics;
+    let mut tail = vec![];
+    block_tail(block, &mut tail);
+    v.ret_at = tail.iter().map(|(_, l, c)| (*l, *c)).collect();
     v.visit_block(block);
     // The body of an `unsafe fn` is an unsafe context: its FFI calls and raw pointer reads
     // need no `unsafe` block.
@@ -783,6 +786,7 @@ impl Func {
             args: b.args,
             rets: b.rets,
             recv_rtys: b.recv_rtys,
+            ret_rtys: b.ret_rtys,
             ret: None,
             direct: b.direct,
             errors: BTreeSet::new(),
@@ -1031,6 +1035,8 @@ fn dty(t: &syn::Type, g: &Generics) -> Option<DTy> {
         Type::Reference(r) => dty(&r.elem, g),
         Type::Paren(p) => dty(&p.elem, g),
         Type::Group(p) => dty(&p.elem, g),
+        // A raw pointer: its `read`, `write` and the like copy memory (see `Guess::method_ret`).
+        Type::Ptr(p) => Some(DTy::Path { segs: ["std", "primitive", "pointer"].map(String::from).to_vec(), args: vec![dty(&p.elem, g)] }),
         Type::Slice(s) => Some(DTy::Path { segs: vec!["Vec".into()], args: vec![dty(&s.elem, g)] }),
         Type::Array(a) => Some(DTy::Path { segs: vec!["Vec".into()], args: vec![dty(&a.elem, g)] }),
         Type::TraitObject(o) => first_trait(&o.bounds, g),
@@ -1168,6 +1174,8 @@ fn ident_of(p: &syn::Pat) -> Option<String> {
 #[derive(Default)]
 struct Body {
     recv_rtys: BTreeMap<(usize, usize), RTy>,
+    /// What syntax says of each value in `rets`, by its position.
+    ret_rtys: BTreeMap<(usize, usize), RTy>,
     refs: Vec<(Segs, usize, usize)>,
     structs: BTreeSet<String>,
     methods: Vec<(String, usize, usize, bool)>,
@@ -1204,6 +1212,9 @@ struct ClosureBody {
 
 #[derive(Default)]
 struct BodyVisitor {
+    /// Where the values the function returns are (see `ret_places`): their types are noted
+    /// when the visit gets there, with the names bound in scope.
+    ret_at: BTreeSet<(usize, usize)>,
     /// Local variables and parameters in scope -> what is known of their type (None: nothing).
     env: BTreeMap<String, Option<RTy>>,
     /// `fn`s declared inside the body, with what they return.
@@ -1320,6 +1331,15 @@ impl BodyVisitor {
         }
     }
 
+    /// What the returned value at `at` is, if one is there.
+    fn note_ret(&mut self, at: (usize, usize), e: &syn::Expr) {
+        if self.ret_at.contains(&at) {
+            if let Some(t) = self.rty(e) {
+                self.body.ret_rtys.insert(at, t);
+            }
+        }
+    }
+
     /// Bind the names in pattern `p` to what is known of a value of type `t`: a name, or the
     /// names in a tuple (`(k, v)`, `&(k, v)`).
     fn bind(&mut self, p: &syn::Pat, t: RTy) {
@@ -1335,6 +1355,16 @@ impl BodyVisitor {
             }
             syn::Pat::Reference(r) => self.bind(&r.pat, t),
             syn::Pat::Paren(pp) => self.bind(&pp.pat, t),
+            // `ShellOut::Write(w)`: the variant's field `Write.0` (see `add_enum`).
+            syn::Pat::TupleStruct(ts) if ts.qself.is_none() => {
+                let Some(v) = ts.path.segments.last().map(|s| s.ident.to_string()) else { return };
+                if ["Some", "Ok", "Err"].contains(&v.as_str()) {
+                    return;
+                }
+                for (i, e) in ts.elems.iter().enumerate() {
+                    self.bind(e, RTy::Field(Box::new(t.clone()), format!("{v}.{i}")));
+                }
+            }
             // `let NamedTempFile { path, .. } = self`: `path` is that field of the value.
             syn::Pat::Struct(ps) if ps.qself.is_none() => {
                 for f in &ps.fields {
@@ -1918,7 +1948,7 @@ impl<'ast> Visit<'ast> for BodyVisitor {
             self.took(from.clone(), &arm.pat);
             if let (Some(n), Some(t)) = (unwrapped_ident(&arm.pat), &held) {
                 self.env.insert(n, Some(t.clone()));
-            } else if let (syn::Pat::Struct(_), Some(t)) = (&arm.pat, self.rty(&e.expr)) {
+            } else if let (syn::Pat::Struct(_) | syn::Pat::TupleStruct(_), Some(t)) = (&arm.pat, self.rty(&e.expr)) {
                 self.bind(&arm.pat, t);
             }
             let mut c = format!("match {}: {}", cond_text(&e.expr), cond_text(&arm.pat));
@@ -2036,7 +2066,19 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         self.guard.extend(after);
     }
 
+    fn visit_expr_field(&mut self, e: &'ast syn::ExprField) {
+        if let syn::Member::Named(i) = &e.member {
+            let at = i.span().start();
+            self.note_ret((at.line, at.column), &syn::Expr::Field(e.clone()));
+        }
+        visit::visit_expr_field(self, e);
+    }
+
     fn visit_expr_path(&mut self, e: &'ast syn::ExprPath) {
+        if let Some(i) = e.path.get_ident() {
+            let at = i.span().start();
+            self.note_ret((at.line, at.column), &syn::Expr::Path(e.clone()));
+        }
         // Covers both calls `f(x)` and function references `map(f)`.
         // A bare `self` is the receiver, not a path to the enclosing module.
         // A local variable or parameter is not the function of the same name (`config` passed
@@ -2157,7 +2199,10 @@ impl<'ast> Visit<'ast> for BodyVisitor {
 
     fn visit_expr_return(&mut self, r: &'ast syn::ExprReturn) {
         if let Some(e) = &r.expr {
+            let from = self.body.rets.len();
             ret_places(e, &mut self.body.rets);
+            let at: Vec<(usize, usize)> = self.body.rets[from..].iter().map(|(_, l, c)| (*l, *c)).collect();
+            self.ret_at.extend(at);
         }
         visit::visit_expr_return(self, r);
     }
@@ -2165,6 +2210,7 @@ impl<'ast> Visit<'ast> for BodyVisitor {
     fn visit_expr_method_call(&mut self, e: &'ast syn::ExprMethodCall) {
         let on_self = matches!(&*e.receiver, syn::Expr::Path(p) if p.path.is_ident("self"));
         let at = e.method.span().start();
+        self.note_ret((at.line, at.column), &syn::Expr::MethodCall(e.clone()));
         self.body.argc.insert((at.line, at.column), e.args.len());
         // `self.hooks.push(hook)`: into the field.
         if matches!(
@@ -2765,6 +2811,22 @@ fn add_struct(s: &syn::ItemStruct, m: &mut Module) {
     }
 }
 
+/// An enum's name and the types of its variants' fields, into its module: a named field
+/// by its name (the first variant's, when two have one), a positional one as `Variant.0`.
+fn add_enum(e: &syn::ItemEnum, m: &mut Module) {
+    m.types.push(ty_item("enum", &e.ident, &e.vis));
+    let mut g = Generics::new();
+    generics_of(&e.generics, &mut g);
+    for v in &e.variants {
+        for (i, fl) in v.fields.iter().enumerate() {
+            let name = fl.ident.as_ref().map_or(format!("{}.{i}", v.ident), |n| n.to_string());
+            if let Some(t) = dty(&fl.ty, &g) {
+                m.fields.entry((e.ident.to_string(), name)).or_insert(t);
+            }
+        }
+    }
+}
+
 /// The names of the types a value of type `ty` holds by value: what is dropped with it.
 fn owned_names(ty: &syn::Type, out: &mut BTreeSet<String>) {
     match ty {
@@ -2830,11 +2892,79 @@ fn macro_items(m: &syn::ItemMacro) -> Option<Vec<syn::Item>> {
     (!out.is_empty()).then_some(out)
 }
 
-/// `items` with each item-position macro call whose body is items replaced by those items.
+/// The items a `macro_rules!` definition's arms write, once, with each `$var` as a name of
+/// its own (`impl SearcherT for SlimSSSE3<$len>` -> `.. SlimSSSE3<__len>`) and each `$(..)*`
+/// once: the code of impls a macro writes (a private trait's, say) is then read.
+fn rules_items(m: &syn::ItemMacro) -> Option<Vec<syn::Item>> {
+    if m.ident.is_none() || !m.mac.path.is_ident("macro_rules") || is_cfg_test(&m.attrs) {
+        return None;
+    }
+    let groups: Vec<proc_macro2::Group> = m
+        .mac
+        .tokens
+        .clone()
+        .into_iter()
+        .filter_map(|t| if let proc_macro2::TokenTree::Group(g) = t { Some(g) } else { None })
+        .collect();
+    let mut out = vec![];
+    // (matcher) => { body }: every second group.
+    for body in groups.iter().skip(1).step_by(2) {
+        if let Ok(f) = syn::parse2::<syn::File>(unmeta(body.stream())) {
+            out.extend(f.items.into_iter().filter(|i| matches!(i, syn::Item::Impl(_) | syn::Item::Fn(_) | syn::Item::Struct(_) | syn::Item::Enum(_))));
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// A macro body with its metavariables made names (`$len` -> `__len`, `$crate` -> `crate`)
+/// and each repetition written once.
+fn unmeta(ts: proc_macro2::TokenStream) -> proc_macro2::TokenStream {
+    use proc_macro2::{Delimiter, Group, Ident, TokenTree};
+    let mut out: Vec<TokenTree> = vec![];
+    let mut it = ts.into_iter().peekable();
+    while let Some(t) = it.next() {
+        match t {
+            TokenTree::Punct(p) if p.as_char() == '$' => match it.peek().cloned() {
+                Some(TokenTree::Ident(i)) => {
+                    it.next();
+                    let name = if i == "crate" { "crate".to_string() } else { format!("__{i}") };
+                    out.push(TokenTree::Ident(Ident::new(&name, i.span())));
+                }
+                Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => {
+                    it.next();
+                    out.extend(unmeta(g.stream()));
+                    // The separator, if any, and `*`, `+` or `?`.
+                    let rep = |t: Option<&TokenTree>| matches!(t, Some(TokenTree::Punct(p)) if matches!(p.as_char(), '*' | '+' | '?'));
+                    if !rep(it.peek()) && matches!(it.peek(), Some(TokenTree::Punct(_))) {
+                        it.next();
+                    }
+                    if rep(it.peek()) {
+                        it.next();
+                    }
+                }
+                _ => out.push(TokenTree::Punct(p)),
+            },
+            TokenTree::Group(g) => {
+                let mut n = Group::new(g.delimiter(), unmeta(g.stream()));
+                n.set_span(g.span());
+                out.push(TokenTree::Group(n));
+            }
+            t => out.push(t),
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// `items` with each item-position macro call whose body is items replaced by those items,
+/// and after each `macro_rules!` definition the items its arms write (`rules_items`).
 fn expand_macro_items(items: &[syn::Item], depth: usize) -> Vec<syn::Item> {
     let mut out = vec![];
     for i in items {
         match i {
+            syn::Item::Macro(m) if depth < 4 && rules_items(m).is_some() => {
+                out.push(i.clone());
+                out.extend(expand_macro_items(&rules_items(m).unwrap_or_default(), depth + 1));
+            }
             syn::Item::Macro(m) if depth < 4 => match macro_items(m) {
                 Some(inner) => out.extend(expand_macro_items(&inner, depth + 1)),
                 None => out.push(i.clone()),

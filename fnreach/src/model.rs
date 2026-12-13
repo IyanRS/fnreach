@@ -275,6 +275,9 @@ pub struct Func {
     /// Method call (line, column of the name) -> what syntax says about its receiver's type,
     /// for linking it without an index.
     pub recv_rtys: BTreeMap<(usize, usize), RTy>,
+    /// What syntax says of each value in `rets` (line, column -> type), for what a function
+    /// returns behind `dyn`.
+    pub ret_rtys: BTreeMap<(usize, usize), RTy>,
     /// The declared return type.
     pub ret: Option<DTy>,
     pub direct: Vec<(String, String, usize)>,

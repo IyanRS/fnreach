@@ -114,6 +114,18 @@ and one of them warns through the shell. Two kinds of call are linked as possibl
   a dependency, the dependency may run that type's impls of non-std traits from other crates.
   The `Deserializer` methods are an example; std's `Display` is not one.
 
+A writer a function returns behind `dyn` is the values it returns. cargo's
+`ShellOut::stderr()` returns `&mut dyn Write`: the field `stderr` of one variant, a boxed writer
+in another. fnreach records the type of each returned variable and field, also those bound
+by enum patterns (`ShellOut::Write(w)`). So `self.stderr().write_all(..)` writes to stderr in
+one branch, which makes `stderr` possible, and to an unknown writer in the other. A wrapper
+(`AutoStream<Stderr>`, `BufWriter<File>`) writes to what it wraps. Before this, `Shell::warn` had
+no `stderr` at all. Now 482 of cargo's functions have `stderr?`.
+
+Impls a `macro_rules!` writes are read once from the macro's body, with each `$var` as a name
+of its own (`fn $feature()` shows as `__feature`). aho-corasick's `SearcherT` impls come from a
+macro. Without them every regex search had `thread`, `fs.read` and `fs.write` unknown.
+
 Before this, `ConfigReader::get` had no effects and no unknowns, which was a wrong "no". Now
 cargo's `GlobalContext::get` reaches it through the path dependency. On cargo the change adds 15
 possible effects over 3194 functions. On just it adds 13 over 791: blake3 hashes files on rayon's
@@ -251,9 +263,8 @@ most answers end at.
   stored, or a closure a library calls later, is not. When such a call is in the crate, its
   answer is `unknown` rather than "no". Trait impls a library calls back are followed only as
   described above, and `Display` impls invoked implicitly are not tracked.
-- A method called on a `dyn Trait` that one of the crate's functions returns
-  (`self.stderr().write_all(..)`, where `stderr()` returns `&mut dyn Write`) has no known
-  type: it is `unknown`, even when every value returned is a `Stderr`.
+- A reader or writer handed in as a parameter (`w: &mut dyn Write`, `W: Write`) is the
+  caller's, and fnreach does not carry its type from each caller into the function.
   `Drop` impls only give possible effects.
 - A SCIP index is a snapshot for one target and has to be remade after edits. Without one,
   method calls whose receiver's type is not written down are matched by name, and the graph

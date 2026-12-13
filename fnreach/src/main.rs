@@ -237,6 +237,9 @@ fn run() -> Result<ExitCode, String> {
     let ext = deps::load(&root, &root, &root, &spec.effect_rules, index.as_ref(), &mut k.warnings);
     lap("dependencies loaded");
     analyze::analyze(&mut k, &spec.effect_rules, index.as_ref(), &ext);
+    if std::env::var_os("FNREACH_HOLE_STATS").is_some() {
+        hole_stats(&k);
+    }
     lap("analysed");
     for w in k.warnings.iter().filter(|w| w.starts_with("scip:") || w.starts_with("deps:")) {
         eprintln!("fnreach: warning: {w}");
@@ -455,4 +458,93 @@ fn run() -> Result<ExitCode, String> {
         other => return Err(format!("unknown command `{other}`\n\n{HELP}")),
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// `FNREACH_HOLE_STATS=1`: the calls fnreach cannot follow, by kind (names left out), with how
+/// many functions have an unknown effect at all. For choosing which kind to close next.
+fn hole_stats(k: &model::Crate) {
+    let mut by_kind: std::collections::BTreeMap<String, (usize, std::collections::BTreeSet<&str>)> = Default::default();
+    for f in k.fns.values() {
+        for h in &f.holes {
+            // "`.get()` on a value whose type is not known" -> "`X` on a value whose type is not known"
+            let mut kind = String::new();
+            let mut inside = false;
+            for c in h.what.chars() {
+                if c == '`' {
+                    if !inside {
+                        kind.push_str("`X`");
+                    }
+                    inside = !inside;
+                } else if !inside {
+                    kind.push(c);
+                }
+            }
+            let e = by_kind.entry(kind).or_default();
+            e.0 += 1;
+            e.1.insert(f.owner.as_deref().unwrap_or(&f.id));
+        }
+    }
+    let mut names: std::collections::BTreeMap<&str, usize> = Default::default();
+    for h in k.fns.values().flat_map(|f| &f.holes) {
+        if let Some(n) = &h.name {
+            *names.entry(n.as_str()).or_default() += 1;
+        }
+    }
+    let mut nv: Vec<_> = names.into_iter().collect();
+    nv.sort_by(|a, b| b.1.cmp(&a.1));
+    eprintln!("hole stats: most common names: {}", nv.iter().take(40).map(|(n, c)| format!("{n} {c}")).collect::<Vec<_>>().join(", "));
+    // Where unknowns come from: a hole in the crate, or a call into a dependency whose summary
+    // leaves the effect unknown (by the dependency's function).
+    let mut ext_src: std::collections::BTreeMap<String, usize> = Default::default();
+    let mut kinds: std::collections::BTreeMap<&str, usize> = Default::default();
+    for f in k.fns.values().filter(|f| f.owner.is_none()) {
+        // `e@via`: only if the program calls one of `via` (`Hole::via`), and it does not.
+        for (e, r) in f.unknown.iter().filter(|(e, _)| !e.contains('@')) {
+            if let model::Reason::Extern { path, .. } = r {
+                if std::env::var("FNREACH_HOLE_STATS").is_ok_and(|v| path.contains(v.as_str())) {
+                    *ext_src.entry(format!("  effect {e}")).or_default() += 1;
+                }
+            }
+            let kind = match r {
+                model::Reason::Extern { path, .. } => {
+                    *ext_src.entry(path.split("::").take(3).collect::<Vec<_>>().join("::")).or_default() += 1;
+                    if std::env::var("FNREACH_HOLE_STATS").is_ok_and(|v| path.contains(v.as_str())) {
+                        *ext_src.entry(format!("  {path}")).or_default() += 1;
+                    }
+                    "a dependency's own unknown"
+                }
+                model::Reason::Via { .. } => "through a crate function",
+                model::Reason::Direct { .. } => "a hole in this function",
+                model::Reason::Child { .. } => "child",
+            };
+            *kinds.entry(kind).or_default() += 1;
+        }
+    }
+    eprintln!("hole stats: unknown (function, effect) pairs by first step: {kinds:?}");
+    let mut by_fx: std::collections::BTreeMap<&str, usize> = Default::default();
+    for f in k.fns.values().filter(|f| f.owner.is_none()) {
+        for e in f.unknown.keys().filter(|e| !e.contains('@')) {
+            *by_fx.entry(e.as_str()).or_default() += 1;
+        }
+    }
+    eprintln!("hole stats: by effect: {by_fx:?}");
+    // `FNREACH_HOLE_STATS=fx:thread`: each function with that unknown, and its first step.
+    if let Some(e) = std::env::var("FNREACH_HOLE_STATS").ok().and_then(|v| v.strip_prefix("fx:").map(String::from)) {
+        for f in k.fns.values().filter(|f| f.owner.is_none()) {
+            if let Some(r) = f.unknown.get(&e) {
+                eprintln!("hole stats: {e} {} <- {r:?}", f.id);
+            }
+        }
+    }
+    let mut ev: Vec<_> = ext_src.into_iter().collect();
+    ev.sort_by(|a, b| b.1.cmp(&a.1));
+    eprintln!("hole stats: dependency paths most often the first step: {}", ev.iter().take(25).map(|(n, c)| format!("{n} {c}")).collect::<Vec<_>>().join(", "));
+    let unknown = k.fns.values().filter(|f| f.owner.is_none() && f.unknown.keys().any(|e| !e.contains('@'))).count();
+    let all = k.fns.values().filter(|f| f.owner.is_none()).count();
+    eprintln!("hole stats: {unknown} of {all} functions have an unknown effect");
+    let mut v: Vec<_> = by_kind.into_iter().collect();
+    v.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
+    for (kind, (n, fns)) in v.iter().take(25) {
+        eprintln!("  {n:5} holes in {:4} fns: {kind}", fns.len());
+    }
 }

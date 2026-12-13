@@ -71,6 +71,7 @@ pub(crate) const RULES: &[(&str, &str)] = &[
     ("std::fs::File::write", "fs.write"),
     ("std::fs::File::write_all", "fs.write"),
     ("std::fs::File::write_fmt", "fs.write"),
+    ("std::fs::File::flush", "fs.write"),
     ("std::fs::File::write_vectored", "fs.write"),
     ("std::fs::File::write_all_vectored", "fs.write"),
     ("std::fs::&File::write", "fs.write"),
@@ -972,11 +973,15 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                         return Some(fx.iter().filter(|(e, _, _)| !e.starts_with('?')).map(|(e, _, _)| e.clone()).collect());
                     }
                     if let Some(e) = match_rule(rules, p) {
-                        ext_sites.borrow_mut().entry(id.clone()).or_default().push((e.clone(), p.to_string(), line, false, String::new()));
+                        ext_sites.borrow_mut().entry(id.clone()).or_default().push((e.clone(), p.to_string(), line, maybe, String::new()));
                         if !effects.contains_key(&e) {
                             effects.insert(e.clone(), Reason::Direct { source: p.to_string(), line });
+                            if maybe {
+                                unsure_direct.insert(e.clone());
+                            }
+                        } else if !maybe {
+                            unsure_direct.remove(&e);
                         }
-                        unsure_direct.remove(&e);
                         return Some(vec![e]);
                     }
                     None
@@ -1279,47 +1284,13 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                                 // the method that gives it returns.
                                 None => {
                                     let write = x.ix.owner(sym).as_deref() == Some("Write");
-                                    let fx: &[&str] = if write { &["fs.write", "net", "stdout", "stderr"] } else { &["fs.read", "net", "stdin"] };
-                                    let fx: BTreeSet<String> = fx.iter().map(|e| e.to_string()).collect();
-                                    let kind = if write { "writer" } else { "reader" };
-                                    let kinds: Vec<(String, Io)> = match io_types(k, x, f, file, (*line, *col)) {
-                                        Some(ts) => ts.into_iter().map(|t| { let i = io_kind(k, &own_io, &t); (t, i) }).collect(),
-                                        None => vec![(String::new(), Io::Unknown)],
-                                    };
-                                    let maybe = kinds.len() > 1;
-                                    let mut unknown_at = false;
-                                    for (t, i) in kinds {
-                                        match i {
-                                            Io::Std(paths) => {
-                                                for p in paths {
-                                                    if let Some(fx) = external(&format!("{p}::{m}"), rules, *line, &mut effects, maybe) {
-                                                        srcs.push((guard(*line, *col), Src::Fx(fx)));
-                                                    }
-                                                }
-                                            }
-                                            Io::Given(via) => holes.push(Hole {
-                                                line: *line,
-                                                what: format!(
-                                                    "`.{m}()` on a `{t}` handed in through `{}`",
-                                                    via.iter().map(|v| v.trim_start_matches("crate::")).collect::<Vec<_>>().join("`, `")
-                                                ),
-                                                name: None,
-                                                fx: fx.clone(),
-                                                via,
-                                            }),
-                                            Io::Unknown if !unknown_at => {
-                                                unknown_at = true;
-                                                holes.push(Hole {
-                                                    line: *line,
-                                                    what: format!("`.{m}()` on a {kind} whose type is not known (a file? a socket?)"),
-                                                    name: None,
-                                                    fx: fx.clone(),
-                                                    via: vec![],
-                                                })
-                                            }
-                                            Io::Unknown => {}
+                                    let (paths, hs) = io_calls(k, &own_io, m, *line, write, io_types(k, x, f, file, (*line, *col)));
+                                    for (p, maybe) in paths {
+                                        if let Some(fx) = external(&p, rules, *line, &mut effects, maybe) {
+                                            srcs.push((guard(*line, *col), Src::Fx(fx)));
                                         }
                                     }
+                                    holes.extend(hs);
                                 }
                             }
                         }
@@ -1355,6 +1326,17 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                             via: vec![],
                         });
                         continue;
+                    }
+                    // A std `Read`/`Write` method on what one of the crate's functions returns
+                    // behind `dyn` (`self.stderr().write_all(..)`): what the values it returns are.
+                    if let Some((write, types)) = f.recv_rtys.get(&(*line, *col)).and_then(|t| guess.io_returned(f, t, m)) {
+                        let (paths, hs) = io_calls(k, &own_io, m, *line, write, types);
+                        for (p, maybe) in paths {
+                            if let Some(fx) = external(&p, rules, *line, &mut effects, maybe) {
+                                srcs.push((guard(*line, *col), Src::Fx(fx)));
+                            }
+                        }
+                        holes.extend(hs);
                     }
                     let (targets, (mut path, root), named, mut known) = guess.method_targets(f, m, *line, *col, *on_self, true);
                     // `p.is_file()` on a value whose type is not known: only a path has a method
@@ -2187,6 +2169,44 @@ fn io_kind(k: &Crate, own_io: &BTreeSet<String>, t: &str) -> Io {
     if known { Io::Std(paths) } else { Io::Unknown }
 }
 
+/// What std `Read`/`Write` method `m` does on a value that can be of these declared types
+/// (None: not known): the std methods whose rules say it, each possible only when the value
+/// can be of several types, and holes for the types fnreach cannot tell.
+fn io_calls(k: &Crate, own_io: &BTreeSet<String>, m: &str, line: usize, write: bool, types: Option<Vec<String>>) -> (Vec<(String, bool)>, Vec<Hole>) {
+    let fx: &[&str] = if write { &["fs.write", "net", "stdout", "stderr"] } else { &["fs.read", "net", "stdin"] };
+    let fx: BTreeSet<String> = fx.iter().map(|e| e.to_string()).collect();
+    let kind = if write { "writer" } else { "reader" };
+    let kinds: Vec<(String, Io)> = match types {
+        Some(mut ts) => {
+            ts.sort();
+            ts.dedup();
+            ts.into_iter().map(|t| { let i = io_kind(k, own_io, &t); (t, i) }).collect()
+        }
+        None => vec![(String::new(), Io::Unknown)],
+    };
+    let maybe = kinds.len() > 1;
+    let (mut paths, mut holes) = (vec![], vec![]);
+    let mut unknown_at = false;
+    for (t, i) in kinds {
+        match i {
+            Io::Std(ps) => paths.extend(ps.into_iter().map(|p| (format!("{p}::{m}"), maybe))),
+            Io::Given(via) => holes.push(Hole {
+                line,
+                what: format!("`.{m}()` on a `{t}` handed in through `{}`", via.iter().map(|v| v.trim_start_matches("crate::")).collect::<Vec<_>>().join("`, `")),
+                name: None,
+                fx: fx.clone(),
+                via,
+            }),
+            Io::Unknown if !unknown_at => {
+                unknown_at = true;
+                holes.push(Hole { line, what: format!("`.{m}()` on a {kind} whose type is not known (a file? a socket?)"), name: None, fx: fx.clone(), via: vec![] })
+            }
+            Io::Unknown => {}
+        }
+    }
+    (paths, holes)
+}
+
 /// The `Box<dyn ..>` (or `Arc`, `Rc`) in a type's text.
 fn boxed_dyn(t: &str) -> Option<String> {
     for b in ["Box<dyn ", "Arc<dyn ", "Rc<dyn "] {
@@ -2467,6 +2487,20 @@ enum Ty {
     /// Some type from outside the crate, not known which (what a method of one returns), and
     /// the crate it came from (`gix`), when known.
     ExtAny(Option<String>),
+}
+
+/// A type as it would be written, with the last segment of each path (`AutoStream<Stderr>`):
+/// for `io_kind`.
+fn ty_text(t: &Ty) -> String {
+    match t {
+        Ty::P { path, args } if args.is_empty() => last_seg(path).to_string(),
+        Ty::P { path, args } => {
+            let args: Vec<String> = args.iter().map(|a| a.as_ref().map_or("_".to_string(), ty_text)).collect();
+            format!("{}<{}>", last_seg(path), args.join(", "))
+        }
+        Ty::Trait(p) => format!("dyn {}", last_seg(p)),
+        Ty::Iter(_) | Ty::ExtAny(_) => "impl _".into(),
+    }
 }
 
 impl Ty {
@@ -2952,6 +2986,11 @@ impl<'a> Guess<'a> {
             return if ITER_ONE.contains(&m) { Ty::wrap("Option", Some((**t).clone())) } else { None };
         }
         if let Ty::P { path, .. } = &bt {
+            // A raw pointer moved or cast is a pointer still.
+            if path == "std::primitive::pointer" {
+                let same = matches!(m, "add" | "sub" | "offset" | "byte_add" | "byte_sub" | "wrapping_add" | "wrapping_sub" | "wrapping_offset" | "cast_mut" | "cast_const");
+                return if same { Some(bt.clone()) } else if m == "cast" { Some(Ty::P { path: path.clone(), args: vec![None] }) } else { None };
+            }
             if STD_BUILDERS.iter().any(|(t, ms)| t == path && ms.contains(&m)) {
                 return Some(bt.clone());
             }
@@ -3079,6 +3118,53 @@ impl<'a> Guess<'a> {
             Some(v) if v.len() <= 8 => v,
             _ => &[],
         }
+    }
+
+    /// For std `Read`/`Write` method `m` called on what a crate function returns as a `dyn Read`
+    /// or `dyn Write` (`self.stderr()`): whether it writes, and the types of the values that
+    /// function returns, by branch (None: not known).
+    fn io_returned(&self, f: &Func, t: &RTy, m: &str) -> Option<(bool, Option<Vec<String>>)> {
+        const WRITE: &[&str] = &["write", "write_all", "write_fmt", "write_vectored", "flush"];
+        const READ: &[&str] = &["read", "read_exact", "read_to_end", "read_to_string", "read_line", "read_until", "read_vectored", "fill_buf"];
+        if !self.on {
+            return None;
+        }
+        let RTy::MRet(b, gm) = t else { return None };
+        let Some(Ty::Trait(p)) = self.ty(f, t, 0) else { return None };
+        let write = match p.as_str() {
+            "std::io::Write" if WRITE.contains(&m) => true,
+            "std::io::Read" | "std::io::BufRead" if READ.contains(&m) => false,
+            _ => return None,
+        };
+        Some((write, self.returned(f, b, gm, 0)))
+    }
+
+    /// The types of the values the crate functions method `m` on a `b` runs return, by branch,
+    /// through the methods whose result they return.
+    fn returned(&self, f: &Func, b: &RTy, m: &str, depth: usize) -> Option<Vec<String>> {
+        let Recv::Fns(ts) = self.recv(f, b, m) else { return None };
+        if ts.is_empty() || depth > 4 {
+            return None;
+        }
+        let mut out = vec![];
+        for g in &ts {
+            let g = &self.k.fns[g];
+            if g.rets.is_empty() {
+                return None;
+            }
+            for (n, l, c) in &g.rets {
+                if n == "?" {
+                    return None;
+                }
+                let rt = g.ret_rtys.get(&(*l, *c))?;
+                match (self.ty(g, rt, 0), rt) {
+                    (Some(Ty::Trait(_)) | None, RTy::MRet(b2, m2)) => out.extend(self.returned(g, b2, m2, depth + 1)?),
+                    (Some(t), _) => out.push(ty_text(&t)),
+                    (None, _) => return None,
+                }
+            }
+        }
+        Some(out)
     }
 
     fn recv(&self, f: &Func, t: &RTy, m: &str) -> Recv {
@@ -3513,6 +3599,10 @@ impl<'a> Resolver<'a> {
         }
         for g in &m.globs {
             let gm = self.canon(self.absolutize(module, g), depth + 1).join("::");
+            // `use std::io::prelude::*`: the I/O traits.
+            if matches!(gm.as_str(), "std::io::prelude" | "std::io") && ["Read", "Write", "BufRead", "Seek"].contains(&name) {
+                return Some(split(&format!("std::io::{name}")));
+            }
             if gm != module && k.modules.contains_key(&gm) {
                 if let Some(r) = self.name(&gm, name, depth + 1) {
                     return Some(r);
@@ -3885,6 +3975,49 @@ pub fn dep_alias(l: &dep::Lints) { if let Some(t) = l.get("rust") { if let Some(
         assert!(effects("outside").is_empty());
         // `y`'s type is not written anywhere: both `name` methods.
         assert_eq!(effects("untyped"), ["fs.read", "net"]);
+    }
+
+    #[test]
+    fn writers_returned_behind_dyn_and_impls_macros_write() {
+        let dir = std::env::temp_dir().join(format!("fnreach-test-dyn-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n").unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            r#"
+use std::io::prelude::*;
+pub enum Out { Stream { err: std::io::Stderr }, Buf(Vec<u8>), Other(Box<dyn Write>) }
+pub struct Plain { pub err: std::io::Stderr }
+impl Out {
+    fn stderr(&mut self) -> &mut dyn Write { match self { Out::Stream { err } => err, Out::Buf(b) => b, Out::Other(w) => w } }
+    pub fn warn(&mut self) { self.stderr().write_all(b"w").ok(); }
+}
+impl Plain {
+    fn stderr(&mut self) -> &mut dyn Write { &mut self.err }
+    pub fn warn(&mut self) { self.stderr().write_all(b"w").ok(); }
+}
+trait Run { fn run(&self); }
+macro_rules! runner { ($name:ident) => { pub struct $name; impl Run for $name { fn run(&self) { std::fs::write("x", "").ok(); } } }; }
+runner!(A);
+pub struct Holder { r: Box<dyn Run> }
+pub fn go(h: Holder) { h.r.run(); }
+pub unsafe fn same(x: *const u8, y: *const u8) -> bool { x.read() == y.cast::<u8>().read() }
+"#,
+        )
+        .unwrap();
+        let mut k = crate::parse::load_crate(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        analyze(&mut k, &BTreeMap::new(), None, &Extern::new());
+        let f = |n: &str| &k.fns[&format!("crate::{n}")];
+        // One writer: certain. Three: possible, and the boxed one is not known.
+        assert!(f("Plain::warn").effects.contains_key("stderr") && !f("Plain::warn").unsure.contains("stderr"));
+        let w = f("Out::warn");
+        assert!(w.effects.contains_key("stderr") && w.unsure.contains("stderr"), "{:?}", w.effects.keys().collect::<Vec<_>>());
+        assert!(w.unknown.contains_key("fs.write"), "{:?}", w.unknown.keys().collect::<Vec<_>>());
+        // The impl a macro writes is read.
+        assert!(f("go").effects.contains_key("fs.write"), "{:?} {:?}", f("go").effects.keys().collect::<Vec<_>>(), f("go").unknown.keys().collect::<Vec<_>>());
+        // A raw pointer's `read` reads memory, not a file.
+        assert!(f("same").unknown.is_empty() && !f("same").effects.contains_key("fs.read"), "{:?}", f("same").unknown.keys().collect::<Vec<_>>());
     }
 
     #[test]

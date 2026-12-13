@@ -416,7 +416,31 @@ warn through the shell. Following it showed three gaps:
 - ~~Path dependency summaries survived a change to fnreach's own analysis~~. Their cache key
   now hashes the analysis sources.
 
-Still open: `Shell::warn` writes through `self.stderr()`, which returns `&mut dyn Write`, so the
-`stderr` at the end of the chain stays `unknown`. The fix would be the types of the values a
-function returns behind `dyn`: here, the match arms of `ShellOut::stderr` give an
-`AutoStream<Stderr>` or a boxed writer.
+- ~~`Shell::warn` writes through `self.stderr()`, which returns `&mut dyn Write`~~. Without an
+  index, fnreach now records what each function returns: the variables and fields, including
+  those bound by enum variant patterns. A std `Read`/`Write` call on what a function returns
+  behind `dyn` uses those types. Before, `Shell::warn` had no `stderr`, a wrong "no".
+
+## Closing unknowns (2026-12-13)
+
+`FNREACH_HOLE_STATS=1` prints the unknowns by kind and by where they start, and
+`FNREACH_HOLE_STATS=fx:NAME` lists the functions with that unknown effect. On cargo with its
+index, 786 of 3194 functions had an unknown effect. The unknowns that wait on a call that
+never happens (`Shell::from_write`, only in tests) are not counted; `show` hides them already.
+Fixed:
+- `use std::io::prelude::*` did not resolve `Write`, `Read` and `BufRead`.
+- A rule-matched std call made only possible (a writer of one of several types) counted as
+  certain.
+- `File::flush` is `fs.write`.
+- Raw pointers had no type, so `x.read()` on a `*const u8` was a reader of unknown type.
+- Impls written by a `macro_rules!` were not read. aho-corasick's `SearcherT` impls are, and
+  every regex search had `thread` and file I/O unknown.
+
+Now 723 of 3202 functions (the 8 new ones come from macros) have an unknown effect, and the
+(function, effect) pairs went from 1795 to 1567. On just, typing `Self::Group { contents }`
+removed a `panic?` that came from a link by name only.
+
+Largest remaining sources: git2's `Repository` (97 unknowns start there), `ProcessBuilder`,
+gix and jiff. A reader or writer parameter (`W: Write`) still gives nothing in a dependency.
+Its effect is the caller's, and carrying it would mean effects that depend on an argument's
+type.
