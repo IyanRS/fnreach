@@ -358,10 +358,16 @@ fn source_hash(dir: &Path) -> String {
     crate::hash::hash_str(&all)
 }
 
-/// What every summary depends on besides its crate: fnreach's version and the effect rules.
+/// What every summary depends on besides its crate: fnreach's version, the code that reads
+/// and analyzes a crate (a change to it between versions would otherwise reuse old summaries),
+/// and the effect rules.
 fn rules_key(rules: &BTreeMap<String, String>) -> String {
+    static CODE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let code = CODE.get_or_init(|| {
+        crate::hash::hash_str(&[include_str!("analyze.rs"), include_str!("parse.rs"), include_str!("deps.rs"), include_str!("model.rs")].concat())
+    });
     format!(
-        "{SUMMARY_VERSION}|{}|{}|{}",
+        "{SUMMARY_VERSION}|{}|{code}|{}|{}",
         env!("CARGO_PKG_VERSION"),
         // The built-in rules too: a new one (an FFI boundary) changes every summary above it.
         crate::analyze::RULES.iter().map(|(a, b)| format!("{a}={b}")).collect::<Vec<_>>().join(";"),

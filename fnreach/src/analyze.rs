@@ -681,6 +681,39 @@ fn impl_base(st: &str) -> &str {
     short_ty(t)
 }
 
+/// A path into the code of one of the dependencies fnreach has summaries of (`roots`), not std.
+fn outside_lib(p: &str, roots: &BTreeSet<String>) -> bool {
+    let root = p.split("::").next().unwrap_or("");
+    p.contains("::") && !matches!(root, "std" | "core" | "alloc") && roots.contains(root)
+}
+
+/// The first trait bound of the type parameter `name` in a signature's token string, as
+/// written: `fn get < 'de , T : serde :: Deserialize < 'de > >` -> `["serde", "Deserialize"]`.
+fn param_bound(sig: &str, name: &str) -> Option<Vec<String>> {
+    let t: Vec<&str> = sig.split_whitespace().collect();
+    for i in 1..t.len().saturating_sub(2) {
+        if t[i] != name || t[i + 1] != ":" || !matches!(t[i - 1], "<" | "," | "where") {
+            continue;
+        }
+        let mut segs = vec![];
+        let mut j = i + 2;
+        while let Some(w) = t.get(j) {
+            if w.is_empty() || !w.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                break;
+            }
+            segs.push(w.to_string());
+            if t.get(j + 1) != Some(&"::") {
+                break;
+            }
+            j += 2;
+        }
+        if !segs.is_empty() {
+            return Some(segs);
+        }
+    }
+    None
+}
+
 fn short_ty(p: &str) -> &str {
     last_seg(p.split('<').next().unwrap_or(p).trim())
 }
@@ -847,6 +880,17 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
     let (links, stored_calls, mut ext_sites): (Vec<Link>, StoredCalls, BTreeMap<String, Vec<ExtSite>>) = {
         let r = Resolver::new(k);
         let guess = Guess::new(k, &r, &by_type, &by_name, ext);
+        // This crate's implementations of traits of other crates (not std), by the short name
+        // of the type: code of that crate handed a value of the type may call them back
+        // (`T::deserialize(de)` runs `impl serde::Deserializer for Deserializer`'s methods).
+        let mut callbacks: HashMap<String, Vec<String>> = HashMap::new();
+        for g in k.fns.values() {
+            let (Some(t), Some(st)) = (&g.trait_impl, &g.self_ty) else { continue };
+            let segs: Vec<String> = t.split('<').next().unwrap_or(t).split("::").map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+            if outside_lib(&r.resolve(&g.module, None, &segs), &guess.roots) {
+                callbacks.entry(short_ty(st).to_string()).or_default().push(g.id.clone());
+            }
+        }
         if let Some(x) = &exact {
             if std::env::var_os("FNREACH_EVAL_RESOLUTION").is_some() {
                 eval_resolution(k, x, &guess);
@@ -888,7 +932,13 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                 // of the workspace, else the effect rules.
                 // `maybe`: the call may not be to `p` at all (a method of a value whose type is
                 // not known), so its effects are only possible.
+                // The first line that calls into another crate's code (not std): code that may
+                // call back this crate's implementations of its traits.
+                let lib_call: std::cell::Cell<Option<usize>> = std::cell::Cell::new(None);
                 let mut external = |p: &str, rules: &[(String, String)], line: usize, effects: &mut EffectMap, maybe: bool| -> Option<Vec<String>> {
+                    if lib_call.get().is_none() && outside_lib(p, &guess.roots) {
+                        lib_call.set(Some(line));
+                    }
                     called_ext.borrow_mut().insert(p.to_string());
                     ext_calls.borrow_mut().entry(id.clone()).or_default().insert((p.to_string(), line));
                     if let Some(fx) = ext.get(p) {
@@ -972,6 +1022,33 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                             holes.push(h);
                         }
                         continue;
+                    }
+                    // `T::deserialize(de)` with `T: serde::Deserialize<'de>`: a method of the
+                    // trait the parameter is bound by, on a type only the caller knows. This
+                    // crate's implementations of it, and the trait's own crate.
+                    if let [ty, m] = &segs[..] {
+                        if let Some(bound) = param_bound(&f.sig_norm, ty) {
+                            let bp = r.resolve(&f.module, f.self_ty.as_deref(), &bound);
+                            let short = last_seg(&bp);
+                            let impls: Vec<String> = impls_of
+                                .get(short)
+                                .into_iter()
+                                .flatten()
+                                .chain(by_type.get(&(short.to_string(), m.clone())).into_iter().flatten().filter(|t| k.fns[*t].trait_default))
+                                .filter(|t| last_seg(&k.fns[*t].name) == m && *t != id)
+                                .cloned()
+                                .collect();
+                            if !bp.starts_with("crate::") {
+                                if let Some(fx) = external(&format!("{bp}::{m}"), rules, *line, &mut effects, true) {
+                                    srcs.push((guard(*line, *col), Src::Fx(fx)));
+                                }
+                                if lib_call.get().is_none() && outside_lib(&bp, &guess.roots) {
+                                    lib_call.set(Some(*line));
+                                }
+                            }
+                            site(impls, *line, *col, &mut srcs, How::Impl);
+                            continue;
+                        }
                     }
                     let p = r.resolve(&f.module, f.self_ty.as_deref(), segs);
                     let mut targets = fn_targets(k, &r.callable(p.clone()), &by_type);
@@ -1316,6 +1393,18 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                         }
                     }
                     site(targets, *line, *col, &mut srcs, if named { How::Name } else { How::Exact });
+                }
+                if let Some(line) = lib_call.get() {
+                    let mut back: Vec<String> = f
+                        .structs
+                        .iter()
+                        .flat_map(|s| callbacks.get(s.as_str()).into_iter().flatten())
+                        .filter(|t| *t != id && k.fns[*t].owner.is_none())
+                        .cloned()
+                        .collect();
+                    back.sort();
+                    back.dedup();
+                    site(back, line, 0, &mut srcs, How::Impl);
                 }
                 if let Some((source, line)) = unwrap_at {
                     // Certain, even if a call into another crate made `panic` only possible.
@@ -3796,6 +3885,40 @@ pub fn dep_alias(l: &dep::Lints) { if let Some(t) = l.get("rust") { if let Some(
         assert!(effects("outside").is_empty());
         // `y`'s type is not written anywhere: both `name` methods.
         assert_eq!(effects("untyped"), ["fs.read", "net"]);
+    }
+
+    #[test]
+    fn values_handed_to_a_dependency_may_be_called_back() {
+        let dir = std::env::temp_dir().join(format!("fnreach-test-callback-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n").unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            r#"
+pub struct De { pub x: u8 }
+impl serde::Deserializer for De { fn deserialize_any(self) { std::fs::write("w", "").ok(); } }
+pub struct Plain { pub x: u8 }
+impl std::fmt::Display for Plain { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { std::fs::write("p", "").ok(); Ok(()) } }
+pub fn get<T: serde::Deserialize>() -> T { let de = De { x: 1 }; T::deserialize(de) }
+pub fn parse(s: &str) { let de = De { x: 1 }; serde::from_str(s, de); }
+pub fn shows(s: &str) { let p = Plain { x: 1 }; serde::from_str(s, p); }
+pub fn makes() -> De { De { x: 1 } }
+"#,
+        )
+        .unwrap();
+        let mut k = crate::parse::load_crate(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut ext = Extern::new();
+        ext.insert("crate serde".into(), vec![]);
+        analyze(&mut k, &BTreeMap::new(), None, &ext);
+        let f = |n: &str| &k.fns[&format!("crate::{n}")];
+        // `T::deserialize(de)` and `serde::from_str(s, de)` may run `De`'s `Deserializer`
+        // methods: possible, not certain.
+        for n in ["get", "parse"] {
+            assert!(f(n).effects.contains_key("fs.write") && f(n).unsure.contains("fs.write"), "{n}: {:?}", f(n).effects.keys().collect::<Vec<_>>());
+        }
+        // `Display` is std's, and `makes` hands its `De` to no other crate.
+        assert!(f("shows").effects.is_empty() && f("makes").effects.is_empty());
     }
 
     #[test]

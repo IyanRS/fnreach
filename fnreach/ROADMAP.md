@@ -401,3 +401,22 @@ matter:
   long error-path question (390k against 587k) and scored lower overall (6.7 against 7.8): it
   read less source and cited more wrong lines. Next: tell agents to read every function they
   cite, and try `type` on the `GlobalContext` question.
+
+## Callbacks across crates (2026-12-13)
+
+The design benchmark's judges found a fact no agent could get from fnreach: cargo's config reads
+warn through the shell. Following it showed three gaps:
+
+- ~~A call through a type parameter (`T::deserialize(de)`) was dropped without a hole~~. It now
+  goes to the crate's impls of the bound trait.
+- ~~Library code calling back the crate's impls of its traits~~. A value of one of the crate's
+  types, built in a function that calls into a dependency, may have its non-std foreign trait
+  methods run. These are possible edges. With them `ConfigReader::get` reaches the `Deserializer`
+  methods, which call `ConfigReader::warn`.
+- ~~Path dependency summaries survived a change to fnreach's own analysis~~. Their cache key
+  now hashes the analysis sources.
+
+Still open: `Shell::warn` writes through `self.stderr()`, which returns `&mut dyn Write`, so the
+`stderr` at the end of the chain stays `unknown`. The fix would be the types of the values a
+function returns behind `dyn`: here, the match arms of `ShellOut::stderr` give an
+`AutoStream<Stderr>` or a boxed writer.

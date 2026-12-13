@@ -105,6 +105,20 @@ there are more than 5 (`--full` lists them). When the value comes from a std col
 from one of the crate's functions (`ws.members()`), fnreach links only the impls of the types
 that function names.
 
+Code of another crate can call the crate back. `ConfigReader::get` in cargo-util-config builds a
+`Deserializer` and calls `T::deserialize(de)`. serde then runs that type's `Deserializer` methods,
+and one of them warns through the shell. Two kinds of call are linked as possible ones:
+- A call through a type parameter, `T::m(..)` with `T: Trait`, goes to the crate's impls of
+  that trait.
+- When a function builds a value of one of its own types (a struct literal) and also calls into
+  a dependency, the dependency may run that type's impls of non-std traits from other crates.
+  The `Deserializer` methods are an example; std's `Display` is not one.
+
+Before this, `ConfigReader::get` had no effects and no unknowns, which was a wrong "no". Now
+cargo's `GlobalContext::get` reaches it through the path dependency. On cargo the change adds 15
+possible effects over 3194 functions. On just it adds 13 over 791: blake3 hashes files on rayon's
+thread pool.
+
 ## Arguments written out at the call
 
 A call made only for some values of a parameter is not counted for a caller that passes
@@ -234,8 +248,12 @@ most answers end at.
 
 - Calls through closures stored and called later are followed only within the crate and
   as described above: a closure forwarded through another function's parameter before it is
-  stored, or a callback a library calls later, is not. When such a call is in the crate, its
-  answer is `unknown` rather than "no". `Display` impls invoked implicitly are not tracked.
+  stored, or a closure a library calls later, is not. When such a call is in the crate, its
+  answer is `unknown` rather than "no". Trait impls a library calls back are followed only as
+  described above, and `Display` impls invoked implicitly are not tracked.
+- A method called on a `dyn Trait` that one of the crate's functions returns
+  (`self.stderr().write_all(..)`, where `stderr()` returns `&mut dyn Write`) has no known
+  type: it is `unknown`, even when every value returned is a `Stderr`.
   `Drop` impls only give possible effects.
 - A SCIP index is a snapshot for one target and has to be remade after edits. Without one,
   method calls whose receiver's type is not written down are matched by name, and the graph
