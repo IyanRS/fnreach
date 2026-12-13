@@ -36,3 +36,39 @@ points (see docs/benchmarks.md, section 3), this is a pattern on one task, not a
 All three tasks have a nearby example to copy (an existing command, an existing setting), which
 lets grep find the way quickly; a crate without such a model, or a question about why parts
 depend on each other, has not been tried.
+
+## Round 2: questions with nothing to copy (2026-12-13)
+
+Three questions whose answer is not next to an existing example:
+
+| Task | Crate | Question |
+|---|---|---|
+| E1 | cargo | If `GlobalContext`'s config lookups moved to a separate read-only struct, what would that touch? Group its uses by purpose, name parts and functions, judge which groups could switch. |
+| E2 | cargo | How do a rustc diagnostic, a build-script failure and a resolution error reach the user (types, functions, threads), and where to hook in to write them all, structured, to a file? |
+| E3 | just | If recipe parameter defaults were evaluated lazily, which parts are involved: today's flow, what would change, what behaviour would differ? (Its premise is partly false: defaults are already evaluated per recipe at run time.) |
+
+Same arms, same binary (with `overview`, without `type`), same method; answers in `answers2/`.
+
+| Task | P cost (k tokens) | F cost | P scores | F scores |
+|---|---|---|---|---|
+| E1 | 286, 258 | 289, 228 | 8, 7 | 6, 8 |
+| E2 | 628, 546 | 422, 359 | 8, 9 | 6, 7 |
+| E3 | 263, 405 | 346, 313 | 7, 8 | 7, 6 |
+| mean | 398 | 326 | 7.8 | 6.7 |
+
+The two rounds point opposite ways on quality, so neither is a measured effect. What round 2
+does show:
+
+- F was cheaper where the question is a long path through threads and channels (E2: 390k mean
+  against 587k), because `callers`/`path` gave the chain without reading each file; on the other
+  two the cost was the same.
+- F answers read less source and made more citation errors: wrong line numbers in both F answers
+  to E2, a `RefCell` that is a `Mutex` in E1, a hook in E2 that misses the fresh-job and JSON
+  paths. The P answers that scored 9 had read the functions they cited. fnreach gives the
+  structure; it does not replace reading the lines an answer quotes.
+- Nobody found what the judges found by reading bodies: E1's config reads warn through the
+  shell and fill caches, E3's `--dry-run` skips backticks in defaults. These are inside one
+  function's body, not in the call graph.
+
+A next round should tell the F arm to read every function it cites before citing it, and try
+the `type` command (added after these runs) on E1, which is a question about one type's uses.

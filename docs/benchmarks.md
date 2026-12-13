@@ -183,7 +183,7 @@ Eleven cargo issues: name the files a fix has to touch, from the issue's text. f
 help. Grep finds an error message or a flag name in one or two calls, and fnreach has nothing to
 add to that.
 
-## 5. Design questions with `overview` (same cost, a hint of better answers)
+## 5. Design questions with `overview` (cheaper on long paths, no clear quality effect)
 
 Three questions that need the crate's structure before the answer: plan `cargo deps-count`,
 explain the architecture of `cargo build`, plan a `log-file` setting in just. Two Sonnet runs
@@ -198,6 +198,13 @@ per arm, one blind Opus judge per task. Details, answers and the letter key are 
 All F runs began with `overview`. The gain is two points on the cargo subcommand plan (fewer
 wrong line numbers) and nothing clear on the other two.
 Each task had an existing example to copy, which is what grep finds fastest.
+
+A second round asked three questions with no example to copy (splitting `GlobalContext`, the paths
+errors take to the user, lazy parameter defaults in just). There the fnreach arm was cheaper,
+326k against 398k tokens (all of it on the error-path question, 390k against 587k), but scored
+lower, 6.7 against 7.8: its answers read less source and cited more wrong lines. The two rounds
+disagree on quality; what they agree on is that fnreach finds the structure faster and that an
+answer is only as good as the code its writer actually read.
 
 ## What has not been measured
 

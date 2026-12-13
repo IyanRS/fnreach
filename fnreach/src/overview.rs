@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::model::*;
 
 /// `crate::ops::registry` -> `crate::ops`: the part of the crate a module belongs to.
-fn part(module: &str) -> String {
+pub(crate) fn part(module: &str) -> String {
     module.split("::").take(2).collect::<Vec<_>>().join("::")
 }
 

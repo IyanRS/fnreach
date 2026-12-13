@@ -393,9 +393,11 @@ just; experiments/benchmark/realtasks-design) every agent given it ran it first,
 tokens as plain agents and scored about a point higher, all on one task. Next, if design tasks
 matter:
 
-- Data flow by type: which functions produce a type and which consume it (`Unit` made in
-  `unit_dependencies`, read in `job_queue`). The D2 answers had to read bodies to say this.
+- ~~Data flow by type~~: done as `fnreach type NAME` (made by, lent by, taken by `&mut`/`&`/value
+  per part, held in, methods by callers from other parts). It reads signatures only, so a value
+  built inside a function and passed on is seen where it is passed, not where it is built.
 - `overview --from MOD`: the same summary one level down, for a part as big as cargo's `ops`.
-- Questions without a model to copy (why does part A depend on part B, what breaks if X
-  changes): the three tasks so far all had an existing command or setting to imitate, which is
-  grep's best case.
+- ~~Questions without a model to copy~~: round 2 (E1-E3). The fnreach arm was cheaper on the
+  long error-path question (390k against 587k) and scored lower overall (6.7 against 7.8): it
+  read less source and cited more wrong lines. Next: tell agents to read every function they
+  cite, and try `type` on the `GlobalContext` question.

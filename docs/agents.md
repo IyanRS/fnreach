@@ -13,6 +13,7 @@ once (static analysis, a few seconds a call). Run it from the crate root. Use it
 when the question is one of these, because one call replaces a series of searches and reads:
 
     fnreach overview                          the crate's design on one screen: its parts and the calls between them, where I/O happens, entry points and the `match`es that dispatch, central types, shared functions. Run it first in a crate you do not know
+    fnreach type NAME                         where values of one type come from and go: functions that make one, take one (`&mut`/`&`/value) by part, struct fields that hold one, its methods by callers in other parts
     fnreach callers NODE                      every caller of a function, up to `main`, with the file:line of each call
     fnreach path FROM TO                      the chain of calls from one function to another, with file:line
     fnreach show NODE --effect NAME[,NAME..]  whether a function can do an effect through any chain of calls: the chain, and every place it happens

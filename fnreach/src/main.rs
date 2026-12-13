@@ -15,6 +15,7 @@ mod hash;
 mod lock;
 mod model;
 mod overview;
+mod typeflow;
 mod parse;
 mod query;
 mod render;
@@ -38,6 +39,9 @@ commands:
   overview           the crate's design on one screen: its parts and the calls between
                      them, entry points, dispatching `match`es, central types, shared
                      functions. Start here in a crate you do not know
+  type NAME          where values of one of the crate's types come from and go: the
+                     functions that make one, take one (`&mut`, `&`, by value), the struct
+                     fields that hold one, its methods by callers from other parts
   tree [--from MOD] [--depth N] [--all] [--json]
                      zoomable summary tree (pub items only unless --all)
   show NODE.. [--full] [--effect NAME[,NAME..]]
@@ -282,6 +286,10 @@ fn run() -> Result<ExitCode, String> {
 
     match cmd.as_str() {
         "overview" => print!("{}", overview::overview(&k)),
+        "type" => {
+            let name = positional.first().ok_or("type needs a NAME")?;
+            print!("{}", typeflow::type_flow(&k, name)?);
+        }
         "tree" => {
             if flag("--json") {
                 println!("{}", render::json_dump(&k, &spec, &issues));
