@@ -48,5 +48,11 @@
   "stratum": "multi",
   "test_bin": "testsuite",
   "scip": "scip-cargo-43d5282b41/index.scip",
-  "status": "candidate"
+  "status": "valid",
+  "n_f2p": 6,
+  "n_p2p": 188,
+  "n_full_p2p": 3954,
+  "n_flaky": 1,
+  "reason": "1 flaky test(s) left out: inheritable_workspace_fields::inherit_dependencies",
+  "validate_seconds": 2158
 }

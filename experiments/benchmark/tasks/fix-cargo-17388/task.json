@@ -33,5 +33,11 @@
   "stratum": "multi",
   "test_bin": "testsuite",
   "scip": "scip-cargo-fa45a177bd/index.scip",
-  "status": "candidate"
+  "status": "valid",
+  "n_f2p": 13,
+  "n_p2p": 197,
+  "n_full_p2p": 3949,
+  "n_flaky": 2,
+  "reason": "2 flaky test(s) left out: directory::install_without_feature_dep, install::install_target_foreign",
+  "validate_seconds": 2222
 }

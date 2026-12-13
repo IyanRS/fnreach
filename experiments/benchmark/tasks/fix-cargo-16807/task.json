@@ -76,10 +76,10 @@
   "test_bin": "testsuite",
   "scip": "scip-cargo-f3cae1ae6d/index.scip",
   "status": "valid",
-  "n_f2p": 220,
-  "n_p2p": 1387,
-  "n_full_p2p": 3329,
-  "reason": "6 flaky test(s) left out: artifact_dep::allow_artifact_and_no_artifact_dep_to_same_package_within_different_dep_categories, artifact_dep::allow_dep_renames_with_multiple_versions, artifact_dep::artifact_dep_target_does_not_propagate_to_deps_of_build_script, build_script::output_shows_on_vv, doc::doc_workspace_open_help_message (re-marked under the 2026-12-10 rule)",
-  "validate_seconds": 6069,
-  "n_flaky": 6
+  "n_f2p": 223,
+  "n_p2p": 1388,
+  "n_full_p2p": 3674,
+  "reason": "2 flaky test(s) left out: artifact_dep::allow_artifact_and_non_artifact_dependency_to_same_crate, artifact_dep::artifact_dep_target_does_not_propagate_to_deps_of_build_script",
+  "validate_seconds": 3902,
+  "n_flaky": 2
 }

@@ -26,5 +26,11 @@
   "stratum": "multi",
   "test_bin": "testsuite",
   "scip": "scip-cargo-19e7b54b89/index.scip",
-  "status": "candidate"
+  "status": "valid",
+  "n_f2p": 27,
+  "n_p2p": 0,
+  "n_full_p2p": 3922,
+  "n_flaky": 0,
+  "reason": "",
+  "validate_seconds": 8723
 }

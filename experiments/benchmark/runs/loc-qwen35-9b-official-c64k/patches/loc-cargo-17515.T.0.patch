@@ -1,0 +1,31 @@
+diff --git a/fxmap.toml b/fxmap.toml
+new file mode 100644
+index 0000000..03937e8
+--- /dev/null
++++ b/fxmap.toml
+@@ -0,0 +1,25 @@
++# Effect rules for cargo at 3839da7 (lod reads the [effects] table; longest path prefix wins).
++# lod does not look inside other crates, so calls into cargo's helper crates and its network
++# libraries are named here. Paths are where rust-analyzer's index says the items are defined.
++[effects]
++# cargo-util: these ProcessBuilder methods start the process (the builder methods don't).
++"cargo_util::process_builder::ProcessBuilder::exec" = "process"
++"cargo_util::process_builder::ProcessBuilder::exec_replace" = "process"
++"cargo_util::process_builder::ProcessBuilder::exec_with_output" = "process"
++"cargo_util::process_builder::ProcessBuilder::exec_with_streaming" = "process"
++"cargo_util::process_builder::ProcessBuilder::output" = "process"
++"cargo_util::process_builder::ProcessBuilder::status" = "process"
++# Network: the calls that transfer data.
++"curl::easy::handle::Easy::perform" = "net"
++"curl::easy::handler::Easy2::perform" = "net"
++"curl::multi::Multi::perform" = "net"
++"git2::remote::Remote::fetch" = "net"
++"gix::remote::connect::Remote::connect" = "net"
++"gix::remote::connection::fetch::receive_pack::Prepare::receive" = "net"
++"crates_io::Registry::publish" = "net"
++"crates_io::Registry::search" = "net"
++"crates_io::Registry::add_owners" = "net"
++"crates_io::Registry::remove_owners" = "net"
++"crates_io::Registry::list_owners" = "net"
++"crates_io::Registry::yank" = "net"
++"crates_io::Registry::unyank" = "net"

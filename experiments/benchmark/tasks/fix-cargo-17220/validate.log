@@ -1,0 +1,12 @@
+error: failed to run custom build command for `cargo v0.100.0 (C:\lodbench\work\validate-cargo-5)`
+
+Caused by:
+  process didn't exit successfully: `D:\claude\lodbench-targets\target-cargo-5\debug\build\cargo/29bbd6ff111aac89\out\build_script_build` (exit code: 101)
+  --- stdout
+  cargo:rerun-if-env-changed=CFG_OMIT_GIT_HASH
+
+  --- stderr
+
+  thread 'main' (50404) panicked at build.rs:34:14:
+  called `Result::unwrap()` on an `Err` value: Os { code: 3, kind: NotFound, message: "El sistema no puede encontrar la ruta especificada." }
+  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

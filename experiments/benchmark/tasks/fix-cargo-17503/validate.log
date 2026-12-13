@@ -1,0 +1,88 @@
+endency_same_name ... ok
+test test::test_all_virtual_manifest ... ok
+test test::test_all_workspace ... ok
+test test::test_dep_with_dev ... ok
+test test::test_build_script_links ... ok
+test test::test_filtered_excludes_compiling_examples ... ok
+test test::test_dylib ... ok
+test test::test_hint_workspace_nonvirtual ... ok
+test test::test_hint_not_masked_by_doctest ... ok
+test test::test_many_targets ... ok
+test test::test_hint_workspace_virtual ... ok
+test test::test_multiple_packages ... ok
+test test::test_many_with_features ... ok
+test test::test_no_harness ... ok
+test test::test_no_run ... ok
+test test::test_no_run_emit_json ... ok
+test test::test_order ... ok
+test test::test_panic_abort_with_dep ... ok
+test test::test_run_implicit_bench_target ... ok
+test test::test_release_ignore_panic ... ok
+test test::test_run_implicit_bin_target ... ok
+test test::test_run_implicit_test_target ... ok
+test test::test_run_specific_bin_target ... ok
+test test::test_run_implicit_example_target ... ok
+test test::test_run_specific_test_target ... ok
+test test::test_then_build ... ok
+test test::test_twice_with_build_cmd ... ok
+test test::test_virtual_manifest_broken_glob ... ok
+test test::test_virtual_manifest_all_implied ... ok
+test test::test_virtual_manifest_glob_not_found ... ok
+test test::test_virtual_manifest_glob ... ok
+test test::test_virtual_manifest_one_project ... ok
+test test::test_with_example_twice ... ok
+test test::test_with_deep_lib_dep ... ok
+test test::test_without_name ... ok
+test test::test_with_lib_dep ... ok
+test test::test_workspaces_cwd ... ok
+
+failures:
+
+---- run::cargo_run_does_not_leak_out_dir stdout ----
+
+thread 'run::cargo_run_does_not_leak_out_dir' (18756) panicked at crates\cargo-test-support\src\paths.rs:214:17:
+failed to remove "D:\\claude\\lodbench-targets\\target-cargo-5\\tmp\\cit\\t10": Os { code: 5, kind: PermissionDenied, message: "Acceso denegado." }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- test::cargo_test_doctest_xcompile_no_runner stdout ----
+
+thread 'test::cargo_test_doctest_xcompile_no_runner' (46152) panicked at tests\testsuite\utils\cross_compile.rs:181:5:
+
+    Cannot cross compile to i686-pc-windows-msvc.
+
+    This failure can be safely ignored. If you would prefer to not see this
+    failure, you can set the environment variable CFG_DISABLE_CROSS_TESTS to "1".
+
+    Alternatively, you can install the necessary libraries to enable cross
+    compilation tests. Cross compilation tests depend on your host platform.
+    
+    Windows cross tests target i686-pc-windows-msvc, which requires the ability
+    to build and run 32-bit targets. This should work automatically if you have
+    properly installed Visual Studio build tools.
+    
+    rustup does not appear to be installed. Make sure that the appropriate
+    `rustc` target is installed for the target `i686-pc-windows-msvc`.
+    
+Test error: process didn't exit successfully: `D:\claude\lodbench-targets\target-cargo-5\debug\cargo.exe build --target i686-pc-windows-msvc` (exit code: 101)
+--- stderr
+   Compiling cross_test v1.0.0 (D:\claude\lodbench-targets\target-cargo-5\tmp\cit\t71\cross_test)
+error[E0463]: can't find crate for `std`
+  |
+  = note: the `i686-pc-windows-msvc` target may not be installed
+  = help: consider downloading the target with `rustup target add i686-pc-windows-msvc`
+
+For more information about this error, try `rustc --explain E0463`.
+error: could not compile `cross_test` (bin "cross_test") due to 1 previous error
+
+
+
+
+failures:
+    run::cargo_run_does_not_leak_out_dir
+    test::cargo_test_doctest_xcompile_no_runner
+
+test result: FAILED. 176 passed; 2 failed; 3 ignored; 0 measured; 4197 filtered out; finished in 141.84s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.86s
+     Running tests\testsuite\main.rs (D:\claude\lodbench-targets\target-cargo-5\debug\build\cargo/e1dfeb4a1f52e9e7\out\testsuite-e1dfeb4a1f52e9e7.exe)
+error: test failed, to rerun pass `--test testsuite`

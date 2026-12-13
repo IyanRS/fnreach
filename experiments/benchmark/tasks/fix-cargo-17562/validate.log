@@ -1,0 +1,32 @@
+
+running 12 tests
+test rustup::absolute_toolchain_path_bypasses_proxy ... FAILED
+test rustup::cargo_install_with_toolchain_source_default ... ok
+test rustup::cargo_install_with_toolchain_source_cli ... ok
+test rustup::cargo_install_with_toolchain_source_env ... ok
+test rustup::cargo_install_with_toolchain_source_path_override ... ok
+test rustup::cargo_install_with_toolchain_source_unrecognized ... ok
+test rustup::cargo_install_with_toolchain_source_toolchain_file ... ok
+test rustup::custom_calls_other_cargo ... ignored, PATH can't be overridden on Windows
+test rustup::missing_absolute_toolchain_uses_proxy ... ok
+test rustup::cargo_install_with_toolchain_source_unset ... ok
+test rustup::relative_toolchain_path_uses_proxy ... ok
+test rustup::typical_rustup ... ok
+
+failures:
+
+---- rustup::absolute_toolchain_path_bypasses_proxy stdout ----
+
+thread 'rustup::absolute_toolchain_path_bypasses_proxy' (40464) panicked at crates\cargo-test-support\src\paths.rs:214:17:
+failed to remove "D:\\claude\\lodbench-targets\\target-cargo-5\\tmp\\cit\\t0": Os { code: 5, kind: PermissionDenied, message: "Acceso denegado." }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rustup::absolute_toolchain_path_bypasses_proxy
+
+test result: FAILED. 10 passed; 1 failed; 1 ignored; 0 measured; 4400 filtered out; finished in 9.62s
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.00s
+     Running tests\testsuite\main.rs (D:\claude\lodbench-targets\target-cargo-5\debug\build\cargo/ca3b51b953a91ca2\out\testsuite-ca3b51b953a91ca2.exe)
+error: test failed, to rerun pass `--test testsuite`

@@ -18,5 +18,11 @@
   "stratum": "single",
   "test_bin": "testsuite",
   "scip": "scip-cargo-3d357a9dd6/index.scip",
-  "status": "candidate"
+  "status": "valid",
+  "reason": "1 flaky test(s) left out: git::ambiguous_published_deps",
+  "validate_seconds": 5366,
+  "n_f2p": 1,
+  "n_p2p": 58,
+  "n_full_p2p": 3899,
+  "n_flaky": 1
 }

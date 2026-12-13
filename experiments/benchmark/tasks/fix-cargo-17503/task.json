@@ -21,5 +21,8 @@
   "stratum": "single",
   "test_bin": "testsuite",
   "scip": "scip-cargo-3d7cf6e9/index.scip",
-  "status": "candidate"
+  "status": "invalid",
+  "n_f2p": 0,
+  "reason": "no fail-to-pass test",
+  "validate_seconds": 1002
 }

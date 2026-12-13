@@ -20,5 +20,11 @@
   "stratum": "multi",
   "test_bin": "testsuite",
   "scip": "scip-cargo-da97fca1/index.scip",
-  "status": "candidate"
+  "status": "valid",
+  "n_f2p": 3,
+  "n_p2p": 17,
+  "n_full_p2p": 3947,
+  "n_flaky": 1,
+  "reason": "1 flaky test(s) left out: timings::doc_test_units_not_reported",
+  "validate_seconds": 2375
 }

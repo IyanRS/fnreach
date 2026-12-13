@@ -77,6 +77,11 @@
 >   about the functions in the lines read.
 > - The 12 candidates whose fix spans several modules form their own stratum.
 >
+> **Validated (2026-12-13).** All 40 `fix-cargo-*` candidates were validated on Windows: 38 are
+> valid (each with its fail-to-pass and pass-to-pass tests in `tests.json`, flaky tests left
+> out) and 2 are invalid (`fix-cargo-17503`, `fix-cargo-17562`: no test fails before the fix).
+> The agent runs on them have not been done yet.
+>
 > The plan, with what is fixed in advance and the steps to run it on another machine, is in
 > [DESIGN.md, "Real work on cargo"](DESIGN.md#real-work-on-cargo-plan-fixed-2026-12-08-before-any-task-is-built).
 

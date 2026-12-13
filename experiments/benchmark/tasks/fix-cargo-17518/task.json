@@ -31,5 +31,11 @@
   "stratum": "single",
   "test_bin": "testsuite",
   "scip": "scip-cargo-9dcba4a584/index.scip",
-  "status": "candidate"
+  "status": "valid",
+  "n_f2p": 23,
+  "n_p2p": 549,
+  "n_full_p2p": 4048,
+  "n_flaky": 2,
+  "reason": "2 flaky test(s) left out: build::all_targets_no_lib, build_script::build_script_dylib_search_path_excludes_target_dylibs",
+  "validate_seconds": 2870
 }

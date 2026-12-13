@@ -18,5 +18,11 @@
   "stratum": "single",
   "test_bin": "testsuite",
   "scip": "scip-cargo-983b5661b8/index.scip",
-  "status": "candidate"
+  "status": "valid",
+  "n_f2p": 1,
+  "reason": "2 flaky test(s) left out: build_script::adding_an_override_invalidates, build_script::custom_build_env_var_rustc_linker",
+  "validate_seconds": 3614,
+  "n_p2p": 135,
+  "n_full_p2p": 3948,
+  "n_flaky": 2
 }

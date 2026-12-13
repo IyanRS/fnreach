@@ -21,8 +21,9 @@
   "scip": "scip-cargo-0e07a15537/index.scip",
   "status": "valid",
   "n_f2p": 1,
-  "n_p2p": 9,
-  "n_full_p2p": 3615,
-  "reason": "",
-  "validate_seconds": 2764
+  "n_p2p": 8,
+  "n_full_p2p": 3956,
+  "reason": "1 flaky test(s) left out: build_analysis::log_msg_resolution_events",
+  "validate_seconds": 1970,
+  "n_flaky": 1
 }
