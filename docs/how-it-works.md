@@ -122,6 +122,14 @@ one branch, which makes `stderr` possible, and to an unknown writer in the other
 (`AutoStream<Stderr>`, `BufWriter<File>`) writes to what it wraps. Before this, `Shell::warn` had
 no `stderr` at all. Now 482 of cargo's functions have `stderr?`.
 
+A reader or writer handed in as a parameter (`w: &mut dyn Write`, `w: &mut W` with
+`W: Write`, `impl Read`) is the caller's. fnreach notes which parameters a function reads or
+writes, itself (`w.write_all(..)`, `write!(w, ..)`) or by handing them on to a function that
+does. At a call, the effect goes to the caller and depends on what it passes:
+`render(&mut io::stderr())` writes to stderr, `render(&mut file)` writes a file, and
+`render(&mut vec)` does nothing. A dependency's summary keeps these parameters, so a call into
+it gets the same treatment. Inside the function the parameter is not a hole.
+
 Impls a `macro_rules!` writes are read once from the macro's body, with each `$var` as a name
 of its own (`fn $feature()` shows as `__feature`). aho-corasick's `SearcherT` impls come from a
 macro. Without them every regex search had `thread`, `fs.read` and `fs.write` unknown.
@@ -263,8 +271,8 @@ most answers end at.
   stored, or a closure a library calls later, is not. When such a call is in the crate, its
   answer is `unknown` rather than "no". Trait impls a library calls back are followed only as
   described above, and `Display` impls invoked implicitly are not tracked.
-- A reader or writer handed in as a parameter (`w: &mut dyn Write`, `W: Write`) is the
-  caller's, and fnreach does not carry its type from each caller into the function.
+- A reader or writer a function keeps in a struct (`Serializer::new(writer)`, as in
+  `serde_json::to_writer`) is not followed. Only one handed from parameter to parameter is.
   `Drop` impls only give possible effects.
 - A SCIP index is a snapshot for one target and has to be remade after edits. Without one,
   method calls whose receiver's type is not written down are matched by name, and the graph

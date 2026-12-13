@@ -878,6 +878,8 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
     // Method calls in indexed functions that rust-analyzer could not resolve: they are not
     // linked, so an effect behind one would be missed. `LOD_DEBUG_UNRESOLVED=1` lists them.
     let unresolved: RefCell<Vec<String>> = RefCell::new(vec![]);
+    // The parameters each function reads or writes (`Func::io_params`).
+    let io_out: RefCell<BTreeMap<String, BTreeSet<(usize, bool)>>> = RefCell::default();
     let (links, stored_calls, mut ext_sites): (Vec<Link>, StoredCalls, BTreeMap<String, Vec<ExtSite>>) = {
         let r = Resolver::new(k);
         let guess = Guess::new(k, &r, &by_type, &by_name, ext);
@@ -898,7 +900,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
             }
         }
         let ext_sites: RefCell<BTreeMap<String, Vec<ExtSite>>> = RefCell::default();
-        let links: Vec<Link> = ids.iter()
+        let mut links: Vec<Link> = ids.iter()
             .map(|id| {
                 let f = &k.fns[id];
                 let mut sites: Vec<Site> = vec![];
@@ -1290,7 +1292,9 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                                             srcs.push((guard(*line, *col), Src::Fx(fx)));
                                         }
                                     }
-                                    holes.extend(hs);
+                                    if io_param(k, &guess, f, m, *line, *col).is_none() {
+                                        holes.extend(hs);
+                                    }
                                 }
                             }
                         }
@@ -1397,6 +1401,9 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                 (sites, effects, unsure_direct, srcs, at, holes, ext_unknown)
             })
             .collect();
+        let io = io_params(k, &guess, &ids, &links, &ext_calls.borrow(), ext);
+        io_handed(k, &guess, &ids, &mut links, &io, &ext_calls.borrow(), ext, &exact_rules, &own_io);
+        *io_out.borrow_mut() = io;
         let stored_calls = stored_closure_calls(k, &guess, &ids, &links);
         (links, stored_calls, ext_sites.into_inner())
     };
@@ -1605,6 +1612,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         let f = k.fns.get_mut(id).unwrap();
         f.ext_sites = ext_sites.remove(id).unwrap_or_default();
         f.ext_calls = ext_calls.borrow_mut().remove(id).unwrap_or_default().into_iter().collect();
+        f.io_params = io_out.borrow_mut().remove(id).unwrap_or_default().into_iter().collect();
         f.callees = BTreeMap::new();
         srcs.insert(id.clone(), sr);
         for (targets, line, _, _) in &s {
@@ -2205,6 +2213,184 @@ fn io_calls(k: &Crate, own_io: &BTreeSet<String>, m: &str, line: usize, write: b
         }
     }
     (paths, holes)
+}
+
+/// Whether `m` is a std `Write` method (true) or `Read`/`BufRead` one (false) that reads or
+/// writes the stream.
+fn io_method(m: &str) -> Option<bool> {
+    match m {
+        "write" | "write_all" | "write_fmt" | "write_vectored" | "flush" => Some(true),
+        "read" | "read_exact" | "read_to_end" | "read_to_string" | "read_line" | "read_until" | "read_vectored" | "fill_buf" => Some(false),
+        _ => None,
+    }
+}
+
+/// The method call `.m()` at `line`, `col` reads or writes a parameter of `f` known only by
+/// `Read` or `Write` (`w: &mut dyn Write`, `w: W` with `W: Write`): its position, and whether
+/// it writes.
+fn io_param(k: &Crate, guess: &Guess, f: &Func, m: &str, line: usize, col: usize) -> Option<(usize, bool)> {
+    let write = io_method(m)?;
+    if !f.recv_direct.contains(&(line, col)) {
+        return None;
+    }
+    let (h, _, _) = f.recv_heads.get(&(line, col))?;
+    let pos = f.params.iter().find(|(_, p)| p == h).map(|(i, _)| *i)?;
+    let Some(Ty::Trait(t)) = f.recv_rtys.get(&(line, col)).and_then(|t| guess.ty(f, t, 0)) else { return None };
+    let _ = k;
+    let ok = if write { t == "std::io::Write" } else { t == "std::io::Read" || t == "std::io::BufRead" };
+    ok.then_some((pos, write))
+}
+
+/// What the callees of the call at `line`, `col` in `id` do to the argument at `apos`: for
+/// each, whether it writes (true) or reads it. The crate's callees by their `io_params`, a
+/// dependency's by its summary's `io PATH`.
+#[allow(clippy::too_many_arguments)]
+fn callee_io(
+    k: &Crate,
+    io: &BTreeMap<String, BTreeSet<(usize, bool)>>,
+    targets: Option<&Vec<String>>,
+    ext_calls: Option<&BTreeSet<(String, usize)>>,
+    line: usize,
+    args: &CallArgs,
+    apos: usize,
+    ext: &Extern,
+) -> (Vec<bool>, Vec<String>) {
+    let (mut out, mut who) = (vec![], vec![]);
+    for g in targets.into_iter().flatten() {
+        let shift = (args.path_call && k.fns[g].is_method) as usize;
+        for (gp, w) in io.get(g).into_iter().flatten() {
+            if gp + shift == apos {
+                out.push(*w);
+                who.push(g.trim_start_matches("crate::").to_string());
+            }
+        }
+    }
+    for (p, _) in ext_calls.into_iter().flatten().filter(|(_, l)| *l == line) {
+        for (kind, pos, is_method) in ext.get(&format!("io {p}")).into_iter().flatten() {
+            let shift = (args.path_call && *is_method) as usize;
+            if pos.parse::<usize>().is_ok_and(|gp| gp + shift == apos) {
+                out.push(kind == "write");
+                who.push(p.clone());
+            }
+        }
+    }
+    (out, who)
+}
+
+/// The parameters each function reads or writes through std `Read`/`Write`: its own calls on
+/// them (and `write!`s), then those it hands to a function that does, a few calls deep.
+fn io_params(k: &Crate, guess: &Guess, ids: &[String], links: &[Link], ext_calls: &BTreeMap<String, BTreeSet<(String, usize)>>, ext: &Extern) -> BTreeMap<String, BTreeSet<(usize, bool)>> {
+    let pos_of = |f: &Func, n: &str| f.params.iter().find(|(_, p)| p == n).map(|(i, _)| *i);
+    let mut io: BTreeMap<String, BTreeSet<(usize, bool)>> = BTreeMap::new();
+    for f in k.fns.values() {
+        let mut s = BTreeSet::new();
+        for (m, l, c, _) in &f.method_calls {
+            s.extend(io_param(k, guess, f, m, *l, *c));
+        }
+        for (_, p, t) in &f.macro_writes {
+            let (Some(p), Some(t)) = (p, t) else { continue };
+            if let (Some(pos), Some(Ty::Trait(tr))) = (pos_of(f, p), guess.ty(f, t, 0)) {
+                if tr == "std::io::Write" {
+                    s.insert((pos, true));
+                }
+            }
+        }
+        if !s.is_empty() {
+            io.insert(f.id.clone(), s);
+        }
+    }
+    for _ in 0..8 {
+        let mut add: Vec<(String, (usize, bool))> = vec![];
+        for (id, l) in ids.iter().zip(links) {
+            let f = &k.fns[id];
+            for ((line, col), args) in &f.const_args {
+                for (apos, p) in args.fwd.iter().chain(&args.given) {
+                    let Some(fpos) = pos_of(f, p) else { continue };
+                    let (ws, _) = callee_io(k, &io, l.4.get(&(*line, *col)), ext_calls.get(id), *line, args, *apos, ext);
+                    for w in ws {
+                        if !io.get(id).is_some_and(|s| s.contains(&(fpos, w))) {
+                            add.push((id.clone(), (fpos, w)));
+                        }
+                    }
+                }
+            }
+        }
+        if add.is_empty() {
+            break;
+        }
+        for (id, x) in add {
+            io.entry(id).or_default().insert(x);
+        }
+    }
+    io
+}
+
+/// A reader or writer of a known std type handed to a function that reads or writes that
+/// parameter (`to_writer(&mut file, ..)`, `render(&mut io::stderr())`), or written to with
+/// `write!`: the effect of reading or writing it, in the caller. Possible only when the call
+/// can run several functions and not all of them use it.
+#[allow(clippy::too_many_arguments)]
+fn io_handed(
+    k: &Crate,
+    guess: &Guess,
+    ids: &[String],
+    links: &mut [Link],
+    io: &BTreeMap<String, BTreeSet<(usize, bool)>>,
+    ext_calls: &BTreeMap<String, BTreeSet<(String, usize)>>,
+    ext: &Extern,
+    rules: &[(String, String)],
+    own_io: &BTreeSet<String>,
+) {
+    for (id, l) in ids.iter().zip(links.iter_mut()) {
+        let f = &k.fns[id];
+        // (line, the writer's type, writes?, through what, possible only)
+        let mut found: Vec<(usize, Ty, bool, String, bool)> = vec![];
+        for ((line, col), args) in &f.const_args {
+            let targets = l.4.get(&(*line, *col));
+            for (apos, rt) in &args.tys {
+                let (ws, who) = callee_io(k, io, targets, ext_calls.get(id), *line, args, *apos, ext);
+                if ws.is_empty() {
+                    continue;
+                }
+                let Some(t) = guess.ty(f, rt, 0) else { continue };
+                let maybe = targets.is_some_and(|ts| ts.len() > ws.len());
+                let mut ws = ws;
+                ws.sort();
+                ws.dedup();
+                for w in ws {
+                    found.push((*line, t.clone(), w, format!("handed to `{}`", who[0]), maybe));
+                }
+            }
+        }
+        for (line, p, t) in &f.macro_writes {
+            if p.is_some() {
+                continue;
+            }
+            if let Some(t) = t.as_ref().and_then(|t| guess.ty(f, t, 0)) {
+                found.push((*line, t, true, "`write!`".into(), false));
+            }
+        }
+        for (line, t, w, how, maybe) in found {
+            if matches!(t, Ty::Trait(_) | Ty::Iter(_) | Ty::ExtAny(_)) {
+                continue;
+            }
+            let text = ty_text(&t);
+            let Io::Std(paths) = io_kind(k, own_io, &text) else { continue };
+            for p in paths {
+                let path = format!("{p}::{}", if w { "write_all" } else { "read" });
+                let Some(e) = match_rule(rules, &path) else { continue };
+                if !l.1.contains_key(&e) {
+                    l.1.insert(e.clone(), Reason::Direct { source: format!("{path} (a `{text}` {how})"), line });
+                    if maybe {
+                        l.2.insert(e.clone());
+                    }
+                } else if !maybe {
+                    l.2.remove(&e);
+                }
+                l.3.push((vec![], Src::Fx(vec![e])));
+            }
+        }
+    }
 }
 
 /// The `Box<dyn ..>` (or `Arc`, `Rc`) in a type's text.
@@ -4018,6 +4204,41 @@ pub unsafe fn same(x: *const u8, y: *const u8) -> bool { x.read() == y.cast::<u8
         assert!(f("go").effects.contains_key("fs.write"), "{:?} {:?}", f("go").effects.keys().collect::<Vec<_>>(), f("go").unknown.keys().collect::<Vec<_>>());
         // A raw pointer's `read` reads memory, not a file.
         assert!(f("same").unknown.is_empty() && !f("same").effects.contains_key("fs.read"), "{:?}", f("same").unknown.keys().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_writer_handed_in_is_the_callers() {
+        let dir = std::env::temp_dir().join(format!("fnreach-test-iop-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n").unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            r#"
+use std::io::Write;
+fn emit<W: Write>(w: &mut W, s: &str) { w.write_all(s.as_bytes()).ok(); }
+fn line(out: &mut dyn Write) { writeln!(out, "x").ok(); }
+fn render(w: &mut impl Write) { emit(w, "a"); }
+pub fn to_err() { let mut e = std::io::stderr(); render(&mut e); }
+pub fn to_buf() { let mut v: Vec<u8> = Vec::new(); render(&mut v); }
+pub fn to_file(f: &mut std::fs::File) { line(f); }
+pub fn direct() { let mut f = std::fs::File::create("x").unwrap(); write!(f, "y").ok(); }
+pub fn mine(w: &mut dyn Write) { render(w); }
+"#,
+        )
+        .unwrap();
+        let mut k = crate::parse::load_crate(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        analyze(&mut k, &BTreeMap::new(), None, &Extern::new());
+        let f = |n: &str| &k.fns[&format!("crate::{n}")];
+        let keys = |n: &str| (f(n).effects.keys().cloned().collect::<Vec<_>>(), f(n).unknown.keys().cloned().collect::<Vec<_>>());
+        assert_eq!(f("render").io_params, vec![(0, true)]);
+        assert_eq!(f("line").io_params, vec![(0, true)]);
+        assert!(f("to_err").effects.contains_key("stderr") && !f("to_err").unsure.contains("stderr"), "{:?}", keys("to_err"));
+        assert!(f("to_buf").effects.is_empty() && f("to_buf").unknown.is_empty(), "{:?}", keys("to_buf"));
+        assert!(f("to_file").effects.contains_key("fs.write"), "{:?}", keys("to_file"));
+        assert!(f("direct").effects.contains_key("fs.write"), "{:?}", keys("direct"));
+        // A writer of its own caller's: nothing here.
+        assert!(f("mine").effects.is_empty() && f("mine").unknown.is_empty(), "{:?}", keys("mine"));
     }
 
     #[test]

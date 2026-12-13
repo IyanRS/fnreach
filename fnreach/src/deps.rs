@@ -229,6 +229,7 @@ fn load_dep(dir: &Path, base: &Base, done: &mut BTreeMap<PathBuf, String>, ext: 
     let mut at = places(&k);
     for (id, f) in k.fns.iter().filter(|(_, f)| f.owner.is_none()) {
         let Some(rest) = id.strip_prefix("crate::") else { continue };
+        io_entry(f, &format!("{prefix}{rest}"), &mut fx);
         fx.insert(format!("{prefix}{rest}"), summary(&k, id, f, &prefix));
         if let Some(v) = at.remove(id) {
             fx.insert(format!("places {prefix}{rest}"), v);
@@ -249,6 +250,15 @@ fn load_dep(dir: &Path, base: &Base, done: &mut BTreeMap<PathBuf, String>, ext: 
 /// What a function of a dependency can do, for its callers: (effect, witness, possible only);
 /// an effect it may have that a call fnreach cannot follow leaves open is `?effect`, with the
 /// chain to that call.
+/// `io PATH`: the parameters a function reads or writes through std `Read`/`Write`, whose
+/// effect is the caller's (`Func::io_params`): "write" or "read", the position, a method.
+fn io_entry(f: &crate::model::Func, path: &str, fx: &mut Extern) {
+    if !f.io_params.is_empty() {
+        let v = f.io_params.iter().map(|(i, w)| ((if *w { "write" } else { "read" }).to_string(), i.to_string(), f.is_method)).collect();
+        fx.insert(format!("io {path}"), v);
+    }
+}
+
 fn summary(k: &crate::model::Crate, id: &str, f: &crate::model::Func, prefix: &str) -> Vec<(String, String, bool)> {
     let mut v: Vec<(String, String, bool)> =
         f.effects.keys().map(|e| (e.clone(), witness(k, id, e).replace("crate::", prefix), f.unsure.contains(e))).collect();
@@ -653,6 +663,7 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
         let mut at = places(&k);
         for (id, f) in k.fns.iter().filter(|(_, f)| f.owner.is_none()) {
             let Some(rest) = id.strip_prefix("crate::") else { continue };
+            io_entry(f, &format!("{prefix}{rest}"), &mut fx);
             if f.effects.is_empty() && f.unknown.is_empty() {
                 continue;
             }
@@ -883,6 +894,12 @@ fn export_aliases(k: &crate::model::Crate, prefix: &str, fx: &mut Extern, ext: &
                 // A module and the function it re-exports often share a name (`mod connect;
                 // pub use connect::connect`): the alias then also stands for `t::name`.
                 let found = fx.get(&t).or_else(|| fx.get(&format!("{t}::{}", abs.last().unwrap())));
+                let io = fx.get(&format!("io {t}")).or_else(|| fx.get(&format!("io {t}::{}", abs.last().unwrap())));
+                if let Some(v) = io {
+                    if !fx.contains_key(&format!("io {a}")) {
+                        add.push((format!("io {a}"), v.clone()));
+                    }
+                }
                 if let Some(v) = found {
                     if !fx.contains_key(&a) {
                         add.push((a.clone(), v.clone()));
@@ -892,9 +909,13 @@ fn export_aliases(k: &crate::model::Crate, prefix: &str, fx: &mut Extern, ext: &
                 // name too (`anstream::AutoStream::new`).
                 let under = format!("{t}::");
                 for (kk, v) in fx.iter() {
+                    let (io, kk) = match kk.strip_prefix("io ") {
+                        Some(x) => ("io ", x),
+                        None => ("", kk.as_str()),
+                    };
                     let Some(rest) = kk.strip_prefix(&under) else { continue };
                     if !rest.contains("::") {
-                        let n = format!("{a}::{rest}");
+                        let n = format!("{io}{a}::{rest}");
                         if !fx.contains_key(&n) {
                             add.push((n, v.clone()));
                         }

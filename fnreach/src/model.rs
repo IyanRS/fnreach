@@ -118,6 +118,12 @@ pub type Guard = Vec<(String, Want)>;
 pub struct CallArgs {
     pub lits: Vec<(usize, ArgLit)>,
     pub fwd: Vec<(usize, String)>,
+    /// The ones that are a parameter passed on, which the body may have changed through
+    /// `&mut` but not replaced: the same writer (`render(w)` with `w: &mut W`).
+    pub given: Vec<(usize, String)>,
+    /// What syntax says of the type of each other argument, by position: for a callee that
+    /// reads or writes that parameter (`Func::io_params`).
+    pub tys: Vec<(usize, RTy)>,
     pub path_call: bool,
 }
 
@@ -278,6 +284,13 @@ pub struct Func {
     /// What syntax says of each value in `rets` (line, column -> type), for what a function
     /// returns behind `dyn`.
     pub ret_rtys: BTreeMap<(usize, usize), RTy>,
+    /// Each `write!`/`writeln!`: its line, the parameter written to if it is one passed in as
+    /// it is, and what syntax says of the writer's type.
+    pub macro_writes: Vec<(usize, Option<String>, Option<RTy>)>,
+    /// The parameters it reads or writes through std `Read`/`Write`, itself or through the
+    /// functions it hands them to: position among the arguments, and whether it writes
+    /// (derived). The effect is the caller's, by what it passes.
+    pub io_params: Vec<(usize, bool)>,
     /// The declared return type.
     pub ret: Option<DTy>,
     pub direct: Vec<(String, String, usize)>,

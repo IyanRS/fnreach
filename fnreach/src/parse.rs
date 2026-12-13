@@ -553,6 +553,7 @@ fn make_fn(
                 if pi.mutability.is_none() && !matches!(&*pt.ty, syn::Type::Reference(r) if r.mutability.is_some()) {
                     v.env.insert(format!("#{}", pi.ident), None);
                 }
+                v.env.insert(format!("%{}", pi.ident), None);
                 v.given.insert(pi.ident.to_string());
                 v.fn_params.insert(pi.ident.to_string());
             }
@@ -787,6 +788,8 @@ impl Func {
             rets: b.rets,
             recv_rtys: b.recv_rtys,
             ret_rtys: b.ret_rtys,
+            macro_writes: b.macro_writes,
+            io_params: vec![],
             ret: None,
             direct: b.direct,
             errors: BTreeSet::new(),
@@ -1176,6 +1179,7 @@ struct Body {
     recv_rtys: BTreeMap<(usize, usize), RTy>,
     /// What syntax says of each value in `rets`, by its position.
     ret_rtys: BTreeMap<(usize, usize), RTy>,
+    macro_writes: Vec<(usize, Option<String>, Option<RTy>)>,
     refs: Vec<(Segs, usize, usize)>,
     structs: BTreeSet<String>,
     methods: Vec<(String, usize, usize, bool)>,
@@ -1586,6 +1590,25 @@ impl BodyVisitor {
         }
     }
 
+    /// `e` is a parameter, the same value the caller passed though perhaps changed through
+    /// `&mut`: its name.
+    fn given_param(&self, e: &syn::Expr) -> Option<String> {
+        match e {
+            syn::Expr::Paren(p) => self.given_param(&p.expr),
+            syn::Expr::Group(g) => self.given_param(&g.expr),
+            syn::Expr::Reference(r) => self.given_param(&r.expr),
+            syn::Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => self.given_param(&u.expr),
+            syn::Expr::MethodCall(m) if m.args.is_empty() && ["as_mut", "by_ref"].contains(&m.method.to_string().as_str()) => {
+                self.given_param(&m.receiver)
+            }
+            syn::Expr::Path(p) => {
+                let n = p.path.get_ident()?.to_string();
+                self.env.contains_key(&format!("%{n}")).then_some(n)
+            }
+            _ => None,
+        }
+    }
+
     /// What the arguments of a call say: see `CallArgs`.
     fn call_args<'a>(&self, args: impl Iterator<Item = &'a syn::Expr>, path_call: bool) -> Option<CallArgs> {
         let mut c = CallArgs { path_call, ..Default::default() };
@@ -1594,11 +1617,18 @@ impl BodyVisitor {
                 c.lits.push((i, ArgLit::Bool(b.value)));
             } else if let Some(v) = variant_lit(a, self.self_name.as_deref()) {
                 c.lits.push((i, ArgLit::Variant(v)));
-            } else if let Some(p) = self.intact_param(a) {
-                c.fwd.push((i, p));
+            } else {
+                if let Some(p) = self.intact_param(a) {
+                    c.fwd.push((i, p));
+                } else if let Some(p) = self.given_param(a) {
+                    c.given.push((i, p));
+                }
+                if let Some(t) = self.rty(a) {
+                    c.tys.push((i, t));
+                }
             }
         }
-        (!c.lits.is_empty() || !c.fwd.is_empty()).then_some(c)
+        (!c.lits.is_empty() || !c.fwd.is_empty() || !c.given.is_empty() || !c.tys.is_empty()).then_some(c)
     }
 
     /// What `if let PAT = param` matching, and not matching, says about the parameter. Of
@@ -1993,6 +2023,7 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         self.env.insert(p.ident.to_string(), None);
         // A new value under a parameter's name: the name no longer says what the caller passed.
         self.env.remove(&format!("#{}", p.ident));
+        self.env.remove(&format!("%{}", p.ident));
         self.from_field.remove(&p.ident.to_string());
         visit::visit_pat_ident(self, p);
     }
@@ -2382,6 +2413,16 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         };
         if let Some(e) = effect {
             self.body.direct.push((e.into(), format!("{name}!"), line));
+        }
+        // `write!(w, ..)`: a write to `w`.
+        if name == "write" || name == "writeln" {
+            if let Ok(args) = m.parse_body_with(Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated) {
+                if let Some(w) = args.first() {
+                    let p = self.given_param(w);
+                    let t = self.rty(w);
+                    self.body.macro_writes.push((line, p, t));
+                }
+            }
         }
         // Macro arguments are opaque tokens to syn; most macros take
         // comma-separated expressions, so try that and look inside.

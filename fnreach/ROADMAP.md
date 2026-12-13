@@ -441,6 +441,26 @@ Now 723 of 3202 functions (the 8 new ones come from macros) have an unknown effe
 removed a `panic?` that came from a link by name only.
 
 Largest remaining sources: git2's `Repository` (97 unknowns start there), `ProcessBuilder`,
-gix and jiff. A reader or writer parameter (`W: Write`) still gives nothing in a dependency.
-Its effect is the caller's, and carrying it would mean effects that depend on an argument's
-type.
+gix and jiff.
+
+### Readers and writers handed in (done)
+
+A function's `Read`/`Write` parameters that it reads or writes, directly, with `write!`, or by
+handing them on, are recorded in `Func::io_params` and in dependency summaries as `io PATH`.
+A call that passes a reader or writer of a known std type gets the effect.
+
+Measured on cargo and all 364 of its dependencies:
+- 217 functions read or write a parameter.
+- 5 effects are new, each confirmed by hand: proptest's `ForkOutput::append`, `ping` and
+  `terminate`, gix-config's `FileTransaction::commit` (it writes a `File` through
+  `write_to`), and tokio's blocking read of a `File`.
+- The other matches already had the effect from another call.
+- With the index, functions with an unknown effect went from 723 to 710, and unknown pairs from
+  1567 to 1537.
+- No change on just.
+
+Not done:
+- A writer kept in a struct. serde_json's `to_writer` stores it in `Serializer` and writes it
+  from the serialize methods, through serde's generic callback.
+- `write!` on a `dyn Write` returned by another crate (`write!(shell.err(), ..)`, 61 calls in
+  cargo). `show` already lists these as "maybe reached" through `Shell::err`.
