@@ -205,6 +205,10 @@ errors take to the user, lazy parameter defaults in just). There the fnreach arm
 lower, 6.7 against 7.8: its answers read less source and cited more wrong lines. The two rounds
 disagree on quality; what they agree on is that fnreach finds the structure faster and that an
 answer is only as good as the code its writer actually read.
+A third arm added the `type` command and a "read every function you cite" sentence. On the two
+cargo questions it scored 7.25, against 8.0 for plain tools and 6.75 for the round-2 fnreach arm, at
+357k tokens against 430k and 325k. On the `GlobalContext` question it was the cheapest arm, about
+220k, and scored like the plain one.
 
 ## What has not been measured
 

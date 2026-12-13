@@ -72,3 +72,30 @@ does show:
 
 A next round should tell the F arm to read every function it cites before citing it, and try
 the `type` command (added after these runs) on E1, which is a question about one type's uses.
+
+## Round 3: `type` and "read what you cite" (2026-12-13)
+
+A third arm, **G**: the F note plus a `type NAME` line and one more sentence, "fnreach gives
+the structure and where each function is, not what its body does: before you cite a line or
+say what a function does, read that function". Two Sonnet runs each on E1 and E2, the questions
+where F had lost. One fresh Opus judge per task then scored all six answers (P, F, G, shuffled;
+`answers3/key.json`). It gave the four old answers the same scores as the round-2 judges, give
+or take the order within an arm.
+
+| Task | P cost (k) | F cost | G cost | P scores | F scores | G scores |
+|---|---|---|---|---|---|---|
+| E1 | 286, 258 | 289, 228 | 226, 219 | 8, 7 | 8, 6 | 8, 7 |
+| E2 | 628, 546 | 422, 359 | 564, 417 | 9, 8 | 6, 7 | 8, 6 |
+| mean | 430 | 325 | 357 | 8.0 | 6.75 | 7.25 |
+
+- On E1 both G runs called `type GlobalContext` and took their counts and groups from it (390
+  functions taking it, 44 `&mut` all in `bin_cargo`, 38 struct fields). They were the cheapest
+  runs of all three arms (about 220k) and scored like P. One of them is the judge's "most
+  reliable" answer. Neither found that config reads warn through the shell. That fact lives in
+  `ConfigReader`'s body, and only one P and one F answer found it.
+- On E2 the sentence made G read more: it cost more than F and less than P. One G answer
+  scored 8 and the other 6. The 6 still claimed rustc diagnostics end in `display_error`, so it
+  had not read the function it described.
+- Across the three rounds, the answers that score 9 are the ones that read the body of the
+  function the answer depends on. fnreach shortens the way to that function. It does not tell
+  the agent which body matters.
