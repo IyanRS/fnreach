@@ -383,3 +383,19 @@ Still open, in order of value:
   make the second call instant.
 - `callers` lines are 10% to 25% longer with the conditions. One condition instead of the last
   three may be enough there.
+
+## Design questions and `overview` (2026-12-13)
+
+`fnreach overview` prints a crate's parts (the first module level) with the calls between them,
+where I/O happens, the dispatching `match`es, the types in the most signatures and the functions
+called from the most parts: about 90 lines on cargo. On three design questions (two cargo, one
+just; experiments/benchmark/realtasks-design) every agent given it ran it first, spent the same
+tokens as plain agents and scored about a point higher, all on one task. Next, if design tasks
+matter:
+
+- Data flow by type: which functions produce a type and which consume it (`Unit` made in
+  `unit_dependencies`, read in `job_queue`). The D2 answers had to read bodies to say this.
+- `overview --from MOD`: the same summary one level down, for a part as big as cargo's `ops`.
+- Questions without a model to copy (why does part A depend on part B, what breaks if X
+  changes): the three tasks so far all had an existing command or setting to imitate, which is
+  grep's best case.

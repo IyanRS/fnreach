@@ -18,6 +18,9 @@ Short version:
   on the third, where both took "this function can reach that one" from the call graph as
   "it does" and named commands that never get there. They also took longer on the clock.
 - For finding the files to change from an issue's text, fnreach does not help.
+- On three design questions (plan a new command or setting, explain a pipeline), agents that
+  started with `fnreach overview` spent the same tokens as plain agents and scored about a
+  point higher on average, all of it on one task. Two runs per arm: a hint, not a result.
 
 Every number below is a small sample. Nothing here has been reproduced by anyone else.
 
@@ -179,6 +182,22 @@ both judges would count, and is the one to take seriously.
 Eleven cargo issues: name the files a fix has to touch, from the issue's text. fnreach did not
 help. Grep finds an error message or a flag name in one or two calls, and fnreach has nothing to
 add to that.
+
+## 5. Design questions with `overview` (same cost, a hint of better answers)
+
+Three questions that need the crate's structure before the answer: plan `cargo deps-count`,
+explain the architecture of `cargo build`, plan a `log-file` setting in just. Two Sonnet runs
+per arm, one blind Opus judge per task. Details, answers and the letter key are in
+[experiments/benchmark/realtasks-design](../experiments/benchmark/realtasks-design/README.md).
+
+| | Plain tools | With the note and `overview` |
+|---|---|---|
+| Mean cost (context tokens) | 338k | 331k |
+| Mean judge score (0-10) | 6.9 | 7.8 |
+
+All F runs began with `overview`. The gain is two points on the cargo subcommand plan (fewer
+wrong line numbers) and nothing clear on the other two.
+Each task had an existing example to copy, which is what grep finds fastest.
 
 ## What has not been measured
 

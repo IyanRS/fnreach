@@ -5,6 +5,7 @@ On the small demo crate in this repository:
 ```powershell
 cargo build --release
 $fx = ".\target\release\fnreach.exe"
+& $fx --root demo/notes overview                             # the crate's parts, where I/O happens, dispatch, central types
 & $fx --root demo/notes show crate::cli::run                 # effects with their chains, callers with call sites, sibling fns
 & $fx --root demo/notes show crate::cli::run --effect fs.write   # yes/no, one whole call chain, then every call that leads to it
 & $fx --root demo/notes callers storage::append              # who calls it, then every transitive caller

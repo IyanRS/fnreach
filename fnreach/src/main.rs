@@ -14,6 +14,7 @@ mod deps;
 mod hash;
 mod lock;
 mod model;
+mod overview;
 mod parse;
 mod query;
 mod render;
@@ -34,6 +35,9 @@ fnreach: effect maps of a Rust crate (what each function can do through any chai
 usage: fnreach [--root DIR] [--scip FILE] <command> [args]
 
 commands:
+  overview           the crate's design on one screen: its parts and the calls between
+                     them, entry points, dispatching `match`es, central types, shared
+                     functions. Start here in a crate you do not know
   tree [--from MOD] [--depth N] [--all] [--json]
                      zoomable summary tree (pub items only unless --all)
   show NODE.. [--full] [--effect NAME[,NAME..]]
@@ -277,6 +281,7 @@ fn run() -> Result<ExitCode, String> {
     let issues = check::check(&k, &spec, lock.as_ref());
 
     match cmd.as_str() {
+        "overview" => print!("{}", overview::overview(&k)),
         "tree" => {
             if flag("--json") {
                 println!("{}", render::json_dump(&k, &spec, &issues));
