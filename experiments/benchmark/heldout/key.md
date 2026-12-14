@@ -81,3 +81,33 @@ Must have:
   existing table or value), 540 (`descend_path`: a dotted key through a table defined explicitly);
   inline_table.rs:213 (dotted keys mixed in an inline table), 223 (`{a = 1, a = 2}`), 314
   (`descend_path` in an inline table).
+
+## Round 2 (written while the runs were going, before reading any answer)
+
+H5 (regex-automata): ast and hir errors (src/meta/regex.rs:3485, 3495; syntax config: nest_limit, unicode,
+utf8...); the forward NFA (strategy.rs:472) and, when hybrid or dfa is on, the reverse NFA (520), failing on
+the size limit (nfa/thompson/builder.rs:1306, `Config::nfa_size_limit`) or too many states; the PikeVM and
+the bounded backtracker (`?` at strategy.rs:479-481) on a Unicode word boundary without the feature (the
+backtracker skipped by `backtrack(false)`). Engines that turn into `None` instead: one-pass
+(wrappers.rs:395), lazy DFA forward and reverse (593, 609), full DFA (887, 911) and the reverse ones; the
+reverse strategies fall back to `Core` (strategy.rs:162-183).
+
+H6 (h2): the limit is in tokio-util's `LengthDelimitedCodec` (set at codec/framed_read.rs:88-90, from
+server.rs:386 and on SETTINGS ack); `map_err` (framed_read.rs:425-433) turns its error into
+`library_go_away(FRAME_SIZE_ERROR)` (429); `poll2` -> `handle_poll2_result` (connection.rs:440) ->
+`handle_go_away` (497): all streams errored, GOAWAY(FRAME_SIZE_ERROR, last processed id) queued and sent,
+connection closed, no RST_STREAM; the driver gets `Err(h2::Error)` from `poll_accept`/`accept` (server.rs:426,
+513) with reason FRAME_SIZE_ERROR.
+
+H7 (clap_builder): `get_matches` -> `get_matches_from` -> `try_get_matches_from_mut` ... on `Err`
+`e.exit()` (command.rs:763-765) -> `Error::exit` (error/mod.rs:245): `print` then `process::exit(exit_code)`.
+`--help` -> `DisplayHelp`, `--version` -> `DisplayVersion`: stdout, exit 0; unknown argument ->
+`UnknownArgument`: stderr, exit 2 (`stream` at error/mod.rs:222, `exit_code` at 233, codes in util/mod.rs:26,32).
+
+H8 (h2): every connection error raised as `Error::GoAway` by the library and handled in `handle_go_away`:
+frame decoding (PROTOCOL_ERROR, framed_read.rs:139-366; COMPRESSION_ERROR 340; FRAME_SIZE_ERROR 429), the
+ENHANCE_YOUR_CALM cases (header list way too large 180/359, too many CONTINUATIONs 311, too many remote
+resets recv.rs:896, too many internal resets streams.rs:1656/1705), stream-state and flow-control errors
+(recv.rs, send.rs, state.rs, streams.rs), peer.rs:81/89, settings.rs:78, a failed `send_reset`
+(connection.rs:456); and the NO_ERROR ones: idle close (connection.rs:289-293), no streams or references
+left (243), the second GOAWAY of a graceful shutdown (560).

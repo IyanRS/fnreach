@@ -26,3 +26,35 @@ What it says:
   calls by 40% (52 to 31) for 4% more tokens: the H3 and H4 grep runs took 17 and 21 calls.
 - The C2 gains (cargo, about 200 thousand lines) do not carry over to small crates. That is consistent
   with fnreach paying off where grep finds too much, and says nothing yet about other large code.
+
+# Held-out round 2: larger crates (2026-12-14)
+
+regex-automata (65k lines), h2 (26k), clap_builder (29k). fnreach a65d3c1, frozen.
+
+| | H5 regex-automata | H6 h2 | H7 clap_builder | H8 h2 | total |
+|---|---|---|---|---|---|
+| Sonnet, grep | 65.6k (5) | 68.2k (19) | 60.9k (6) | 69.7k (7) | 264.4k (37) |
+| Sonnet, fnreach | 68.9k (7) | 65.0k (8) | 60.1k (5) | 59.4k (5) | 253.4k (25) |
+| Haiku, grep | 97.4k (28) | 82.0k (22) | 78.5k (29) | 84.1k (13) | 342.0k (92) |
+| Haiku, fnreach | 81.4k (15) | 83.5k (12) | 71.0k (10) | 71.9k (6) | 307.8k (43) |
+
+Grades against key.md, out of 10 (again not blind):
+
+| | H5 | H6 | H7 | H8 | mean |
+|---|---|---|---|---|---|
+| Sonnet, grep | 7.5 | 9 | 9 | 9 | 8.6 |
+| Sonnet, fnreach | 9 | 9 | 9 | 7 | 8.5 |
+| Haiku, grep | 9 | 9 | 9 | 8 | 8.75 |
+| Haiku, fnreach | 9 | 9 | 8.5 | 6 | 8.1 |
+
+- H5: the Sonnet grep run named `nfa_size_limit` but not where or why the NFA fails; the fnreach run found
+  the size limit, too many states and the word boundary error with their lines.
+- H6 and H7: the same answer in all four.
+- H8: both fnreach runs missed the ENHANCE_YOUR_CALM cases (header list too large, too many CONTINUATIONs,
+  too many resets). `fnreach callers library_go_away` lists every caller of that function, and the agents
+  took it as the whole list; but the same error is also built by `library_go_away_data` and by
+  `GoAway { .. }` directly, which grep for `GoAway` or `ENHANCE_YOUR_CALM` finds.
+
+What it says: on larger code fnreach cut the calls by a third for Sonnet and by half for Haiku (92 to 43),
+and tokens by 4% and 10%, with the same answers on three questions of four. Its one loss came from a
+complete-looking list that was complete only for the function asked about.
