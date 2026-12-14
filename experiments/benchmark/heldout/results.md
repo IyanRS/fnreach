@@ -58,3 +58,20 @@ Grades against key.md, out of 10 (again not blind):
 What it says: on larger code fnreach cut the calls by a third for Sonnet and by half for Haiku (92 to 43),
 and tokens by 4% and 10%, with the same answers on three questions of four. Its one loss came from a
 complete-looking list that was complete only for the function asked about.
+
+### H8 re-runs after the `callers` change (fnreach arm only)
+
+After round 2, `callers` of a function that builds one variant of the type it returns (like
+`Error::library_go_away`) lists the other functions that build the same variant and the places
+that build it directly (15f617c). It then also lists where each of those other functions is
+called (527e9c2). H8 was re-run twice on the fnreach arm per model, once with each build.
+
+| run | Sonnet | Haiku |
+|---|---|---|
+| round 2 | 7 | 6 |
+| 15f617c (pointers to `callers` of the others) | 8.5: both too-many-resets cases, not the header-size ones | 7: the internal-reset case |
+| 527e9c2 (their call sites inline) | 7: no ENHANCE_YOUR_CALM case | 7: no ENHANCE_YOUR_CALM case, but the send_reset path |
+
+Run-to-run variation on this question is as large as the change. Neither 527e9c2 run quoted a
+line from the note, so the note probably was not read. The change makes the output complete for
+the question, but these runs do not show that agents use it. One run per arm cannot settle it.
