@@ -1,0 +1,34 @@
+{
+ "C2-sonnet-r8A": [
+  "plain",
+  "a7f1c48dd1406a7ed"
+ ],
+ "C2-sonnet-r8B": [
+  "plain",
+  "ad2a5b54a57e7c42f"
+ ],
+ "C2-sonnet-r8C": [
+  "fxmap",
+  "a45f4391cae4f5bde"
+ ],
+ "C2-sonnet-r8D": [
+  "fxmap",
+  "a817958db2e33d73c"
+ ],
+ "C2-haiku-r8A": [
+  "fxmap",
+  "ac4c4ce09ddf9b3d3"
+ ],
+ "C2-haiku-r8B": [
+  "plain",
+  "a8805f36561676798"
+ ],
+ "C2-haiku-r8C": [
+  "plain",
+  "af2f37a9bffdac52e"
+ ],
+ "C2-haiku-r8D": [
+  "fxmap",
+  "a093b838c0ce27999"
+ ]
+}

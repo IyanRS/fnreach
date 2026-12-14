@@ -366,12 +366,50 @@ fn workspace_calls(k: &Crate, f: &crate::model::Func, ext: &crate::analyze::Exte
         ls.sort();
         ls.dedup();
         let (file, line) = ext[&format!("at {p}")].first().map(|(f, l, _)| (f.as_str(), l.as_str())).unwrap_or(("?", "?"));
-        let x = ext.get(&format!("exits {p}")).map_or(0, Vec::len);
+        let all = ext_exits_deep(ext, p);
         let lines: Vec<String> = ls.iter().map(usize::to_string).collect();
-        out.push_str(&format!("  {p}  at {}  (defined at {file}:{line}; errors and warnings: {x})\n", lines.join(",")));
+        out.push_str(&format!(
+            "  {p}  at {}  (defined at {file}:{line}; errors and warnings in it and the calls it makes in its crate: {})\n",
+            lines.join(","),
+            all.len()
+        ));
+        let m = if full { all.len() } else { all.len().min(EXITS_DEEP_SHOWN) };
+        for e in &all[..m] {
+            out.push_str(&format!("    {e}\n"));
+        }
+        if m < all.len() {
+            out.push_str(&format!("    ... {} more (--full, or `fnreach show {p}`)\n", all.len() - m));
+        }
     }
     if n < by.len() {
         out.push_str(&format!("  ... {} more (--full)\n", by.len() - n));
+    }
+    out
+}
+
+/// The errors and warnings a function of another crate of the workspace can give: its own and
+/// those of the functions it calls in its crate, down the calls, one line each (file:line, what,
+/// condition, message, and the function when it is a callee).
+const EXITS_DEEP_SHOWN: usize = 8;
+fn ext_exits_deep(ext: &crate::analyze::Extern, id: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut todo = vec![id.to_string()];
+    while let Some(p) = todo.pop() {
+        if !seen.insert(p.clone()) || seen.len() > 50 {
+            continue;
+        }
+        let file = ext.get(&format!("at {p}")).and_then(|v| v.first()).map_or("?".to_string(), |(f, _, _)| f.clone());
+        let tail = if p == id { String::new() } else { format!("  (in {})", p.rsplit("::").take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("::")) };
+        for (l, t, _) in ext.get(&format!("exits {p}")).into_iter().flatten() {
+            let mut it = t.split('\u{1f}');
+            let (w, c, m) = (it.next().unwrap_or(""), it.next().unwrap_or(""), it.next().unwrap_or(""));
+            let under = if c.is_empty() { String::new() } else { format!("  under `{c}`") };
+            out.push(format!("{file}:{l}  {w}{under}  {m}{tail}"));
+        }
+        let mut next: Vec<&(String, String, bool)> = ext.get(&format!("callees {p}")).into_iter().flatten().collect();
+        next.sort_by_key(|(_, ls, _)| std::cmp::Reverse(ls.split(',').next().and_then(|l| l.parse::<usize>().ok()).unwrap_or(0)));
+        todo.extend(next.into_iter().map(|(c, _, _)| c.clone()));
     }
     out
 }
@@ -1761,9 +1799,12 @@ pub fn show_ext(ext: &crate::analyze::Extern, id: &str, effect: Option<&str>) ->
             v.sort_by_key(|(_, ls, _)| ls.split(',').next().and_then(|l| l.parse::<usize>().ok()).unwrap_or(0));
             out.push_str(&format!("calls in its crate ({}, by line; `fnreach show PATH` for each):\n", v.len()));
             for (c, ls, _) in v {
-                let n = ext.get(&format!("exits {c}")).map_or(0, Vec::len);
-                let x = if n > 0 { format!("  (errors and warnings: {n})") } else { String::new() };
+                let all = ext_exits_deep(ext, c);
+                let x = if all.is_empty() { String::new() } else { format!("  (errors and warnings in it and below: {})", all.len()) };
                 out.push_str(&format!("  {c}  at {ls}{x}\n"));
+                for e in &all {
+                    out.push_str(&format!("    {e}\n"));
+                }
             }
         }
     }

@@ -1110,12 +1110,12 @@ fn validate(s: &str) -> Result<(), String> {
         let validate = find_ext(&ext, "validate").map(|p| crate::render::show_ext(&ext, &p, None));
         std::fs::remove_dir_all(&dir).ok();
         assert!(out.contains("calls into the workspace's other crates (1;"), "{out}");
-        assert!(out.contains("names::rules::Name::new  at 2  (defined at names/src/rules.rs:3; errors and warnings: 0)")
-            || out.contains("names::Name::new  at 2  (defined at names/src/rules.rs:3; errors and warnings: 0)"), "{out}");
+        assert!(out.contains("Name::new  at 2  (defined at names/src/rules.rs:3; errors and warnings in it and the calls it makes in its crate: 1)\n"), "{out}");
+        assert!(out.contains("    names/src/rules.rs:10  Err(..)  under `if s.is_empty()`  \"name cannot be empty\"  (in rules::validate)\n"), "{out}");
         let new = new.expect("`Name::new` under its two paths is one function");
         let shown = crate::render::show_ext(&ext, &new, None);
         assert!(shown.contains("defined at names/src/rules.rs:3\n"), "{shown}");
-        assert!(shown.contains("  names::rules::validate  at 4  (errors and warnings: 1)\n"), "{shown}");
+        assert!(shown.contains("  names::rules::validate  at 4  (errors and warnings in it and below: 1)\n"), "{shown}");
         let validate = validate.unwrap();
         assert!(validate.contains("  10  Err(..)  under `if s.is_empty()`  \"name cannot be empty\"\n"), "{validate}");
     }
