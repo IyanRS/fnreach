@@ -177,6 +177,52 @@ judge and 6 from the second. Differences of a point or two between arms in the t
 mean nothing; the C1 gap in the first round (7 and 5 against 9 and 10) rests on a false claim
 both judges would count, and is the one to take seriously.
 
+### The three tasks again, on a later build (2026-12-14)
+
+All three tasks again on the build of 2026-12-14: effects followed across crates, readers and
+writers handed in, rules for libgit2, the first run on all cores. The note was the one in
+[agents.md](agents.md) that day, and the protocol the same (Sonnet, two runs per arm, one blind
+Opus judge per task). C1 is a seen task now; C2 and C3 had not been looked at since the first
+round. Answers and judges' reports: `answers4/` in
+[realtasks-cargo](../experiments/benchmark/realtasks-cargo/README.md).
+
+| Task | grep and read | fnreach with the note | tokens | judge, grep | judge, fnreach |
+|---|---|---|---|---|---|
+| C1 call sites, and who reaches two of them | 369k, 364k | 153k, 153k | -58% | 9, 10 | 6, 8 |
+| C2 `cargo new foo`, from `main` to `Cargo.toml` | 375k, 358k | 308k, 550k | +17% | 7, 6 | 4, 7 |
+| C3 can `cargo clean --dry-run` write or delete? | 474k, 427k | 334k, 404k | -18% | 7, 6 | 7, 6 |
+
+In all, 1.90M tokens against 2.37M (20% less), and a mean score of 6.3 against 7.5.
+
+- **The grep arm got cheaper and faster.** 2.37M tokens against 2.87M in the first round, and
+  23 to 44 seconds a run. The fnreach arm took 50 to 79 seconds, against 2 to 4 minutes in the
+  first round: its calls are no longer the slow part.
+- **C1: the false chain is gone, and a new misreading took its place.** Both fnreach answers named
+  `login` and `logout` only, with the chain for each, from two calls and no file read. One of
+  them also listed `cargo_clean.rs:201` and `:207` as call sites: they are calls of `Layout::new`,
+  one level up in the `callers` tree, where every line said "calls it at". Lines below the first
+  level now name what is called (`calls Layout::new at src/ops/cargo_clean.rs:201`). Both also
+  repeated "one of 3 possible targets" for the `dyn Credential` call; the other implementations
+  are in other crates, and the output now says "in this crate".
+- **C2 again saved nothing.** The question is about what the code does with a path and a name,
+  and both fnreach runs read about as much as the grep runs. One of them spent four calls on
+  names that are not functions (`write_cargo_toml`) and took 550k tokens. The 4 is for an answer
+  that skipped two steps of the dispatch and got the error text wrong. Those steps are in code
+  the agent read itself, not in fnreach's output.
+- **C3: every answer missed the same write.** `Profiles::new` loads the rustc info, whose cache
+  writes `target/.rustc_info.json` when it is dropped, so even a plain `cargo clean --dry-run`
+  can write it. fnreach's `show clean --effect fs.write` does not list it either: the cache
+  belongs to the `GlobalContext` and is dropped when `main` ends, not inside `clean`. Drops of
+  values that outlive the function asked about are a limit of the tool, not something the note
+  can fix.
+- **The judges were harsher this time.** The C3 judge found a write none of the eight answers
+  had; scores here are not comparable with the first round's, only between arms of a round.
+
+So the saving holds where the task is about call chains (C1, and C3 less than before since the
+grep arm got cheaper) and is absent where it is not (C2). The answers were not better: a point
+or so lower on average, within what one judge moves. The two low scores are a misread `callers`
+tree (fixed in the output) and an answer whose errors came from its own reading.
+
 ## 4. Finding where to change (no gain)
 
 Eleven cargo issues: name the files a fix has to touch, from the issue's text. fnreach did not

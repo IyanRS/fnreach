@@ -24,5 +24,8 @@ are as recorded.
   the two grep-only answers of the first round.
 - `answers/C1-values.md`: the first task a third time, after arguments written out at a call
   were followed into the `match` that tests them. Two runs, not judged.
+- `measure4.py` and `answers4/`: the three tasks again on the build of 2026-12-14, with the
+  note from that day: the agent ids, the answers under letters, `key.json`, and each judge's
+  report (`judge-C1.md` to `judge-C3.md`).
 
 The transcripts themselves are not in the repository.

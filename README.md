@@ -72,15 +72,15 @@ Who has to change if `Recipe::run` gets a new parameter?
 $ fnreach callers Recipe::run
 crate::recipe::Recipe::run  (src/recipe.rs:236)
   <- crate::justfile::Justfile::run_recipe  (calls it at src/justfile.rs:557)
-    <- crate::justfile::Justfile::run  (calls it at src/justfile.rs:251 under `match &config.subcommand: Subcommand::Choose { .. } | Subcommand::Run { .. }` and `for invocation in invocations`)
-      <- crate::subcommand::Subcommand::choose  (calls it at src/subcommand.rs:372 under `for line in stdout.lines()`)
-        <- crate::subcommand::Subcommand::execute  (calls it at src/subcommand.rs:101 under `match self: Choose { chooser }`)
-          <- crate::run::run::{closure@22}  (calls it at src/run.rs:24)
-            <- crate::run::run  (calls it at src/run.rs:22)
-              <- crate::bin_just::main  (calls it at src/main.rs:23)
-      <- crate::subcommand::Subcommand::execute  (calls it at src/subcommand.rs:109 under `match self: Command { .. } | Evaluate { .. }`)  (its callers are listed above)
-      <- crate::subcommand::Subcommand::run  (calls it at src/subcommand.rs:219)
-        <- crate::subcommand::Subcommand::execute  (calls it at src/subcommand.rs:115 under `match self: Run { arguments }`)  (its callers are listed above)
+    <- crate::justfile::Justfile::run  (calls Justfile::run_recipe at src/justfile.rs:251 under `match &config.subcommand: Subcommand::Choose { .. } | Subcommand::Run { .. }` and `for invocation in invocations`)
+      <- crate::subcommand::Subcommand::choose  (calls Justfile::run at src/subcommand.rs:372 under `for line in stdout.lines()`)
+        <- crate::subcommand::Subcommand::execute  (calls Subcommand::choose at src/subcommand.rs:101 under `match self: Choose { chooser }`)
+          <- crate::run::run::{closure@22}  (calls Subcommand::execute at src/run.rs:24)
+            <- crate::run::run  (calls run::{closure@22} at src/run.rs:22)
+              <- crate::bin_just::main  (calls run::run at src/main.rs:23)
+      <- crate::subcommand::Subcommand::execute  (calls Justfile::run at src/subcommand.rs:109 under `match self: Command { .. } | Evaluate { .. }`)  (its callers are listed above)
+      <- crate::subcommand::Subcommand::run  (calls Justfile::run at src/subcommand.rs:219)
+        <- crate::subcommand::Subcommand::execute  (calls Subcommand::run at src/subcommand.rs:115 under `match self: Run { arguments }`)  (its callers are listed above)
     ...
 all transitive callers (each can reach it; the conditions on the way decide whether it does): 11 functions (all through plain calls), in 4 modules: [...]
 ```

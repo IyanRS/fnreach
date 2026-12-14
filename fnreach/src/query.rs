@@ -149,10 +149,17 @@ fn members(k: &Crate, id: &str) -> Vec<String> {
     }
 }
 
+/// A function's name as a caller line gives it: its last two segments (`Layout::new`).
+fn short(id: &str) -> String {
+    let segs: Vec<&str> = id.trim_start_matches("crate::").split("::").collect();
+    segs[segs.len().saturating_sub(2)..].join("::")
+}
+
 fn hop_note(hop: Hop) -> String {
     match hop {
         Hop::Call => String::new(),
-        Hop::OneOf(n) => format!("  [dynamic call: one of {n} possible targets]"),
+        Hop::OneOf(n) => format!("  [dynamic call: one of {n} possible targets in this crate]"),
+        Hop::Name(1) => "  [linked by method name only: the receiver's type is not known, and no other method here has that name]".into(),
         Hop::Name(n) => format!("  [linked by method name only: one of {n}; the receiver's type is not known]"),
         Hop::Drop => "  [drop of a returned value]".into(),
         Hop::Impl(n) => format!("  [one of {n} implementations of a trait from elsewhere; the receiver's type is not known]"),
@@ -490,7 +497,10 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
                 Some((_, ls)) => ls.clone(),
                 None => k.fns[c].calls.iter().filter(|(t, _, _)| t == id).map(|(_, l, _)| *l).chain([line]).collect(),
             };
-            let mut l = format!("{ind}<- {c}  (calls it {}){}", sites(k, c, &all), hop_note(hop));
+            // Below the first level, name what is called: "calls it" read as a call of the function
+            // asked about, and an agent listed the callers of a caller as its call sites.
+            let callee = if d == 1 { "it".to_string() } else { short(id) };
+            let mut l = format!("{ind}<- {c}  (calls {callee} {}){}", sites(k, c, &all), hop_note(hop));
             let n_up = rev.get(c).map_or(0, |v| v.iter().filter(|e| !skip.contains(e.0)).count());
             let expand = d + 1 < depth;
             let again = seen.contains(c);

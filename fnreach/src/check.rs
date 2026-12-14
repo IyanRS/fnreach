@@ -302,7 +302,7 @@ fn steps_in(k: &Crate, node: &str, effect: &str, unknown: bool) -> Vec<(String, 
                                 format!("{callee}{c} (one of {n} definitions of it: the build picks by `#[cfg]`)")
                             }
                         } else {
-format!("{callee}{} (one of {n} possible targets)", k.fns.get(&callee).map(|g| crate::render::cfg_note(k, g)).unwrap_or_default())
+format!("{callee}{} (one of {n} possible targets in this crate)", k.fns.get(&callee).map(|g| crate::render::cfg_note(k, g)).unwrap_or_default())
                         }
                     }
                     Hop::Name(n) => format!(

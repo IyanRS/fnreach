@@ -916,7 +916,7 @@ fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, Strin
         // The chain above has the code of each call site: nothing more to read to check it.
     } else if let Some((i, (h, site))) =
         steps.iter().enumerate().find(|(_, (h, _))| {
-            h.contains("possible targets)")
+            h.contains("possible targets in this crate)")
                 || h.contains("possible targets: `#[cfg]")
                 || h.contains("(if the value is dropped")
                 || h.contains("(linked by name only")
