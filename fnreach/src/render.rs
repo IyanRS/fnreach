@@ -841,7 +841,7 @@ fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, Strin
         }
     }
     // A name fnreach has no effect of (`fs.remove`): not a "no".
-    let mut names: BTreeSet<&str> = crate::analyze::RULES.iter().map(|(_, e)| *e).filter(|e| !e.is_empty()).collect();
+    let mut names: BTreeSet<&str> = crate::analyze::RULES.iter().flat_map(|(_, e)| e.split('+')).filter(|e| !e.is_empty()).collect();
     names.extend(k.fns.values().flat_map(|f| f.effects.keys().map(String::as_str)));
     names.extend(["panic", "unsafe"]);
     if !names.contains(e) {

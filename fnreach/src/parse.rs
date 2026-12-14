@@ -1527,7 +1527,14 @@ impl BodyVisitor {
             Expr::Call(c) => match &*c.func {
                 Expr::Path(p) if p.qself.is_none() => match p.path.get_ident().and_then(|i| self.local_fns.get(&i.to_string())) {
                     Some(ret) => ret.clone().map(RTy::Decl),
-                    None => Some(RTy::Ret(path_segs(&p.path))),
+                    None => {
+                        // `use std::str;` written in this body.
+                        let segs = path_segs(&p.path);
+                        Some(RTy::Ret(match segs.first().and_then(|s| self.local_uses.get(s)) {
+                            Some(full) => full.iter().cloned().chain(segs.iter().skip(1).cloned()).collect(),
+                            None => segs,
+                        }))
+                    }
                 },
                 _ => None,
             },

@@ -143,6 +143,192 @@ pub(crate) const RULES: &[(&str, &str)] = &[
     ("rustix::process::kill_process", "process"),
     ("rustix::process::kill_process_group", "process"),
     ("rustix::process::kill_current_process_group", "process"),
+    // libgit2, through its bindings: what the C library does is not read. A `*` matches the
+    // rest of the name. Lookups read the repository on disk, and clone and fetch write it.
+    ("libgit2_sys::git_repository_open*", "fs.read"),
+    ("libgit2_sys::git_repository_discover", "fs.read"),
+    ("libgit2_sys::git_repository_index", "fs.read"),
+    ("libgit2_sys::git_repository_config*", "fs.read"),
+    ("libgit2_sys::git_repository_head*", "fs.read"),
+    ("libgit2_sys::git_repository_state", "fs.read"),
+    ("libgit2_sys::git_repository_is_empty", "fs.read"),
+    ("libgit2_sys::git_repository_message", "fs.read"),
+    ("libgit2_sys::git_repository_mergehead_foreach", "fs.read"),
+    ("libgit2_sys::git_repository_fetchhead_foreach", "fs.read"),
+    ("libgit2_sys::git_repository_odb", "fs.read"),
+    ("libgit2_sys::git_index_open", "fs.read"),
+    ("libgit2_sys::git_index_read*", "fs.read"),
+    ("libgit2_sys::git_status_list_new", "fs.read"),
+    ("libgit2_sys::git_status_file", "fs.read"),
+    ("libgit2_sys::git_status_foreach*", "fs.read"),
+    ("libgit2_sys::git_status_should_ignore", "fs.read"),
+    ("libgit2_sys::git_diff_index_to_workdir", "fs.read"),
+    ("libgit2_sys::git_diff_tree_to_workdir*", "fs.read"),
+    ("libgit2_sys::git_diff_tree_to_tree", "fs.read"),
+    ("libgit2_sys::git_diff_tree_to_index", "fs.read"),
+    ("libgit2_sys::git_diff_index_to_index", "fs.read"),
+    ("libgit2_sys::git_object_lookup*", "fs.read"),
+    ("libgit2_sys::git_commit_lookup*", "fs.read"),
+    ("libgit2_sys::git_tree_lookup*", "fs.read"),
+    ("libgit2_sys::git_blob_lookup*", "fs.read"),
+    ("libgit2_sys::git_tag_lookup*", "fs.read"),
+    ("libgit2_sys::git_reference_lookup", "fs.read"),
+    ("libgit2_sys::git_reference_dwim", "fs.read"),
+    ("libgit2_sys::git_reference_name_to_id", "fs.read"),
+    ("libgit2_sys::git_reference_iterator*", "fs.read"),
+    ("libgit2_sys::git_reference_next*", "fs.read"),
+    ("libgit2_sys::git_reference_resolve", "fs.read"),
+    ("libgit2_sys::git_reference_peel", "fs.read"),
+    ("libgit2_sys::git_reference_foreach*", "fs.read"),
+    ("libgit2_sys::git_object_peel", "fs.read"),
+    ("libgit2_sys::git_commit_parent", "fs.read"),
+    ("libgit2_sys::git_commit_tree", "fs.read"),
+    ("libgit2_sys::git_commit_nth_gen_ancestor", "fs.read"),
+    ("libgit2_sys::git_tree_entry_to_object", "fs.read"),
+    ("libgit2_sys::git_tree_entry_bypath", "fs.read"),
+    ("libgit2_sys::git_revparse*", "fs.read"),
+    ("libgit2_sys::git_revwalk_next", "fs.read"),
+    ("libgit2_sys::git_revwalk_push*", "fs.read"),
+    ("libgit2_sys::git_revwalk_hide*", "fs.read"),
+    ("libgit2_sys::git_merge_base*", "fs.read"),
+    ("libgit2_sys::git_merge_analysis*", "fs.read"),
+    ("libgit2_sys::git_merge_commits", "fs.read"),
+    ("libgit2_sys::git_merge_trees", "fs.read"),
+    ("libgit2_sys::git_graph_*", "fs.read"),
+    ("libgit2_sys::git_describe_commit", "fs.read"),
+    ("libgit2_sys::git_describe_workdir", "fs.read"),
+    ("libgit2_sys::git_odb_read*", "fs.read"),
+    ("libgit2_sys::git_odb_exists*", "fs.read"),
+    ("libgit2_sys::git_odb_open", "fs.read"),
+    ("libgit2_sys::git_odb_foreach", "fs.read"),
+    ("libgit2_sys::git_branch_lookup", "fs.read"),
+    ("libgit2_sys::git_branch_iterator_new", "fs.read"),
+    ("libgit2_sys::git_branch_next", "fs.read"),
+    ("libgit2_sys::git_branch_upstream*", "fs.read"),
+    ("libgit2_sys::git_branch_remote_name", "fs.read"),
+    ("libgit2_sys::git_tag_list*", "fs.read"),
+    ("libgit2_sys::git_tag_foreach", "fs.read"),
+    ("libgit2_sys::git_remote_lookup", "fs.read"),
+    ("libgit2_sys::git_remote_list", "fs.read"),
+    ("libgit2_sys::git_config_open*", "fs.read"),
+    ("libgit2_sys::git_config_find_*", "fs.read"),
+    ("libgit2_sys::git_config_get_*", "fs.read"),
+    ("libgit2_sys::git_config_snapshot", "fs.read"),
+    ("libgit2_sys::git_config_iterator*", "fs.read"),
+    ("libgit2_sys::git_config_multivar_iterator_new", "fs.read"),
+    ("libgit2_sys::git_config_foreach*", "fs.read"),
+    ("libgit2_sys::git_attr_get*", "fs.read"),
+    ("libgit2_sys::git_ignore_path_is_ignored", "fs.read"),
+    ("libgit2_sys::git_submodule_lookup", "fs.read"),
+    ("libgit2_sys::git_submodule_foreach", "fs.read"),
+    ("libgit2_sys::git_submodule_open", "fs.read"),
+    ("libgit2_sys::git_submodule_status", "fs.read"),
+    ("libgit2_sys::git_submodule_reload*", "fs.read"),
+    ("libgit2_sys::git_worktree_lookup", "fs.read"),
+    ("libgit2_sys::git_worktree_list", "fs.read"),
+    ("libgit2_sys::git_worktree_validate", "fs.read"),
+    ("libgit2_sys::git_worktree_is_locked", "fs.read"),
+    ("libgit2_sys::git_mailmap_from_repository", "fs.read"),
+    ("libgit2_sys::git_blame_file", "fs.read"),
+    ("libgit2_sys::git_pathspec_match_workdir", "fs.read"),
+    ("libgit2_sys::git_note_read", "fs.read"),
+    ("libgit2_sys::git_stash_foreach", "fs.read"),
+    ("libgit2_sys::git_reflog_read", "fs.read"),
+    ("libgit2_sys::git_annotated_commit_lookup", "fs.read"),
+    ("libgit2_sys::git_annotated_commit_from_*", "fs.read"),
+    ("libgit2_sys::git_signature_default", "fs.read"),
+    ("libgit2_sys::git_repository_init", "fs.write"),
+    ("libgit2_sys::git_repository_init_ext", "fs.write"),
+    ("libgit2_sys::git_repository_set_head*", "fs.write"),
+    ("libgit2_sys::git_repository_set_workdir", "fs.write"),
+    ("libgit2_sys::git_repository_state_cleanup", "fs.write"),
+    ("libgit2_sys::git_index_write*", "fs.write"),
+    ("libgit2_sys::git_index_add_bypath", "fs.write"),
+    ("libgit2_sys::git_index_add_all", "fs.write"),
+    ("libgit2_sys::git_index_remove_bypath", "fs.write"),
+    ("libgit2_sys::git_index_remove_all", "fs.write"),
+    ("libgit2_sys::git_index_update_all", "fs.write"),
+    ("libgit2_sys::git_checkout_head", "fs.write"),
+    ("libgit2_sys::git_checkout_index", "fs.write"),
+    ("libgit2_sys::git_checkout_tree", "fs.write"),
+    ("libgit2_sys::git_reset*", "fs.write"),
+    ("libgit2_sys::git_commit_create", "fs.write"),
+    ("libgit2_sys::git_commit_create_with_signature", "fs.write"),
+    ("libgit2_sys::git_commit_amend", "fs.write"),
+    ("libgit2_sys::git_tag_create*", "fs.write"),
+    ("libgit2_sys::git_tag_annotation_create", "fs.write"),
+    ("libgit2_sys::git_tag_delete", "fs.write"),
+    ("libgit2_sys::git_reference_create*", "fs.write"),
+    ("libgit2_sys::git_reference_symbolic_create*", "fs.write"),
+    ("libgit2_sys::git_reference_set_target", "fs.write"),
+    ("libgit2_sys::git_reference_symbolic_set_target", "fs.write"),
+    ("libgit2_sys::git_reference_rename", "fs.write"),
+    ("libgit2_sys::git_reference_delete", "fs.write"),
+    ("libgit2_sys::git_branch_create*", "fs.write"),
+    ("libgit2_sys::git_branch_delete", "fs.write"),
+    ("libgit2_sys::git_branch_move", "fs.write"),
+    ("libgit2_sys::git_branch_set_upstream", "fs.write"),
+    ("libgit2_sys::git_config_set_*", "fs.write"),
+    ("libgit2_sys::git_config_delete_*", "fs.write"),
+    ("libgit2_sys::git_blob_create*", "fs.write"),
+    ("libgit2_sys::git_odb_write*", "fs.write"),
+    ("libgit2_sys::git_odb_open_wstream", "fs.write"),
+    ("libgit2_sys::git_tree_create_updated", "fs.write"),
+    ("libgit2_sys::git_treebuilder_write", "fs.write"),
+    ("libgit2_sys::git_stash_save*", "fs.write"),
+    ("libgit2_sys::git_stash_apply", "fs.write"),
+    ("libgit2_sys::git_stash_pop", "fs.write"),
+    ("libgit2_sys::git_stash_drop", "fs.write"),
+    ("libgit2_sys::git_merge", "fs.write"),
+    ("libgit2_sys::git_rebase_init", "fs.write"),
+    ("libgit2_sys::git_rebase_open", "fs.write"),
+    ("libgit2_sys::git_rebase_next", "fs.write"),
+    ("libgit2_sys::git_rebase_commit", "fs.write"),
+    ("libgit2_sys::git_rebase_finish", "fs.write"),
+    ("libgit2_sys::git_rebase_abort", "fs.write"),
+    ("libgit2_sys::git_cherrypick", "fs.write"),
+    ("libgit2_sys::git_revert", "fs.write"),
+    ("libgit2_sys::git_apply", "fs.write"),
+    ("libgit2_sys::git_note_create", "fs.write"),
+    ("libgit2_sys::git_note_remove", "fs.write"),
+    ("libgit2_sys::git_remote_create", "fs.write"),
+    ("libgit2_sys::git_remote_create_with_fetchspec", "fs.write"),
+    ("libgit2_sys::git_remote_delete", "fs.write"),
+    ("libgit2_sys::git_remote_rename", "fs.write"),
+    ("libgit2_sys::git_remote_set_url", "fs.write"),
+    ("libgit2_sys::git_remote_set_pushurl", "fs.write"),
+    ("libgit2_sys::git_remote_add_fetch", "fs.write"),
+    ("libgit2_sys::git_remote_add_push", "fs.write"),
+    ("libgit2_sys::git_remote_update_tips", "fs.write"),
+    ("libgit2_sys::git_remote_prune", "fs.write"),
+    ("libgit2_sys::git_submodule_add_setup", "fs.write"),
+    ("libgit2_sys::git_submodule_add_finalize", "fs.write"),
+    ("libgit2_sys::git_submodule_init", "fs.write"),
+    ("libgit2_sys::git_submodule_update", "fs.write"),
+    ("libgit2_sys::git_submodule_sync", "fs.write"),
+    ("libgit2_sys::git_submodule_set_*", "fs.write"),
+    ("libgit2_sys::git_submodule_clone", "fs.write"),
+    ("libgit2_sys::git_worktree_add", "fs.write"),
+    ("libgit2_sys::git_worktree_prune", "fs.write"),
+    ("libgit2_sys::git_worktree_lock", "fs.write"),
+    ("libgit2_sys::git_worktree_unlock", "fs.write"),
+    ("libgit2_sys::git_packbuilder_write", "fs.write"),
+    ("libgit2_sys::git_indexer_new", "fs.write"),
+    ("libgit2_sys::git_indexer_append", "fs.write"),
+    ("libgit2_sys::git_indexer_commit", "fs.write"),
+    ("libgit2_sys::git_reflog_write", "fs.write"),
+    ("libgit2_sys::git_reflog_delete", "fs.write"),
+    ("libgit2_sys::git_reflog_rename", "fs.write"),
+    ("libgit2_sys::git_clone", "net+fs.write"),
+    ("libgit2_sys::git_remote_connect", "net"),
+    ("libgit2_sys::git_remote_fetch", "net+fs.write"),
+    ("libgit2_sys::git_remote_download", "net+fs.write"),
+    ("libgit2_sys::git_remote_push", "net+fs.write"),
+    ("libgit2_sys::git_remote_ls", "net+fs.write"),
+    ("libgit2_sys::git_signature_now", "time"),
+    ("libgit2_sys::git_reference_iterator_free", ""),
+    ("libgit2_sys::git_config_iterator_free", ""),
+    ("libgit2_sys::git_stash_save_options_init", ""),
     ("libc::chown", "fs.write"),
     ("libc::fchown", "fs.write"),
     ("libc::lchown", "fs.write"),
@@ -412,12 +598,6 @@ pub(crate) const RULES: &[(&str, &str)] = &[
     ("libc::pthread_create", "thread"),
     ("curl_sys::curl_multi_perform", "net"),
     ("curl_sys::curl_multi_socket_action", "net"),
-    ("libgit2_sys::git_remote_connect", "net"),
-    ("libgit2_sys::git_remote_download", "net"),
-    ("libgit2_sys::git_remote_fetch", "net"),
-    ("libgit2_sys::git_remote_push", "net"),
-    ("libgit2_sys::git_remote_upload", "net"),
-    ("libgit2_sys::git_clone", "net"),
     ("std::process", "process"),
     // `process` is starting, ending or waiting on a process: not reading this one's id or
     // building the values a `Command` takes.
@@ -974,17 +1154,21 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                         }
                         return Some(fx.iter().filter(|(e, _, _)| !e.starts_with('?')).map(|(e, _, _)| e.clone()).collect());
                     }
-                    if let Some(e) = match_rule(rules, p) {
-                        ext_sites.borrow_mut().entry(id.clone()).or_default().push((e.clone(), p.to_string(), line, maybe, String::new()));
-                        if !effects.contains_key(&e) {
-                            effects.insert(e.clone(), Reason::Direct { source: p.to_string(), line });
-                            if maybe {
-                                unsure_direct.insert(e.clone());
+                    if let Some(es) = match_rule(rules, p) {
+                        // `net+fs.write`: a rule with several effects.
+                        let es: Vec<String> = es.split('+').map(str::to_string).collect();
+                        for e in &es {
+                            ext_sites.borrow_mut().entry(id.clone()).or_default().push((e.clone(), p.to_string(), line, maybe, String::new()));
+                            if !effects.contains_key(e) {
+                                effects.insert(e.clone(), Reason::Direct { source: p.to_string(), line });
+                                if maybe {
+                                    unsure_direct.insert(e.clone());
+                                }
+                            } else if !maybe {
+                                unsure_direct.remove(e);
                             }
-                        } else if !maybe {
-                            unsure_direct.remove(&e);
                         }
-                        return Some(vec![e]);
+                        return Some(es);
                     }
                     None
                 };
@@ -1837,7 +2021,8 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
 
     // Effects that calls fnreach cannot follow (`Hole`s) might have: whatever some function of
     // the name called can do, or anything when the name is not known.
-    let mut all_fx: BTreeSet<String> = exact_rules.iter().chain(&name_rules).map(|(_, e)| e.clone()).filter(|e| !e.is_empty()).collect();
+    let mut all_fx: BTreeSet<String> =
+        exact_rules.iter().chain(&name_rules).flat_map(|(_, e)| e.split('+')).filter(|e| !e.is_empty()).map(str::to_string).collect();
     all_fx.extend(["panic".to_string(), "unsafe".to_string()]);
     let mut name_fx: HashMap<String, BTreeSet<String>> = HashMap::new();
     // The same without this crate's methods: for a value of a type from outside it.
@@ -3146,6 +3331,17 @@ impl<'a> Guess<'a> {
                 if let Some((_, t)) = STD_RETURNS.iter().find(|(f, _)| *f == p) {
                     return Some(Ty::P { path: t.to_string(), args: vec![] });
                 }
+                // A std function of a module (`str::from_utf8`, `env::var`): some std type, not
+                // one of the crate's, so `.unwrap()` on it is not the crate's `unwrap`. Not
+                // the ones that hand back what they are given (`mem::take`, `ptr::read`).
+                if let Some((module, _)) = p.rsplit_once("::") {
+                    let std = matches!(p.split("::").next(), Some("std" | "core" | "alloc"));
+                    let generic = ["mem", "ptr", "convert", "hint", "iter", "array", "any", "ops", "boxed", "rc", "sync", "cell"]
+                        .contains(&last_seg(module));
+                    if std && !generic && last_seg(module).starts_with(|c: char| c.is_ascii_lowercase()) {
+                        return Some(Ty::ExtAny(Some("std".into())));
+                    }
+                }
                 // `Type::new(..)`, `Type::parse(..)?`: a function of a type from outside the
                 // crate is taken to return that type (generic ones: unknown arguments).
                 let (ty, _) = p.rsplit_once("::")?;
@@ -3944,7 +4140,12 @@ fn match_rule(rules: &[(String, String)], path: &str) -> Option<String> {
     }
     rules
         .iter()
-        .filter(|(prefix, _)| path == prefix || path.starts_with(&format!("{prefix}::")))
+        .filter(|(prefix, _)| {
+            path == prefix
+                || path.starts_with(&format!("{prefix}::"))
+                // `git_repository_open*`: the rest of the name.
+                || prefix.strip_suffix('*').is_some_and(|p| path.starts_with(p) && !path[p.len()..].contains("::"))
+        })
         .max_by_key(|(prefix, _)| prefix.len())
         .filter(|(_, e)| !e.is_empty())
         .map(|(_, e)| e.clone())
@@ -3953,6 +4154,17 @@ fn match_rule(rules: &[(String, String)], path: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn star_rules_match_the_rest_of_a_name() {
+        let rules: Vec<(String, String)> = RULES.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        let m = |p: &str| match_rule(&rules, p);
+        assert_eq!(m("libgit2_sys::git_repository_open_ext").as_deref(), Some("fs.read"));
+        assert_eq!(m("libgit2_sys::git_reference_iterator_free"), None);
+        assert_eq!(m("libgit2_sys::git_clone").as_deref(), Some("net+fs.write"));
+        assert_eq!(m("libgit2_sys::git_clone_options_init"), None);
+        assert_eq!(m("libgit2_sys::git_oid_fromstr"), None);
+    }
 
     #[test]
     fn longest_rule_wins_per_segment() {

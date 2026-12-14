@@ -243,7 +243,8 @@ not `process`. A dependency's summary carries its unknown effects
 
 A "no" is a proof under these assumptions, which the answer states:
 
-- std, FFI and `*-sys` functions do only what the effect rules say;
+- std, FFI and `*-sys` functions do only what the effect rules say (libgit2, curl, libc and
+  the Windows API have rules; an FFI function with none does nothing);
 - macros and derives do nothing beyond the arguments fnreach parses;
 - calls that std or a library makes back into the crate's trait impls are not followed. These
   are `Display` in `format!`, `Ord` in a sort, and a library's generic code calling its caller's

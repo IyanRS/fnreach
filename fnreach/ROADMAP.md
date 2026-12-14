@@ -481,3 +481,33 @@ handing a `File` to a flate2 encoder, without opening the file in the same funct
 Not done:
 - `write!` on a `dyn Write` returned by another crate (`write!(shell.err(), ..)`, 61 calls in
   cargo). `show` already lists these as "maybe reached" through `Shell::err`.
+
+### C libraries: libgit2 (done)
+
+git2 is a thin layer over `libgit2_sys` (`try_call!(raw::git_x(..))`), and only five of its
+functions (clone, fetch, push, connect, download) had a rule, so `Repository::open` was a wrong
+"no". There are now 189 rules for libgit2 functions, checked against the 683 that
+libgit2-sys binds:
+- `fs.read`: opening and discovering a repository, lookups, status, diffs against the work
+  tree, config reads, revparse and revwalk, merge bases;
+- `fs.write`: init, index writes, checkout, reset, commits, refs, branches, tags, config
+  writes, stash, rebase;
+- `net` and `fs.write`: clone, fetch, download, push (a rule's effect may now be several,
+  joined by `+`); `net`: connect, ls;
+- `time`: `git_signature_now`.
+
+A rule ending in `*` matches the rest of the last segment only (`git_repository_open*` is
+`open`, `open_bare`, `open_ext`); the few pure functions such a prefix would catch
+(`git_reference_iterator_free`) have an empty rule.
+
+Two fixes in git2 itself removed most of `Repository`'s unknowns:
+- `use std::str;` written in a function body now names the receiver of
+  `str::from_utf8(b).unwrap()`. Before, `.unwrap()` linked by name to `Cred::unwrap`, whose drop
+  calls a C function pointer, and `Repository::path` had every effect unknown.
+- A call into a std module that returns something fnreach has no table for is a std value,
+  not "any type".
+
+On cargo: 23 functions gain an effect, all through libgit2 (`GitRepo::discover` reads,
+`GitRepo::init` and `libgit2::reset` write, `resolve_ref` reads); 3 `fs.read?` become certain.
+Functions with an unknown effect: 709 to 700; (function, effect) pairs 1536 to 1493. No change
+on just.
