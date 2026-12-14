@@ -82,6 +82,32 @@ it runs when it is called later, not here)`, `(a closure stored in a `Work` valu
 `(a closure passed to `Work::new`: it runs when and if `Work::new` calls it)`. The function still
 keeps the closure's effects; under `--effect` such a call is listed as `maybe`.
 
+## Function pointers
+
+A function of the crate named without being called (`"new" => new::exec`, `Cmd::Builtin(rm)`,
+a field value, a return value) is *taken as a value*. Nothing runs there: `callers` says
+`takes new::exec as a value`, `path` says `taken as a value at`, and no effects go through
+that step. The exception is an `extern "C" fn`: it is a callback for C code, whose calls are not
+seen, so its effects stay possible ones where it is handed over.
+
+A call of a value that fnreach cannot trace to a closure (`exec(gctx, args)` on what
+`match self { Self::Builtin(exec) => .. }` took out of an enum) links to the functions taken as
+values that it can run:
+
+- when the value comes from a field or variant declared as a function pointer
+  (`Builtin(Exec)` with `type Exec = fn(&mut GlobalContext, &ArgMatches) -> CliResult`), the
+  functions taken as values whose parameters have those types;
+- otherwise, when all the functions taken as values with as many parameters have one
+  signature, those. Callbacks of several types with the same arity (a table of C callbacks)
+  link nothing.
+
+A local or field declared as a closure (`f: &dyn Fn()`, `F: FnMut`, `Arc<F>`) is left to what
+the caller passes, as described under "Closures". The calls linked this way are marked
+`[a call of a function value: one of the 39 functions of this crate kept as values with its
+type]`, and their effects are possible ones. On cargo, `path main cargo_new::mk` goes through
+`Exec::exec` and `cli.rs:494` into `init::exec`; it used to go through `builtin_exec` naming
+it. On just, the 17 calls in `evaluate_builtin_function` reach the built-in functions.
+
 ## Statics and trait impls
 
 A `static` (also in `lazy_static!` and `thread_local!`) is a function of its own: its
@@ -209,7 +235,8 @@ A hole is one of:
 - a method call whose receiver's type is not known (without an index, in dependencies);
 - a call into a crate with no summary (not std, not a binding crate such as `*-sys`, `libc` or
   `windows*`);
-- a call of a function value kept in a field when fnreach found nothing that puts one there;
+- a call of a function value kept in a field when fnreach found nothing that puts one there,
+  and no function of its type taken as a value (see "Function pointers");
 - `Read`/`Write` methods on a reader or writer whose type is not known (it could be a file,
   a socket or a standard stream).
 

@@ -311,6 +311,9 @@ format!("{callee}{} (one of {n} possible targets in this crate)", k.fns.get(&cal
                         if n > 1 { format!("; one of {n} methods of that name") } else { String::new() }
                     ),
                     Hop::Drop => format!("{callee} (if the value is dropped here)"),
+                    Hop::Value => format!("{callee} (a callback handed to C code here, not called: C code may call it later)"),
+                    Hop::Ptr(1) => format!("{callee} (a call of a function value: the only function of this crate kept as a value with its type)"),
+                    Hop::Ptr(n) => format!("{callee} (a call of a function value: one of the {n} functions of this crate kept as values with its type)"),
                     Hop::Impl(n) => format!(
                         "{callee} (an implementation in this crate of a trait from elsewhere: the type the method is called on is not known{})",
                         if n > 1 { format!("; one of {n} implementations") } else { String::new() }

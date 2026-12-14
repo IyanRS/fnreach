@@ -171,6 +171,9 @@ fn hop_note(hop: Hop) -> String {
         Hop::Name(1) => "  [linked by method name only: the receiver's type is not known, and no other method here has that name]".into(),
         Hop::Name(n) => format!("  [linked by method name only: one of {n}; the receiver's type is not known]"),
         Hop::Drop => "  [drop of a returned value]".into(),
+        Hop::Value => VALUE_NOTE.into(),
+        Hop::Ptr(1) => "  [a call of a function value: the only function of this crate kept as a value with its type]".into(),
+        Hop::Ptr(n) => format!("  [a call of a function value: one of the {n} functions of this crate kept as values with its type]"),
         Hop::Impl(n) => format!("  [one of {n} implementations of a trait from elsewhere; the receiver's type is not known]"),
     }
 }
@@ -210,37 +213,17 @@ const WEAK_CAP: usize = 5;
 fn rank(h: Hop) -> u8 {
     match h {
         Hop::Call => 0,
-        Hop::OneOf(_) => 1,
+        Hop::OneOf(_) | Hop::Ptr(_) => 1,
         Hop::Name(_) | Hop::Impl(_) => 2,
-        Hop::Drop => 3,
+        Hop::Drop | Hop::Value => 3,
     }
-}
-
-/// `callee` appears on the caller's line `line` only as a value (`"new" => new::exec,`, a
-/// function passed as an argument), not called there.
-fn as_value(k: &Crate, caller: &str, line: usize, callee: &str) -> bool {
-    let Some(f) = k.fns.get(caller) else { return false };
-    let Ok(text) = std::fs::read_to_string(k.root.join(k.rel(&f.file))) else { return false };
-    let Some(code) = text.lines().nth(line.wrapping_sub(1)) else { return false };
-    let name = callee.rsplit("::").next().unwrap_or(callee);
-    let word = |c: char| c.is_alphanumeric() || c == '_';
-    let mut seen = false;
-    for (i, _) in code.match_indices(name) {
-        let before = code[..i].chars().next_back();
-        let after = &code[i + name.len()..];
-        if before.is_some_and(word) || after.chars().next().is_some_and(word) {
-            continue;
-        }
-        let rest = after.trim_start();
-        if rest.starts_with('(') || rest.starts_with("::<") || rest.starts_with('!') {
-            return false;
-        }
-        seen = true;
-    }
-    seen
 }
 
 const VALUE_NOTE: &str = "  [not a call: the function runs where that value is called]";
+
+fn via_note(hop: Hop) -> &'static str {
+    if hop == Hop::Value { "taken as a value at" } else { "call at" }
+}
 
 fn site(k: &Crate, caller: &str, line: usize) -> String {
     k.fns.get(caller).map(|f| format!("{}:{line}", k.rel(&f.file))).unwrap_or_default()
@@ -535,10 +518,8 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
             // Below the first level, name what is called: "calls it" read as a call of the function
             // asked about, and an agent listed the callers of a caller as its call sites.
             let callee = if d == 1 { "it".to_string() } else { short(id) };
-            let val = all.len() == 1 && as_value(k, c, line, id);
-            let verb = if val { format!("takes {callee} as a value") } else { format!("calls {callee}") };
-            let vn = if val { VALUE_NOTE } else { "" };
-            let mut l = format!("{ind}<- {c}  ({verb} {}){}{vn}", sites(k, c, &all), hop_note(hop));
+            let verb = if hop == Hop::Value { format!("takes {callee} as a value") } else { format!("calls {callee}") };
+            let mut l = format!("{ind}<- {c}  ({verb} {}){}", sites(k, c, &all), hop_note(hop));
             let n_up = rev.get(c).map_or(0, |v| v.iter().filter(|e| !skip.contains(e.0)).count());
             let expand = d + 1 < depth;
             let again = seen.contains(c);
@@ -722,8 +703,7 @@ pub fn path(k: &Crate, from: &str, to: &str) -> Result<String, String> {
             for w in chain.windows(2) {
                 let (prev, _, _) = &w[0];
                 let (cur, line, hop) = &w[1];
-                let v = as_value(k, prev, *line, cur);
-                out.push_str(&format!("  -> {cur}  ({} {}){}{}\n", if v { "taken as a value at" } else { "call at" }, site(k, prev, *line), hop_note(*hop), if v { VALUE_NOTE } else { "" }));
+                out.push_str(&format!("  -> {cur}  ({} {}){}\n", via_note(*hop), site(k, prev, *line), hop_note(*hop)));
             }
             let n = chain.len() - 1;
             out.push_str(&format!("{n} call{} (a shortest chain; there may be others)\n", if n == 1 { "" } else { "s" }));
@@ -792,8 +772,7 @@ pub fn path_ext(k: &Crate, from: &str, to: &str) -> Result<String, String> {
     for w in chain.windows(2) {
         let (prev, _, _) = &w[0];
         let (cur, line, hop) = &w[1];
-        let v = as_value(k, prev, *line, cur);
-                out.push_str(&format!("  -> {cur}  ({} {}){}{}\n", if v { "taken as a value at" } else { "call at" }, site(k, prev, *line), hop_note(*hop), if v { VALUE_NOTE } else { "" }));
+        out.push_str(&format!("  -> {cur}  ({} {}){}\n", via_note(*hop), site(k, prev, *line), hop_note(*hop)));
     }
     let last = &chain[chain.len() - 1].0;
     let (_, p, line, _, c) = k.fns[last].ext_sites.iter().find(|(_, p, _, _, c)| hit(p, c)).unwrap();
@@ -832,7 +811,7 @@ fn bfs(k: &Crate, src: &[String], dst: &BTreeSet<String>, values: bool) -> Optio
         return Some(vec![(s.clone(), 0, Hop::Call)]);
     }
     let starts: BTreeSet<&str> = src.iter().map(String::as_str).collect();
-    for allow_drop in [false, true] {
+    for (allow_drop, allow_value) in [(false, false), (true, false), (true, true)] {
         let mut prev: BTreeMap<State, (State, usize, Hop)> = BTreeMap::new();
         let mut q: VecDeque<State> = src.iter().map(|s| (s.clone(), vec![])).collect();
         while let Some(cur) = q.pop_front() {
@@ -845,7 +824,7 @@ fn bfs(k: &Crate, src: &[String], dst: &BTreeSet<String>, values: bool) -> Optio
                 }
                 for t in targets {
                     let hop = hops.get(&(t.as_str(), *line)).copied().unwrap_or(Hop::Call);
-                    if (hop == Hop::Drop && !allow_drop) || starts.contains(t.as_str()) {
+                    if (hop == Hop::Drop && !allow_drop) || (hop == Hop::Value && !allow_value) || starts.contains(t.as_str()) {
                         continue;
                     }
                     let next: State = (t.clone(), if values { passed_on(k, &cur, t, args) } else { vec![] });

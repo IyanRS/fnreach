@@ -813,6 +813,7 @@ enum How {
     Exact,
     Name,
     Impl,
+    Value,
 }
 
 /// Per function: the closures each call of a stored closure may run, line, column.
@@ -1102,6 +1103,8 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                             Hop::Name(t.len())
                         } else if how == How::Impl {
                             Hop::Impl(t.len())
+                        } else if how == How::Value && t.iter().all(|t| !k.fns[t].sig_norm.starts_with("static ")) {
+                            Hop::Value
                         } else if t.len() > 1 {
                             Hop::OneOf(t.len())
                         } else {
@@ -1183,6 +1186,8 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                 let rules = if covered.is_some() { &exact_rules } else { &name_rules };
                 for (segs, line, col) in &f.refs {
                     let name = segs.last().map(String::as_str).unwrap_or("");
+                    // A function kept as a value here, not run: see `Hop::Value`.
+                    let exact = if f.value_refs.contains(&(*line, *col)) { How::Value } else { How::Exact };
                     if let Some(sym) = covered.and_then(|(x, file)| x.ix.at(file, *line, *col, name)) {
                         let (x, _) = covered.unwrap();
                         if x.ix.is_local(sym) {
@@ -1190,7 +1195,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                         }
                         let targets = x.targets(k, sym);
                         if !targets.is_empty() {
-                            site(targets, *line, *col, &mut srcs, How::Exact);
+                            site(targets, *line, *col, &mut srcs, exact);
                             continue;
                         }
                         let (impls, how) = trait_impl_targets(k, &impls_of, x.ix, sym, None);
@@ -1257,7 +1262,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                     let builder = p.starts_with("std::fs::OpenOptions") || p == "std::fs::File::options" || p == "std::process::Command::new";
                     let rules = if guess.on && builder { &exact_rules } else { rules };
                     if !targets.is_empty() {
-                        site(targets, *line, *col, &mut srcs, How::Exact);
+                        site(targets, *line, *col, &mut srcs, exact);
                     } else if let Some(fx) = external(&p, rules, *line, &mut effects, false) {
                         srcs.push((guard(*line, *col), Src::Fx(fx)));
                     } else if let Some(h) = missing(&p, ext, *line) {
@@ -1701,7 +1706,109 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         .map(|id| (id.clone(), k.fns[id].field_calls.iter().map(|(st, fld, line)| (named(&k.fns[id], st), fld.clone(), *line)).collect()))
         .collect();
     let self_tys: BTreeMap<String, Option<String>> = ids.iter().map(|id| (id.clone(), self_of(&k.fns[id]))).collect();
+    // The functions this crate keeps as values (`"new" => new::exec`), by how many arguments a
+    // call of one passes (the receiver counted): what a call of a function value fnreach could
+    // not trace may run.
+    // By argument count, then by signature (the types, not the names): the functions of
+    // this crate kept as values.
+    let mut kept: BTreeMap<usize, BTreeMap<String, BTreeSet<String>>> = BTreeMap::new();
+    let mut kept_by_params: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for l in &links {
+        for (targets, _, hop, _) in &l.0 {
+            if *hop == Hop::Value {
+                for t in targets {
+                    let g = &k.fns[t];
+                    // Not an `extern "C" fn`: one kept as a value is a callback for C code.
+                    if let Some(n) = g.n_params.filter(|_| !for_c(g)) {
+                        let (params, ret) = sig_shape(&g.sig_norm);
+                        kept_by_params.entry(params.clone()).or_default().insert(t.clone());
+                        kept.entry(n + g.is_method as usize).or_default().entry(format!("{params} {ret}")).or_default().insert(t.clone());
+                    }
+                }
+            }
+        }
+    }
+    // A call is linked only when they all have one signature: kept functions of different
+    // types (a table of callbacks) are not what one call runs.
+    let kept: BTreeMap<usize, BTreeSet<String>> = kept.into_iter().filter(|(_, by)| by.len() == 1).map(|(n, by)| (n, by.into_values().next().unwrap())).collect();
+    // By function and line: the kept functions a call of a value there can run, and the
+    // condition the call is under.
+    let mut ptr_at: BTreeMap<String, BTreeMap<usize, (Vec<String>, Guard)>> = BTreeMap::new();
+    for id in &ids {
+        let f = &k.fns[id];
+        for (line, n) in &f.ptr_calls {
+            let e = ptr_at.entry(id.clone()).or_default().entry(*line).or_insert_with(|| {
+                (vec![], f.guards.range((*line, 0)..(*line + 1, 0)).next().map(|(_, g)| g.clone()).unwrap_or_default())
+            });
+            for t in kept.get(n).into_iter().flatten() {
+                if t != id && !e.0.contains(t) {
+                    e.0.push(t.clone());
+                }
+            }
+        }
+    }
+    // Fields declared to hold a closure (`Box<dyn Fn()>`, a type parameter `F: Fn`): a call
+    // through one may run any closure, not only a function kept as a value.
+    fn fn_trait(t: &DTy) -> bool {
+        match t {
+            DTy::Dyn { segs, .. } => segs.last().is_some_and(|l| l.starts_with("Fn")),
+            DTy::Path { args, .. } => args.iter().flatten().any(fn_trait),
+        }
+    }
+    let closure_fields: BTreeSet<(String, String)> = k
+        .modules
+        .values()
+        .flat_map(|m| m.fields.iter().filter(|(_, t)| fn_trait(t)).map(|(sf, _)| sf.clone()).chain(m.param_fields.iter().cloned()))
+        .collect();
+    let closure_field = |st: Option<&str>, fld: &str| closure_fields.iter().any(|(s, f)| f == fld && st.is_none_or(|st| st == s));
+    // The types a field declared as a function pointer takes (through a `type` alias too),
+    // when every struct with a field of that name that says agrees.
+    let fn_aliases: BTreeMap<&str, &str> = k.modules.values().flat_map(|m| m.fn_aliases.iter().map(|(a, s)| (a.as_str(), s.as_str()))).collect();
+    let fn_field = |st: Option<&str>, fld: &str| -> Option<String> {
+        let mut found: BTreeSet<&str> = BTreeSet::new();
+        for m in k.modules.values() {
+            for ((s, f), shape) in &m.fn_tys {
+                if f == fld && st.is_none_or(|st| st == s) {
+                    match shape.strip_prefix('=') {
+                        Some(a) => found.extend(fn_aliases.get(a)),
+                        None => {
+                            found.insert(shape);
+                        }
+                    }
+                }
+            }
+        }
+        (found.len() == 1).then(|| found.into_iter().next().unwrap().to_string())
+    };
+    // The kept functions a call through such a field can run.
+    let declared = |field: Option<(Option<&str>, &str)>, id: &str| -> Option<Vec<String>> {
+        let (st, fld) = field?;
+        let shape = fn_field(st, fld)?;
+        let t: Vec<String> = kept_by_params.get(&shape)?.iter().filter(|t| *t != id).cloned().collect();
+        (!t.is_empty()).then_some(t)
+    };
     for (id, (mut s, effects, ud, mut sr, _, holes, ext_unknown)) in ids.iter().zip(links) {
+        // A call of a function value: to the kept functions it can be, else a hole. Not
+        // through a field declared to hold a closure.
+        let ptrs = ptr_at.remove(id).unwrap_or_default();
+        let ptr_site = |line: usize, field: Option<(Option<&str>, &str)>, s: &mut Vec<Site>, sr: &mut Vec<(Guard, Src)>| -> bool {
+            // A field declared as a function pointer: the kept functions of that type.
+            if let Some(t) = declared(field, id) {
+                let g = k.fns[id].guards.range((line, 0)..(line + 1, 0)).next().map(|(_, g)| g.clone()).unwrap_or_default();
+                sr.push((g, Src::Site(s.len())));
+                s.push((t.clone(), line, Hop::Ptr(t.len()), None));
+                return true;
+            }
+            if field.is_some_and(|(st, f)| closure_field(st, f)) {
+                return false;
+            }
+            let Some((t, g)) = ptrs.get(&line).filter(|(t, _)| !t.is_empty()) else { return false };
+            let t = t.clone();
+            sr.push((g.clone(), Src::Site(s.len())));
+            let n = t.len();
+            s.push((t, line, Hop::Ptr(n), None));
+            true
+        };
         unknown.insert(id.clone(), ext_unknown);
         // The calls of a value from a field that only parameters are put in: position ->
         // the field and the functions that take the value.
@@ -1746,6 +1853,9 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         // where it is written.)
         let mut holes = holes;
         for (line, fld) in also_made {
+            if ptr_site(line, Some((None, &fld)), &mut s, &mut sr) {
+                continue;
+            }
             holes.push(Hole {
                 line,
                 what: format!("a call of a function value kept in the field `{fld}`: besides the closures fnreach followed, the field gets a value it could not trace (what another call returned)"),
@@ -1757,7 +1867,9 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         let mut given_calls = vec![];
         for (st, fld, line) in &field_calls[id] {
             match handed_in(st.as_deref(), fld) {
+                _ if declared(Some((st.as_deref(), fld)), id).is_some() && ptr_site(*line, Some((st.as_deref(), fld)), &mut s, &mut sr) => {}
                 Some(by) => given_calls.push((*line, fld.clone(), by)),
+                None if ptr_site(*line, Some((st.as_deref(), fld)), &mut s, &mut sr) => {}
                 None => holes.push(Hole {
                     line: *line,
                     what: format!("a call of a function value taken out of the field `{fld}` (a closure or function pointer) that fnreach could not trace"),
@@ -1768,6 +1880,9 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
             }
         }
         for (n, line) in &k.fns[id].value_calls {
+            if ptr_site(*line, None, &mut s, &mut sr) {
+                continue;
+            }
             holes.push(Hole {
                 line: *line,
                 what: format!("a call of `{n}`, a function value (a closure or function pointer) that another call returned: fnreach could not trace it"),
@@ -1778,8 +1893,24 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         }
         for (t, line, col) in &k.fns[id].fn_calls {
             if !traced.contains(&(*line, *col)) && field_root(t).is_some() {
+                // The struct or enum the field is in, when syntax says: `self.f`, or a value
+                // of a declared type (`match function { Function::Binary(f) => f(..) }`).
+                let fld = field_root(t).map(|(base, n)| {
+                    let st = match base {
+                        RTy::SelfTy => self_tys[id].as_deref(),
+                        RTy::Decl(DTy::Path { segs, .. }) => segs.last().map(String::as_str),
+                        _ => None,
+                    };
+                    (st, n)
+                });
+                if declared(fld, id).is_some() && ptr_site(*line, fld, &mut s, &mut sr) {
+                    continue;
+                }
                 if let Some((fld, by)) = given_at.get(&(*line, *col)) {
                     given_calls.push((*line, fld.clone(), by.clone()));
+                    continue;
+                }
+                if ptr_site(*line, fld, &mut s, &mut sr) {
                     continue;
                 }
                 holes.push(Hole {
@@ -1883,9 +2014,9 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
             for (targets, line, hop, consts) in &sites[id] {
                 let has = |t: &String, e: &String| sure[t].contains(e) && allowed(k, &sites, &srcs, t, consts, e);
                 let add: Vec<(String, String)> = match hop {
-                    Hop::Drop | Hop::Name(_) | Hop::Impl(_) => continue,
-                    Hop::Call | Hop::OneOf(_) if targets.iter().any(|t| later.contains(&(id.clone(), *line, t.clone()))) => continue,
-                    Hop::Call | Hop::OneOf(_) => sure[&targets[0]]
+                    Hop::Drop | Hop::Name(_) | Hop::Impl(_) | Hop::Value => continue,
+                    Hop::Call | Hop::OneOf(_) | Hop::Ptr(_) if targets.iter().any(|t| later.contains(&(id.clone(), *line, t.clone()))) => continue,
+                    Hop::Call | Hop::OneOf(_) | Hop::Ptr(_) => sure[&targets[0]]
                         .iter()
                         .filter(|e| targets.iter().all(|t| has(t, e)))
                         .map(|e| (e.clone(), targets[0].clone()))
@@ -1911,6 +2042,11 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         let mut changed = false;
         for id in &ids {
             for (targets, line, hop, consts) in &sites[id] {
+                // A function kept as a value does what it does where that value is called. But
+                // an `extern "C" fn` is handed to C code, whose calls are not seen: possible here.
+                if *hop == Hop::Value && !targets.iter().any(|t| for_c(&k.fns[t])) {
+                    continue;
+                }
                 for t in targets {
                     let ce: Vec<String> =
                         k.fns[t].effects.keys().filter(|e| allowed(k, &sites, &srcs, t, consts, e)).cloned().collect();
@@ -1983,6 +2119,9 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
             for id in &ids {
                 let cl = &cond_lines[id.as_str()];
                 for (targets, line, hop, consts) in &sites[id] {
+                    if *hop == Hop::Value && !targets.iter().any(|t| for_c(&k.fns[t])) {
+                        continue;
+                    }
                     for t in targets {
                         for e in k.fns[t].effects.keys() {
                             if !k.fns[id].effects.contains_key(e) {
@@ -1994,7 +2133,7 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
                             }
                             // A closure made here that runs only if what it is passed to calls it.
                             let later = later.contains(&(id.clone(), *line, t.clone()));
-                            let certain = matches!(hop, Hop::Call | Hop::OneOf(_))
+                            let certain = matches!(hop, Hop::Call | Hop::OneOf(_) | Hop::Ptr(_))
                                 && !later
                                 && !ts.0
                                 && targets.iter().all(|x| sure[x].contains(e));
@@ -2163,6 +2302,9 @@ pub fn analyze(k: &mut Crate, extra_rules: &BTreeMap<String, String>, scip: Opti
         let mut changed = false;
         for id in &ids {
             for (targets, line, hop, _) in &sites[id] {
+                if *hop == Hop::Value && !targets.iter().any(|t| for_c(&k.fns[t])) {
+                    continue;
+                }
                 for t in targets {
                     let new: Vec<String> = unknown[t].keys().filter(|e| !unknown[id].contains_key(*e)).cloned().collect();
                     for e in new {
@@ -4151,6 +4293,60 @@ fn match_rule(rules: &[(String, String)], path: &str) -> Option<String> {
         .map(|(_, e)| e.clone())
 }
 
+/// An `extern "C" fn`: kept as a value, it is a callback for C code.
+pub fn for_c(f: &Func) -> bool {
+    f.sig_norm.contains("extern ")
+}
+
+/// The types a function takes and returns, from its signature as tokens
+/// (`pub fn exec (gctx : & mut GlobalContext , args : & ArgMatches) -> CliResult`):
+/// `& mut GlobalContext , & ArgMatches -> CliResult`.
+fn sig_shape(sig: &str) -> (String, String) {
+    let Some(start) = sig.find(" fn ").map(|i| i + 4).or_else(|| sig.starts_with("fn ").then_some(3)) else { return (sig.to_string(), String::new()) };
+    let rest = &sig[start..];
+    let (mut depth, mut open) = (0i32, None);
+    for (i, c) in rest.char_indices() {
+        match c {
+            '<' => depth += 1,
+            '>' if !rest[..i].ends_with('-') => depth -= 1,
+            '(' if depth == 0 => {
+                open = Some(i);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let Some(open) = open else { return (sig.to_string(), String::new()) };
+    let (mut d, mut close, mut parts, mut from) = (0i32, rest.len(), vec![], open + 1);
+    for (i, c) in rest[open..].char_indices().map(|(i, c)| (i + open, c)) {
+        match c {
+            '(' | '[' | '<' => d += 1,
+            '>' if rest[..i].ends_with('-') => {}
+            ')' | ']' | '>' => {
+                d -= 1;
+                if d == 0 {
+                    close = i;
+                    parts.push(&rest[from..i]);
+                    break;
+                }
+            }
+            ',' if d == 1 => {
+                parts.push(&rest[from..i]);
+                from = i + 1;
+            }
+            _ => {}
+        }
+    }
+    let tys: Vec<String> = parts
+        .iter()
+        .map(|p| p.trim())
+        .filter(|p| !p.is_empty())
+        .map(|p| if p.ends_with("self") { "self".to_string() } else { crate::parse::ty_norm(p.split_once(" : ").map_or(p, |(_, t)| t.trim())) })
+        .collect();
+    let ret = rest.get(close + 1..).unwrap_or("").split(" where ").next().unwrap_or("").trim();
+    (tys.join(" , "), crate::parse::ty_norm(ret))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4727,6 +4923,46 @@ pub fn pure() -> u8 { 1 }
         assert!(ans("fire_twice", "net").contains("src/lib.rs:11"), "{}", ans("fire_twice", "net"));
         assert!(ans("pure", "net").contains("no `net`"));
         assert!(ans("drop_it", "net").contains("no `net`"));
+    }
+
+    #[test]
+    fn calls_through_function_pointers() {
+        let dir = std::env::temp_dir().join(format!("fnreach-test-fnptr-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            r#"pub type Exec = fn(&str) -> u8;
+pub enum Cmd { Builtin(Exec), Other }
+fn rm(p: &str) -> u8 { std::fs::remove_file(p).ok(); 0 }
+fn var(p: &str) -> u8 { std::env::var(p).ok(); 0 }
+pub fn infer(name: &str) -> Cmd { match name { "rm" => Cmd::Builtin(rm), "var" => Cmd::Builtin(var), _ => Cmd::Other } }
+pub fn exec(c: Cmd, a: &str) -> u8 { match c { Cmd::Builtin(f) => f(a), Cmd::Other => 0 } }
+pub fn run(name: &str) -> u8 { exec(infer(name), name) }
+fn version() -> Option<u8> { std::env::var("V").ok().map(|_| 1) }
+pub fn shadow() -> u8 { let Some(version) = version() else { return 0 }; version }
+pub fn given(f: &dyn Fn(&str) -> u8) -> u8 { f("x") }
+"#,
+        )
+        .unwrap();
+        let mut k = crate::parse::load_crate(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        analyze(&mut k, &BTreeMap::new(), None, &Default::default());
+        let f = |id: &str| &k.fns[&format!("crate::{id}")];
+        // Taking a function as a value runs nothing.
+        assert!(f("infer").effects.is_empty(), "{:?}", f("infer").effects);
+        assert!(f("infer").calls.iter().any(|(t, _, h)| t == "crate::rm" && *h == Hop::Value));
+        // The call of the value from a variant declared `fn(&str) -> u8` (through the alias)
+        // can run the functions of that type kept as values: possibly.
+        assert!(f("exec").calls.iter().any(|(t, _, h)| t == "crate::rm" && *h == Hop::Ptr(2)), "{:?}", f("exec").calls);
+        for id in ["exec", "run"] {
+            assert!(f(id).effects.contains_key("fs.write") && f(id).unsure.contains("fs.write"), "{id}: {:?}", f(id).effects);
+            assert!(f(id).effects.contains_key("env"));
+        }
+        // `let Some(version) = version()` calls the function `version`.
+        assert!(f("shadow").effects.contains_key("env") && !f("shadow").unsure.contains("env"));
+        // A closure the caller passes is not one of the functions kept as values.
+        assert!(f("given").calls.iter().all(|(_, _, h)| !matches!(h, Hop::Ptr(_))));
     }
 
     #[test]

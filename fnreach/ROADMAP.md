@@ -69,7 +69,11 @@ have ideas worth taking.
    Found on the way: a `.unwrap()` after a call that made `panic` only possible left it only
    possible; it is certain now (10 functions on cargo, 15 with the index). Left to do: closures
    forwarded through a parameter before they are stored (`fn spawn(f: F) -> Job {
-   Job::new(Work::new(f)) }`), and function pointers.
+   Job::new(Work::new(f)) }`). *Function pointers, 2026-12-14*: a call of a function value
+   links to the crate's functions taken as values of its type (the declared `fn(..)` type of
+   the field or variant, else one signature for that arity), and taking a function as a value
+   is no longer a call (how-it-works, "Function pointers"). cargo's `Exec::exec` reaches the 39
+   subcommands, and just's evaluator its built-in functions.
 
 7. **Fine-tune a small model to use fnreach** (idea, 2026-12-10; not planned soon). Models are
    trained on grep and read, and on fnreach only through a prompt; telling the 9B when to trust

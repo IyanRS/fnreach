@@ -40,6 +40,16 @@ pub enum Hop {
     Name(usize),
     /// A `Drop` impl of a value this function gets from a call and may drop.
     Drop,
+    /// A call of a function value fnreach could not trace (`exec(gctx, args)` on what a
+    /// `match` took out of an enum): linked to the `n` functions of this crate kept as values
+    /// (`Value` edges) of its type: the type of the field it comes from, when that is a
+    /// declared `fn(..)`; else, when all of them that take as many arguments have one
+    /// signature, those. Possible targets, as `OneOf`.
+    Ptr(usize),
+    /// A function of this crate taken as a value and kept (`"new" => new::exec`, returned,
+    /// put in a field): nothing runs here; it runs where that value is called, which links
+    /// it as a `Ptr` target. For `callers` and `path` only: no effects go through it.
+    Value,
     /// A call of a method of a trait from another crate (`Hash::hash`, `Write::write_all`) on
     /// a value whose type is not pinned down: linked to the `n` implementations of that trait
     /// in this crate. The value may be of a type from elsewhere, so never certain.
@@ -196,6 +206,12 @@ pub struct Module {
     /// `type T<A, B> = U;` here: T -> its type parameters and U (with the parameters as
     /// one-segment paths).
     pub aliases: BTreeMap<String, (Vec<String>, DTy)>,
+    /// Fields declared as a function pointer (`exec: fn(&mut Ctx, &Args) -> R`, maybe in an
+    /// `Option`), and the variants' (`Binary.0`): (struct or enum, field) -> the types it takes
+    /// (`parse::fn_ty_shape`), or `=Name` for a type that may be an alias of one.
+    pub fn_tys: BTreeMap<(String, String), String>,
+    /// `type Exec = fn(..) -> R;` here: the name -> the types it takes.
+    pub fn_aliases: BTreeMap<String, String>,
     /// The other paths a name is imported as, each under its `cfg` (`#[cfg(unix)] use unix as
     /// sys; #[cfg(windows)] use windows as sys;`): `uses` has the last one written.
     pub uses_alt: BTreeMap<String, Vec<Segs>>,
@@ -320,6 +336,13 @@ pub struct Func {
     /// Calls of a local value that is neither a parameter nor a closure written here
     /// (`Some(write) => write(data)`): its name and the line.
     pub value_calls: Vec<(String, usize)>,
+    /// Paths (line, column of the last segment, as in `refs`) that name something as a value
+    /// kept here (returned, in a `match` arm, put in a field or a variant), not called and
+    /// not passed to a call.
+    pub value_refs: BTreeSet<(usize, usize)>,
+    /// Calls of a value rather than of a named function (`exec(gctx, args)`, `(self.f)(x)`):
+    /// the line of the called expression and how many arguments it passes.
+    pub ptr_calls: Vec<(usize, usize)>,
     /// Calls of a function value taken out of a field by a pattern or a copy
     /// (`if let Some(Filter(f)) = &self.filter { f(x) }`): the struct (`Self`, or `*` when
     /// not known), the field, the line.

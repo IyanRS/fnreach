@@ -486,7 +486,7 @@ fn entries(k: &Crate, id: &str, e: &str, chains: bool) -> Vec<Entry> {
     let mut seen: BTreeSet<(String, usize)> = BTreeSet::new();
     for (t, line, hop) in &f.calls {
         let Some(g) = k.fns.get(t) else { continue };
-        if !g.effects.contains_key(e) || !seen.insert((t.clone(), *line)) {
+        if (*hop == Hop::Value && !crate::analyze::for_c(g)) || !g.effects.contains_key(e) || !seen.insert((t.clone(), *line)) {
             continue;
         }
         let note = call_note(k, id, *line, t);
@@ -496,6 +496,8 @@ fn entries(k: &Crate, id: &str, e: &str, chains: bool) -> Vec<Entry> {
             Hop::Name(_) => " (linked by name only)",
             Hop::Impl(_) => " (an implementation of a trait from elsewhere)",
             Hop::Drop => " (if the value is dropped)",
+            Hop::Value => " (a callback handed to C code, which may call it later)",
+            Hop::Ptr(_) => " (a call of a function value: one of the functions of this crate kept as values with its type)",
         };
         let sure = *hop == Hop::Call && !g.unsure.contains(e) && !note.contains("(a closure");
         let hops = if chains { witness_hops(k, t, e) } else { vec![] };
@@ -920,6 +922,7 @@ fn show_effect(k: &Crate, id: &str, e: &str, full: bool) -> Result<String, Strin
                 || h.contains("possible targets: `#[cfg]")
                 || h.contains("(if the value is dropped")
                 || h.contains("(linked by name only")
+                || h.contains("(a call of a function value:")
                 || h.contains("(possible only)")
                 || h.contains("of a trait from elsewhere")
         })

@@ -235,6 +235,8 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
         derefs: BTreeMap::new(),
         param_fields: BTreeSet::new(),
         aliases: BTreeMap::new(),
+        fn_tys: BTreeMap::new(),
+        fn_aliases: BTreeMap::new(),
         uses_alt: BTreeMap::new(),
         trait_fns: BTreeMap::new(),
         trait_private: BTreeSet::new(),
@@ -385,6 +387,11 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
             }
             syn::Item::Type(s) => {
                 m.types.push(ty_item("type", &s.ident, &s.vis));
+                if let syn::Type::BareFn(_) = &*s.ty {
+                    if let Some(shape) = fn_ty_shape(&s.ty) {
+                        m.fn_aliases.insert(s.ident.to_string(), shape);
+                    }
+                }
                 if let Some(d) = dty(&s.ty, &Generics::new()) {
                     // A parameter with a default is `E=Error` (`type Result<T, E = Error>`).
                     let params = s
@@ -758,6 +765,7 @@ impl Func {
     /// A function with what `body` does, and nothing else known yet. Its closures are linked
     /// by `add_closures`: `closures` holds their indices until then.
     fn from_body(b: Body) -> Func {
+        let value_refs = b.refs.iter().map(|(_, l, c)| (*l, *c)).filter(|p| !b.callee_pos.contains(p) && !b.arg_pos.contains(p)).collect();
         Func {
             id: String::new(),
             module: String::new(),
@@ -801,6 +809,8 @@ impl Func {
             const_args: b.const_args,
             fn_calls: b.fn_calls,
             struct_fns: b.struct_fns,
+            value_refs,
+            ptr_calls: b.ptr_calls,
             value_calls: b.value_calls,
             argc: b.argc,
             field_calls: b.field_calls,
@@ -1177,6 +1187,19 @@ fn ident_of(p: &syn::Pat) -> Option<String> {
 }
 
 /// What one body (a function's, or a closure's) does, as `Func` keeps it.
+/// A path argument (`f`, `&f`, `Self::f`): the position of its last segment, as in `refs`.
+fn path_pos(a: &syn::Expr) -> Option<(usize, usize)> {
+    match a {
+        syn::Expr::Reference(r) => path_pos(&r.expr),
+        syn::Expr::Paren(p) => path_pos(&p.expr),
+        syn::Expr::Path(p) => p.path.segments.last().map(|s| {
+            let at = s.ident.span().start();
+            (at.line, at.column)
+        }),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 struct Body {
     recv_rtys: BTreeMap<(usize, usize), RTy>,
@@ -1200,6 +1223,11 @@ struct Body {
     fn_calls: Vec<(RTy, usize, usize)>,
     struct_fns: Vec<(Segs, Segs)>,
     value_calls: Vec<(String, usize)>,
+    /// Positions of paths that are the called function of a call, and of paths passed as an
+    /// argument to a call that runs them (`map(f)`, not `Some(f)`): the other paths are values.
+    callee_pos: BTreeSet<(usize, usize)>,
+    arg_pos: BTreeSet<(usize, usize)>,
+    ptr_calls: Vec<(usize, usize)>,
     field_calls: Vec<(String, String, usize)>,
     field_stores: Vec<(String, String, u8)>,
     param_stores: Vec<(String, String, String)>,
@@ -1299,6 +1327,22 @@ fn closure_at(c: &syn::ExprClosure) -> (usize, usize) {
     (at.line, at.column)
 }
 
+/// A type that says it may hold a closure: `dyn Fn(..)`, `impl FnMut(..)`, a type parameter
+/// bounded by one, or something that holds one (`Option<&dyn Fn()>`).
+fn holds_closure(t: &RTy) -> bool {
+    fn d(t: &DTy) -> bool {
+        match t {
+            DTy::Dyn { segs, .. } => segs.last().is_some_and(|l| l.starts_with("Fn")),
+            DTy::Path { args, .. } => args.iter().flatten().any(d),
+        }
+    }
+    match t {
+        RTy::Decl(t) => d(t),
+        RTy::Unwrap(t) | RTy::Elem(t) | RTy::Part(t, _) | RTy::Wrap(_, t) => holds_closure(t),
+        _ => false,
+    }
+}
+
 impl BodyVisitor {
     /// Visit closure `c` as a body of its own; `bind` binds its parameters first.
     fn closure(&mut self, c: &syn::ExprClosure, bind: impl FnOnce(&mut Self)) {
@@ -1308,6 +1352,13 @@ impl BodyVisitor {
         let outer_cond = std::mem::take(&mut self.cond);
         for p in &c.inputs {
             self.visit_pat(p);
+            // `|f: Option<&dyn Fn()>|`: the type written for it.
+            if let syn::Pat::Type(pt) = p {
+                if let syn::Pat::Ident(pi) = &*pt.pat {
+                    let t = dty(&pt.ty, &self.generics).map(RTy::Decl);
+                    self.env.insert(pi.ident.to_string(), t);
+                }
+            }
             if let Some(n) = ident_of(p) {
                 self.given.insert(n);
             }
@@ -2055,7 +2106,15 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         // `let Some(x) = opt else { .. }`: `x` is what `opt` holds.
         if let (Some(n), Some(init)) = (unwrapped_ident(&l.pat), &l.init) {
             let held = self.rty(&init.expr).map(|t| RTy::Unwrap(Box::new(t)));
-            visit::visit_local(self, l);
+            // The right side first: `let Some(v) = v() else ..` calls the function `v`.
+            for a in &l.attrs {
+                self.visit_attribute(a);
+            }
+            self.visit_expr(&init.expr);
+            if let Some((_, d)) = &init.diverge {
+                self.visit_expr(d);
+            }
+            self.visit_pat(&l.pat);
             self.env.insert(n, held);
             self.guard.extend(after);
             return;
@@ -2162,6 +2221,29 @@ impl<'ast> Visit<'ast> for BodyVisitor {
             syn::Expr::Path(p) => p.path.segments.last().map(|s| s.ident.span().start()),
             _ => None,
         };
+        // What is a value and what is called: see `Func::value_refs`. A path passed to a call
+        // that makes a value of it (`Some(f)`, `Box::new(f)`, `Exec::Builtin(f)`) is kept, not run.
+        let local_callee = matches!(&*e.func, syn::Expr::Path(p) if p.path.get_ident().is_some_and(|i| self.env.contains_key(&i.to_string())));
+        match named {
+            Some(at) if !local_callee => {
+                self.body.callee_pos.insert((at.line, at.column));
+            }
+            // Not a local declared as a closure (`f: &dyn Fn()`, `F: FnMut`): a function kept as
+            // a value is not what it runs.
+            _ if matches!(&*e.func, syn::Expr::Path(p) if p.path.get_ident().is_some_and(|i| self.env.get(&i.to_string()).is_some_and(|t| t.as_ref().is_some_and(holds_closure)))) => {}
+            _ => self.body.ptr_calls.push((e.func.span().start().line, e.args.len())),
+        }
+        let keeps = matches!(&*e.func, syn::Expr::Path(p) if p.path.segments.last().is_some_and(|s| {
+            let n = s.ident.to_string();
+            n == "new" || n == "from" || n == "pin" || n.starts_with(|ch: char| ch.is_ascii_uppercase())
+        }));
+        if !keeps {
+            for a in &e.args {
+                if let Some(at) = path_pos(a) {
+                    self.body.arg_pos.insert(at);
+                }
+            }
+        }
         if let (Some(at), Some(a), syn::Expr::Path(p)) = (named, e.args.first(), &*e.func) {
             let name = p.path.segments.iter().map(|s| s.ident.to_string()).collect::<Vec<_>>().join("::");
             self.body.args.push((name, at.line, cond_text(a)));
@@ -2272,6 +2354,11 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         let at = e.method.span().start();
         self.note_ret((at.line, at.column), &syn::Expr::MethodCall(e.clone()));
         self.body.argc.insert((at.line, at.column), e.args.len());
+        for a in &e.args {
+            if let Some(p) = path_pos(a) {
+                self.body.arg_pos.insert(p);
+            }
+        }
         // `self.hooks.push(hook)`: into the field.
         if matches!(
             e.method.to_string().as_str(),
@@ -2867,7 +2954,7 @@ fn dotted(e: &syn::Expr) -> Option<String> {
     }
 }
 
-/// `t` is one of the type parameters in `g`, maybe behind `&`, `&mut` or `Box`.
+/// `t` is one of the type parameters in `g`, maybe behind `&`, `&mut`, `Box`, `Arc` or `Rc`.
 fn param_type(t: &syn::Type, g: &Generics) -> bool {
     match t {
         syn::Type::Reference(r) => param_type(&r.elem, g),
@@ -2877,13 +2964,44 @@ fn param_type(t: &syn::Type, g: &Generics) -> bool {
                 return g.contains_key(&i.to_string());
             }
             let Some(last) = p.path.segments.last() else { return false };
-            if last.ident != "Box" {
+            if !["Box", "Arc", "Rc"].contains(&last.ident.to_string().as_str()) {
                 return false;
             }
             let syn::PathArguments::AngleBracketed(a) = &last.arguments else { return false };
             matches!(a.args.first(), Some(syn::GenericArgument::Type(t)) if param_type(t, g))
         }
         _ => false,
+    }
+}
+
+/// A type as tokens, without lifetimes: `& 'a str` and `& str` are one type here.
+pub fn ty_norm(t: &str) -> String {
+    let s = t.split_whitespace().filter(|w| !w.starts_with('\'')).collect::<Vec<_>>().join(" ");
+    s.replace("< , ", "< ").replace(" , >", " >").replace(" < >", "")
+}
+
+/// For a function pointer type (`fn(Context, &str) -> R`, in an `Option`, a `Box` or behind
+/// `&`): the types it takes, as `ty_norm` writes them, joined by ` , `. For a plain named
+/// type, `=Name`: it may be an alias of one.
+fn fn_ty_shape(t: &syn::Type) -> Option<String> {
+    match t {
+        syn::Type::BareFn(b) => Some(b.inputs.iter().map(|a| ty_norm(&a.ty.to_token_stream().to_string())).collect::<Vec<_>>().join(" , ")),
+        syn::Type::Reference(r) => fn_ty_shape(&r.elem),
+        syn::Type::Paren(p) => fn_ty_shape(&p.elem),
+        syn::Type::Path(p) if p.qself.is_none() => {
+            let last = p.path.segments.last()?;
+            match &last.arguments {
+                syn::PathArguments::None => last.ident.to_string().starts_with(|c: char| c.is_ascii_uppercase()).then(|| format!("={}", last.ident)),
+                syn::PathArguments::AngleBracketed(a) if ["Option", "Box", "Arc", "Rc"].contains(&last.ident.to_string().as_str()) => {
+                    a.args.iter().find_map(|x| match x {
+                        syn::GenericArgument::Type(t) => fn_ty_shape(t),
+                        _ => None,
+                    })
+                }
+                _ => None,
+            }
+        }
+        _ => None,
     }
 }
 
@@ -2896,6 +3014,9 @@ fn add_struct(s: &syn::ItemStruct, m: &mut Module) {
         let name = fl.ident.as_ref().map_or(i.to_string(), |n| n.to_string());
         if param_type(&fl.ty, &g) {
             m.param_fields.insert((s.ident.to_string(), name.clone()));
+        }
+        if let Some(f) = fn_ty_shape(&fl.ty) {
+            m.fn_tys.insert((s.ident.to_string(), name.clone()), f);
         }
         if let Some(t) = dty(&fl.ty, &g) {
             m.fields.insert((s.ident.to_string(), name), t);
@@ -2913,6 +3034,9 @@ fn add_enum(e: &syn::ItemEnum, m: &mut Module) {
     for v in &e.variants {
         for (i, fl) in v.fields.iter().enumerate() {
             let name = fl.ident.as_ref().map_or(format!("{}.{i}", v.ident), |n| n.to_string());
+            if let Some(f) = fn_ty_shape(&fl.ty) {
+                m.fn_tys.entry((e.ident.to_string(), name.clone())).or_insert(f);
+            }
             if let Some(t) = dty(&fl.ty, &g) {
                 m.fields.entry((e.ident.to_string(), name)).or_insert(t);
             }
