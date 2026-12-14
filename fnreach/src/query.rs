@@ -1059,6 +1059,60 @@ pub fn check(name: &str, sh: &mut Shell) -> Result<(), String> {
         }
     }
 
+    /// `log`/`tracing` macros, stubs, `.error("..")` on any receiver (not a setter's `.error(e)`),
+    /// and the calls of this crate that error themselves.
+    #[test]
+    fn show_lists_logged_errors_and_erring_callees() {
+        let dir = std::env::temp_dir().join(format!("fnreach-test-exits2-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n").unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            r#"
+pub struct Diag;
+impl Diag { pub fn error(&mut self, m: &str) {} }
+pub struct B;
+impl B { pub fn error(self, e: u8) -> B { self } }
+fn parse(s: &str) -> Result<u8, String> {
+    if s.is_empty() {
+        return Err("empty".into());
+    }
+    Ok(1)
+}
+pub fn run(s: &str, d: &mut Diag, b: B) -> Result<(), String> {
+    let n = parse(s)?;
+    if n > 3 {
+        log::warn!("big: {}", n);
+    }
+    tracing::error!(target: "x", "bad {}", n);
+    d.error("oops");
+    let _ = b.error(n);
+    if n == 9 {
+        todo!("nine")
+    }
+    Ok(())
+}
+"#,
+        )
+        .unwrap();
+        let mut k = crate::parse::load_crate(&dir).unwrap();
+        crate::analyze::analyze(&mut k, &BTreeMap::new(), None, &Default::default());
+        let spec = crate::spec::Spec { effect_rules: BTreeMap::new(), nodes: BTreeMap::new() };
+        let out = crate::render::show(&k, &spec, &[], "crate::run", &Default::default()).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(out.contains("errors and warnings (4,"), "{out}");
+        for l in [
+            "  15  warn!  under `if n > 3`  \"big: {}\"",
+            "  18  .error(..)  \"oops\"",
+            "  21  todo!  under `if n == 9`  \"nine\"",
+            "calls in this crate that error, panic or warn themselves (1, by line; `fnreach show NAME` lists them):\n  parse  at 13  (1)",
+        ] {
+            assert!(out.contains(&format!("{l}\n")), "{l}\n{out}");
+        }
+        assert!(out.contains("  17  error!  \"x\"") || out.contains("  17  error!  \"bad {}\""), "{out}");
+        assert!(!out.contains("  19  .error"), "{out}");
+    }
+
     /// A call into another crate of the workspace is listed with where the function is; `show`
     /// on it gives its errors and the calls it makes in its crate, under any of its paths.
     #[test]

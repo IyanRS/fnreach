@@ -285,6 +285,7 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
             ));
         }
         out.push_str(&exits_text(&crate::analyze::exits_of(k, f), "", o.full));
+        out.push_str(&callee_exits(k, f, o.full));
         if let Some(ext) = o.ext {
             out.push_str(&workspace_calls(k, f, ext, o.full));
         }
@@ -353,6 +354,42 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
 }
 
 const EXITS_SHOWN: usize = 20;
+
+/// The functions of this crate that `f` (or a closure in it) calls and that return an error,
+/// panic or warn themselves: where to look next for the errors `f` passes on with `?`.
+fn callee_exits(k: &Crate, f: &crate::model::Func, full: bool) -> String {
+    let mut by: BTreeMap<&str, (BTreeSet<usize>, usize)> = BTreeMap::new();
+    for g in k.fns.values().filter(|g| g.id == f.id || g.owner.as_deref() == Some(f.id.as_str())) {
+        for (c, l, _) in &g.calls {
+            let Some(h) = k.fns.get(c) else { continue };
+            if h.owner.is_some() || h.id == f.id {
+                continue;
+            }
+            let n = crate::analyze::exits_of(k, h).len();
+            if n > 0 {
+                by.entry(c.as_str()).or_insert_with(|| (BTreeSet::new(), n)).0.insert(*l);
+            }
+        }
+    }
+    if by.is_empty() {
+        return String::new();
+    }
+    let mut v: Vec<(&str, &(BTreeSet<usize>, usize))> = by.iter().map(|(c, x)| (*c, x)).collect();
+    v.sort_by_key(|(_, (ls, _))| ls.iter().next().copied().unwrap_or(0));
+    let mut out = format!(
+        "calls in this crate that error, panic or warn themselves ({}, by line; `fnreach show NAME` lists them):\n",
+        v.len()
+    );
+    let n = if full { v.len() } else { v.len().min(CALLS_SHOWN) };
+    for (c, (ls, x)) in &v[..n] {
+        let lines: Vec<String> = ls.iter().map(usize::to_string).collect();
+        out.push_str(&format!("  {}  at {}  ({x})\n", c.trim_start_matches("crate::"), lines.join(",")));
+    }
+    if n < v.len() {
+        out.push_str(&format!("  ... {} more (--full)\n", v.len() - n));
+    }
+    out
+}
 
 /// The calls `f` (and its closures) make into functions of the workspace's other crates, those
 /// whose summary says where they are: the line, where it is defined, how many exits it has.

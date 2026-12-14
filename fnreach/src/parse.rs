@@ -2403,17 +2403,17 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         let on_self = matches!(&*e.receiver, syn::Expr::Path(p) if p.path.is_ident("self"));
         let at = e.method.span().start();
         let mname = e.method.to_string();
-        // A warning or an error printed for the user (`gctx.shell().warn(..)`), a context added
-        // to an error (`.with_context(|| format!(..))`).
+        // A warning or an error printed for the user (`shell.warn(..)`, `diag.error("..")`), a
+        // context added to an error (`.with_context(|| format!(..))`). `.error(..)` and `.note(..)`
+        // also name other things (a builder's setter): those count with a message written out.
         let shown = match mname.as_str() {
-            "warn" => !e.args.is_empty(),
-            "error" | "note" => !e.args.is_empty() && cond_text(&e.receiver).contains("shell"),
+            "warn" | "error" | "note" => !e.args.is_empty(),
             "context" | "with_context" => true,
             _ => false,
         };
         if shown {
             let msg = message(&e.args.to_token_stream());
-            if mname.contains("context") == false || msg.starts_with('"') {
+            if mname == "warn" || msg.starts_with('"') {
                 self.exit(at.line, format!(".{mname}(..)"), None, msg);
             }
         }
@@ -2596,7 +2596,11 @@ impl<'ast> Visit<'ast> for BodyVisitor {
             self.body.direct.push((e.into(), format!("{name}!"), line));
         }
         match name.as_str() {
-            "bail" | "panic" | "unreachable" | "anyhow" | "format_err" => self.exit(line, format!("{name}!"), None, message(&m.tokens)),
+            "bail" | "panic" | "unreachable" | "anyhow" | "format_err" | "todo" | "unimplemented" => {
+                self.exit(line, format!("{name}!"), None, message(&m.tokens))
+            }
+            // `log` and `tracing`: a warning or an error reported, not returned.
+            "warn" | "error" => self.exit(line, format!("{name}!"), None, message(&m.tokens)),
             "ensure" | "assert" => {
                 if let Ok(args) = m.parse_body_with(Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated) {
                     if let Some(c) = args.first() {
