@@ -30,5 +30,8 @@ are as recorded.
 - `measure5.py` and `answers5/`: C1 and C2 again after the fixes that round led to, the new
   fnreach answers next to the round's grep-only ones, judged again.
 - `measure6.py` and `answers6/`: the same once fnreach follows calls through function pointers.
+- `measure_haiku.py` and `answers-haiku/`: C1 and C2 by Haiku, both arms, on that build.
+- `measure7.py` and `answers7/`: C2 by Sonnet and by Haiku once `show` lists where a function
+  returns an error or warns, next to the grep runs above.
 
 The transcripts themselves are not in the repository.

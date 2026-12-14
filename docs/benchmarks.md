@@ -269,6 +269,46 @@ is no longer a call. Two more fnreach runs per task, judged blind next to the sa
   do. The grep answers moved again under a new judge (7.5 and 6 last time, 6 and 7 now).
 - C1 is unchanged: three fnreach calls, no file read, no false call site or chain.
 
+### Haiku (2026-12-14)
+
+The same two tasks by Haiku, both arms, same prompts, on the same build:
+
+| Task | grep and read | fnreach with the note | tokens | judge, grep | judge, fnreach |
+|---|---|---|---|---|---|
+| C1 | 559k, 641k | 220k, 224k | -63% | 10, 10 | 9, 10 |
+| C2 | 583k, 847k | 537k, 387k | -35% | 9, 8.5 | 5.5, 6.5 |
+
+- Haiku without fnreach takes more turns and reads more than Sonnet (23 to 28 other calls on
+  C1, against 2 to 4 with fnreach), so the saving is larger than on Sonnet: -63% on C1, where
+  the answers are as good.
+- On C2 the fnreach answers lost on the same points as Sonnet's: what `PackageName::new`
+  rejects, which name checks are errors and which warnings, the error text. Both said they had
+  not read the validation.
+
+### C2 once `show` lists errors and warnings (2026-12-14)
+
+What the C2 judges took points for was in the source, not in fnreach's output: which checks of
+`check_name` stop with an error and which only warn, and the messages. And `show` printed
+the effects first, up to 80 lines, before the calls in source order, so `show .. | head -80`
+cut those off. `show` now prints the calls first, then every `bail!`, `Err(..)`, `ensure!`,
+`panic!`, `.warn(..)` and `.context(..)` of the function and its closures, with the line, the
+conditions it is under and the message; the note says so, and to cite printed line numbers.
+Two new fnreach runs per model, judged blind next to the same grep answers:
+
+| Model | grep and read | fnreach with the note | tokens | judge, grep | judge, fnreach |
+|---|---|---|---|---|---|
+| Sonnet | 375k, 358k | 335k, 222k | -24% | 5.5, 6.5 | 9, 6 |
+| Haiku | 583k, 847k | 370k, 448k | -43% | 8, 8 | 6, 5 |
+
+- Sonnet: the 9 is the answer that took the list as given: every bail and warning by line,
+  Windows only on Windows, the build-dir check only for a binary. The 6 is the one that read the
+  source instead and misread it. Tokens fell from -3% to -24% against grep: fewer reads.
+- Haiku: cheaper still, no better. Both answers again leave out what `PackageName::new` rejects:
+  it is in another crate of the workspace (cargo-util-schemas), which fnreach reads only as a
+  summary of effects, so `show` cannot name its errors; one grouped a line of the list with the
+  wrong kind.
+- What would help next: the same list for the functions of the workspace's other crates.
+
 ## 4. Finding where to change (no gain)
 
 Eleven cargo issues: name the files a fix has to touch, from the issue's text. fnreach did not
