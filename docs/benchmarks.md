@@ -309,6 +309,29 @@ Two new fnreach runs per model, judged blind next to the same grep answers:
   wrong kind.
 - What would help next: the same list for the functions of the workspace's other crates.
 
+### C2 once the workspace's other crates are read for errors (2026-12-14)
+
+Three more rounds of C2, each on a build changed after the one before, judged blind next to the
+same grep answers (a new judge each round, so the grep answers were scored three times more):
+
+| Round, build | What changed | Sonnet tokens | Sonnet, grep / fnreach | Haiku tokens | Haiku, grep / fnreach |
+|---|---|---|---|---|---|
+| 8, df5e101 | `show` on a function of another crate of the workspace: where it is, its errors and warnings, its calls there; calls into those crates listed | -16% | 6.5 / 7 | -45% | 8.25 / 6 |
+| 9, 9ae2ecc | each such call lists the errors under it, down its calls in its crate | -13% | 5.75 / 6.5 | -26% | 8.25 / 6 |
+| 10, 5fc57fb | `show` of several functions: one line per effect (three fnreach runs per model) | -19% | 6 / 7 | -15% | 8 / 7 |
+
+- Round 8: no run asked `show` about `PackageName::new`, because `show check_name` said it had
+  "errors and warnings: 0", true of its own body; the rules are two calls down, in
+  `validate_name`. Round 9 lists them under the call, with file:line and message.
+- Round 9: still no run cited them. One had asked for `show new mk check_name | head -150`: the
+  places of `new`'s effects took 55 lines and `unknown` 20, and `check_name` fell past the cut.
+- Round 10: two of three Sonnet runs give the rules with restricted_names.rs:49/56/65/77, the
+  first fnreach answers to; Haiku's best one names two of them. The answers judged best on either
+  side still miss something (a bail, a help text), and most points now go to wrong line numbers.
+- The judge's noise is about two points: the same grep answer scored 5, 6.5 and 7 in three rounds.
+  On this question, three rounds put Sonnet with fnreach slightly ahead of grep at fewer tokens,
+  and Haiku with fnreach a point or two behind at fewer tokens; neither gap is larger than the noise.
+
 ## 4. Finding where to change (no gain)
 
 Eleven cargo issues: name the files a fix has to touch, from the issue's text. fnreach did not

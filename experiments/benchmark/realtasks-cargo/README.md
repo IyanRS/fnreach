@@ -33,5 +33,7 @@ are as recorded.
 - `measure_haiku.py` and `answers-haiku/`: C1 and C2 by Haiku, both arms, on that build.
 - `measure7.py` and `answers7/`: C2 by Sonnet and by Haiku once `show` lists where a function
   returns an error or warns, next to the grep runs above.
+- `measure8.py` to `measure10.py` and `answers8/` to `answers10/`: C2 by Sonnet and by Haiku once
+  fnreach reads the errors of the workspace's other crates, three rounds, each after a fix.
 
 The transcripts themselves are not in the repository.
