@@ -1735,8 +1735,9 @@ fn closure_params(k: &Crate, id: &str, e: &str) -> String {
 /// each), as `show` does for this crate's functions.
 pub fn show_ext(ext: &crate::analyze::Extern, id: &str, effect: Option<&str>) -> String {
     let fx = &ext[id];
+    let own = if ext.contains_key(&format!("at {id}")) { "" } else { ", not its own calls" };
     let mut out = format!(
-        "{id}: a function of a dependency. From its summary: its effects with one chain each, not its own calls \
+        "{id}: a function of a dependency. From its summary: its effects with one chain each{own} \
          (`path` and `callers` work on this crate's calls into it).\n"
     );
     // A crate of the workspace: where it is, and where it errors or warns.
