@@ -72,6 +72,9 @@ called (527e9c2). H8 was re-run twice on the fnreach arm per model, once with ea
 | 15f617c (pointers to `callers` of the others) | 8.5: both too-many-resets cases, not the header-size ones | 7: the internal-reset case |
 | 527e9c2 (their call sites inline) | 7: no ENHANCE_YOUR_CALM case | 7: no ENHANCE_YOUR_CALM case, but the send_reset path |
 
-Run-to-run variation on this question is as large as the change. Neither 527e9c2 run quoted a
-line from the note, so the note probably was not read. The change makes the output complete for
-the question, but these runs do not show that agents use it. One run per arm cannot settle it.
+None of the four runs ran `callers library_go_away`, so none of them saw the new note. Their
+transcripts show they started from the sending side (`callers GoAway::go_away`,
+`show DynConnection::go_away_now`) and worked back to `handle_go_away`. The score changes are
+run-to-run variation and say nothing about the change. On this question the gap is earlier: an
+agent coming from the send path learns that an `Error::GoAway` value is sent, not where such
+values are made.
