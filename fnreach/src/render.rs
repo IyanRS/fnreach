@@ -111,11 +111,13 @@ const UNSURE_SHORT: &str = "? = unproven, not a yes and not a no: its only paths
 /// How much `show` prints. The default is compact: one line per effect (its first hop
 /// and where it happens) and at most `LIST_CAP` callers and callees.
 #[derive(Default)]
-pub struct ShowOpts {
+pub struct ShowOpts<'a> {
     /// every witness chain whole, every caller and callee
     pub full: bool,
     /// only this effect's witness chain, one hop per line
     pub effect: Option<String>,
+    /// the dependencies' summaries: calls into the workspace's other crates are listed
+    pub ext: Option<&'a crate::analyze::Extern>,
 }
 
 const LIST_CAP: usize = 8;
@@ -279,7 +281,10 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
                 capped(&maybe, o.full)
             ));
         }
-        out.push_str(&exits_lines(k, f, o.full));
+        out.push_str(&exits_text(&crate::analyze::exits_of(k, f), "", o.full));
+        if let Some(ext) = o.ext {
+            out.push_str(&workspace_calls(k, f, ext, o.full));
+        }
         effect_lines(k, id, &f.effects, &f.unsure, o.full, table.as_deref(), &mut out);
         unknown_line(k, id, &f.unknown, &mut out);
         given_line(k, id, &mut out);
@@ -339,20 +344,47 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
 
 const EXITS_SHOWN: usize = 20;
 
-/// Where `f`, and the closures written in it, return an error, panic or warn, in source order.
-fn exits_lines(k: &Crate, f: &crate::model::Func, full: bool) -> String {
-    let mut all: Vec<&(usize, String, String, String)> = f.exits.iter().collect();
-    for g in k.fns.values().filter(|g| g.owner.as_deref() == Some(f.id.as_str())) {
-        all.extend(g.exits.iter());
+/// The calls `f` (and its closures) make into functions of the workspace's other crates, those
+/// whose summary says where they are: the line, where it is defined, how many exits it has.
+fn workspace_calls(k: &Crate, f: &crate::model::Func, ext: &crate::analyze::Extern, full: bool) -> String {
+    let mut by: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    let own = k.fns.values().filter(|g| g.id == f.id || g.owner.as_deref() == Some(f.id.as_str()));
+    for (p, l) in own.flat_map(|g| g.ext_calls.iter()) {
+        if ext.contains_key(&format!("at {p}")) {
+            by.entry(p.as_str()).or_default().push(*l);
+        }
     }
-    all.sort_by_key(|e| e.0);
-    // `Err(anyhow!(..))`: one exit.
-    all.dedup_by_key(|e| e.0);
-    if all.is_empty() {
+    if by.is_empty() {
         return String::new();
     }
     let mut out = format!(
-        "errors and warnings ({}, in source order: the line, what, the condition it is under, the message; `?` not listed):\n",
+        "calls into the workspace's other crates ({}; `fnreach show PATH` gives each one's errors and warnings):\n",
+        by.len()
+    );
+    let n = if full { by.len() } else { by.len().min(CALLS_SHOWN) };
+    for (p, ls) in by.iter_mut().take(n) {
+        ls.sort();
+        ls.dedup();
+        let (file, line) = ext[&format!("at {p}")].first().map(|(f, l, _)| (f.as_str(), l.as_str())).unwrap_or(("?", "?"));
+        let x = ext.get(&format!("exits {p}")).map_or(0, Vec::len);
+        let lines: Vec<String> = ls.iter().map(usize::to_string).collect();
+        out.push_str(&format!("  {p}  at {}  (defined at {file}:{line}; errors and warnings: {x})\n", lines.join(",")));
+    }
+    if n < by.len() {
+        out.push_str(&format!("  ... {} more (--full)\n", by.len() - n));
+    }
+    out
+}
+
+/// A function's exits (`analyze::exits_of`), in source order; `file`: the file they are in,
+/// for a function of another crate.
+fn exits_text(all: &[(usize, String, String, String)], file: &str, full: bool) -> String {
+    if all.is_empty() {
+        return String::new();
+    }
+    let in_file = if file.is_empty() { String::new() } else { format!(" in {file}") };
+    let mut out = format!(
+        "errors and warnings ({}{in_file}, in source order: the line, what, the condition it is under, the message; `?` not listed):\n",
         all.len()
     );
     let n = if full { all.len() } else { all.len().min(EXITS_SHOWN) };
@@ -1707,6 +1739,33 @@ pub fn show_ext(ext: &crate::analyze::Extern, id: &str, effect: Option<&str>) ->
         "{id}: a function of a dependency. From its summary: its effects with one chain each, not its own calls \
          (`path` and `callers` work on this crate's calls into it).\n"
     );
+    // A crate of the workspace: where it is, and where it errors or warns.
+    let file = ext.get(&format!("at {id}")).and_then(|v| v.first()).map(|(f, l, _)| (f.clone(), l.clone()));
+    if let Some((f, l)) = &file {
+        out.push_str(&format!("defined at {f}:{l}\n"));
+    }
+    if effect.is_none() {
+        if let Some(v) = ext.get(&format!("exits {id}")) {
+            let all: Vec<(usize, String, String, String)> = v
+                .iter()
+                .map(|(l, t, _)| {
+                    let mut it = t.split('\u{1f}').map(str::to_string);
+                    (l.parse().unwrap_or(0), it.next().unwrap_or_default(), it.next().unwrap_or_default(), it.next().unwrap_or_default())
+                })
+                .collect();
+            out.push_str(&exits_text(&all, file.as_ref().map_or("", |(f, _)| f.as_str()), true));
+        }
+        if let Some(v) = ext.get(&format!("callees {id}")) {
+            let mut v: Vec<&(String, String, bool)> = v.iter().collect();
+            v.sort_by_key(|(_, ls, _)| ls.split(',').next().and_then(|l| l.parse::<usize>().ok()).unwrap_or(0));
+            out.push_str(&format!("calls in its crate ({}, by line; `fnreach show PATH` for each):\n", v.len()));
+            for (c, ls, _) in v {
+                let n = ext.get(&format!("exits {c}")).map_or(0, Vec::len);
+                let x = if n > 0 { format!("  (errors and warnings: {n})") } else { String::new() };
+                out.push_str(&format!("  {c}  at {ls}{x}\n"));
+            }
+        }
+    }
     let shown = |e: &str| fx.iter().filter(|(x, _, _)| x == e).map(|(_, c, u)| (c.clone(), *u)).next();
     if let Some(e) = effect {
         let places: Vec<String> = ext

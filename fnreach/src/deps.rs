@@ -232,6 +232,29 @@ fn load_dep(dir: &Path, base: &Base, done: &mut BTreeMap<PathBuf, String>, ext: 
         let Some(rest) = id.strip_prefix("crate::") else { continue };
         io_entry(f, &format!("{prefix}{rest}"), &mut fx);
         fx.insert(format!("{prefix}{rest}"), summary(&k, id, f, &prefix));
+        // A crate of the workspace: where each function is, and where it errors or warns, for
+        // `show` (`at P`: file, line; `exits P`: line, then what, condition, message).
+        fx.insert(format!("at {prefix}{rest}"), vec![(k.rel(&f.file), f.line.to_string(), false)]);
+        // Its calls of the crate's other functions, closures' included (`callees P`: path, lines).
+        let mut callees: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
+        for g in k.fns.values().filter(|g| g.id == *id || g.owner.as_deref() == Some(id.as_str())) {
+            for (c, l, _) in &g.calls {
+                if let (Some(rest), Some(None)) = (c.strip_prefix("crate::"), k.fns.get(c).map(|h| h.owner.as_ref())) {
+                    callees.entry(format!("{prefix}{rest}")).or_default().insert(*l);
+                }
+            }
+        }
+        if !callees.is_empty() {
+            let v = callees.into_iter().map(|(c, ls)| (c, ls.iter().map(usize::to_string).collect::<Vec<_>>().join(","), false)).collect();
+            fx.insert(format!("callees {prefix}{rest}"), v);
+        }
+        let ex = analyze::exits_of(&k, f);
+        if !ex.is_empty() {
+            fx.insert(
+                format!("exits {prefix}{rest}"),
+                ex.into_iter().map(|(l, w, c, m)| (l.to_string(), format!("{w}\u{1f}{c}\u{1f}{m}"), false)).collect(),
+            );
+        }
         if let Some(v) = at.remove(id) {
             fx.insert(format!("places {prefix}{rest}"), v);
         }
@@ -501,7 +524,7 @@ fn read_toml(p: &Path) -> Option<toml::Value> {
 }
 
 /// Bumped when what a summary holds or how it is made changes, so old cache files are not used.
-const SUMMARY_VERSION: &str = "48";
+const SUMMARY_VERSION: &str = "49";
 
 /// The `Extern` key, while a dependency is analyzed, of the crates it depends on (directly or
 /// not): the code its calls can reach.
@@ -1012,10 +1035,12 @@ fn export_aliases(k: &crate::model::Crate, prefix: &str, fx: &mut Extern, ext: &
                 // A module and the function it re-exports often share a name (`mod connect;
                 // pub use connect::connect`): the alias then also stands for `t::name`.
                 let found = fx.get(&t).or_else(|| fx.get(&format!("{t}::{}", abs.last().unwrap())));
-                let io = fx.get(&format!("io {t}")).or_else(|| fx.get(&format!("io {t}::{}", abs.last().unwrap())));
-                if let Some(v) = io {
-                    if !fx.contains_key(&format!("io {a}")) {
-                        add.push((format!("io {a}"), v.clone()));
+                for pre in ["io ", "at ", "exits ", "callees "] {
+                    let v = fx.get(&format!("{pre}{t}")).or_else(|| fx.get(&format!("{pre}{t}::{}", abs.last().unwrap())));
+                    if let Some(v) = v {
+                        if !fx.contains_key(&format!("{pre}{a}")) {
+                            add.push((format!("{pre}{a}"), v.clone()));
+                        }
                     }
                 }
                 if let Some(v) = found {
@@ -1027,8 +1052,8 @@ fn export_aliases(k: &crate::model::Crate, prefix: &str, fx: &mut Extern, ext: &
                 // name too (`anstream::AutoStream::new`).
                 let under = format!("{t}::");
                 for (kk, v) in fx.iter() {
-                    let (io, kk) = match kk.strip_prefix("io ") {
-                        Some(x) => ("io ", x),
+                    let (io, kk) = match ["io ", "at ", "exits ", "callees "].iter().find_map(|p| kk.strip_prefix(p).map(|x| (*p, x))) {
+                        Some(x) => x,
                         None => ("", kk.as_str()),
                     };
                     let Some(rest) = kk.strip_prefix(&under) else { continue };

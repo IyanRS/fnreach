@@ -348,7 +348,7 @@ fn run() -> Result<ExitCode, String> {
                     if j > 0 {
                         println!();
                     }
-                    let o = render::ShowOpts { full: flag("--full"), effect };
+                    let o = render::ShowOpts { full: flag("--full"), effect, ext: Some(&ext) };
                     let mut text = render::show(&k, &spec, &issues, &id, &o)?;
                     // What a "no" assumes, once.
                     if assumed {

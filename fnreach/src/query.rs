@@ -729,9 +729,12 @@ pub fn find_ext(ext: &crate::analyze::Extern, name: &str) -> Option<String> {
         return Some(name.to_string());
     }
     let tail = format!("::{name}");
-    let mut hits = ext.keys().filter(|p| !p.contains(' ') && p.ends_with(&tail));
-    let first = hits.next()?;
-    hits.next().is_none().then(|| first.clone())
+    let mut hits: Vec<&String> = ext.keys().filter(|p| !p.contains(' ') && p.ends_with(&tail)).collect();
+    hits.sort_by_key(|p| (p.len(), p.as_str()));
+    let first = *hits.first()?;
+    // One function under several paths (a `use` of it elsewhere in its crate): the same place.
+    let at = |p: &str| ext.get(&format!("at {p}")).cloned();
+    (hits.len() == 1 || (at(first).is_some() && hits.iter().all(|p| at(p) == at(first)))).then(|| first.clone())
 }
 
 /// A function of another crate (std's included) that this crate calls, by its path or a
@@ -1054,5 +1057,66 @@ pub fn check(name: &str, sh: &mut Shell) -> Result<(), String> {
         ] {
             assert!(out.contains(&format!("{l}\n")), "{l}\n{out}");
         }
+    }
+
+    /// A call into another crate of the workspace is listed with where the function is; `show`
+    /// on it gives its errors and the calls it makes in its crate, under any of its paths.
+    #[test]
+    fn workspace_crates_errors_and_calls() {
+        let dir = std::env::temp_dir().join(format!("fnreach-test-ws-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join("names/src")).unwrap();
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nnames = { path = \"names\" }\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("names/Cargo.toml"), "[package]\nname = \"names\"\nversion = \"0.1.0\"\n").unwrap();
+        std::fs::write(
+            dir.join("names/src/lib.rs"),
+            r#"
+pub mod rules;
+pub use rules::Name;
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("names/src/rules.rs"),
+            r#"pub struct Name(String);
+impl Name {
+    pub fn new(s: &str) -> Result<Name, String> {
+        validate(s)?;
+        Ok(Name(s.to_string()))
+    }
+}
+fn validate(s: &str) -> Result<(), String> {
+    if s.is_empty() {
+        return Err("name cannot be empty".into());
+    }
+    Ok(())
+}
+"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("src/lib.rs"), "pub fn make(s: &str) {\n    let _ = names::Name::new(s);\n}\n").unwrap();
+        let mut k = crate::parse::load_crate(&dir).unwrap();
+        let mut w = vec![];
+        let ext = crate::deps::load(&dir, &dir, &dir, &BTreeMap::new(), None, &mut w);
+        crate::analyze::analyze(&mut k, &BTreeMap::new(), None, &ext);
+        let spec = crate::spec::Spec { effect_rules: BTreeMap::new(), nodes: BTreeMap::new() };
+        let o = crate::render::ShowOpts { ext: Some(&ext), ..Default::default() };
+        let out = crate::render::show(&k, &spec, &[], "crate::make", &o).unwrap();
+        let new = find_ext(&ext, "Name::new");
+        let validate = find_ext(&ext, "validate").map(|p| crate::render::show_ext(&ext, &p, None));
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(out.contains("calls into the workspace's other crates (1;"), "{out}");
+        assert!(out.contains("names::rules::Name::new  at 2  (defined at names/src/rules.rs:3; errors and warnings: 0)")
+            || out.contains("names::Name::new  at 2  (defined at names/src/rules.rs:3; errors and warnings: 0)"), "{out}");
+        let new = new.expect("`Name::new` under its two paths is one function");
+        let shown = crate::render::show_ext(&ext, &new, None);
+        assert!(shown.contains("defined at names/src/rules.rs:3\n"), "{shown}");
+        assert!(shown.contains("  names::rules::validate  at 4  (errors and warnings: 1)\n"), "{shown}");
+        let validate = validate.unwrap();
+        assert!(validate.contains("  10  Err(..)  under `if s.is_empty()`  \"name cannot be empty\"\n"), "{validate}");
     }
 }

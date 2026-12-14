@@ -744,6 +744,19 @@ pub type Extern = HashMap<String, Vec<(String, String, bool)>>;
 pub const PLACE_ONLY: &str = "(...) -> ";
 
 /// The `Extern` entries for the type aliases of `k`, a dependency named `prefix` (`name::`).
+/// Where `f` and the closures written in it return an error, panic or warn (`Func::exits`), in
+/// source order, one per line.
+pub fn exits_of(k: &Crate, f: &Func) -> Vec<(usize, String, String, String)> {
+    let mut all: Vec<(usize, String, String, String)> = f.exits.clone();
+    for g in k.fns.values().filter(|g| g.owner.as_deref() == Some(f.id.as_str())) {
+        all.extend(g.exits.iter().cloned());
+    }
+    all.sort_by_key(|e| e.0);
+    // `Err(anyhow!(..))`: one exit.
+    all.dedup_by_key(|e| e.0);
+    all
+}
+
 pub fn alias_entries(k: &Crate, prefix: &str) -> Vec<(String, Vec<(String, String, bool)>)> {
     let r = Resolver::new(k);
     let mut out = vec![];

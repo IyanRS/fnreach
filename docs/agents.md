@@ -17,7 +17,7 @@ when the question is one of these, because one call replaces a series of searche
     fnreach callers NODE                      every caller of a function, up to `main`, with the file:line of each call
     fnreach path FROM TO                      the chain of calls from one function to another, with file:line
     fnreach show NODE --effect NAME[,NAME..]  whether a function can do an effect through any chain of calls: the chain, and every place it happens
-    fnreach show NODE [NODE..]                a function's calls in source order with the condition each is under, where it returns an error, panics or warns (line, condition, message), its effects, its callers
+    fnreach show NODE [NODE..]                a function's calls in source order with the condition each is under, where it returns an error, panics or warns (line, condition, message), its effects, its callers; for a function of another crate of the workspace, where it is, its errors and warnings and the calls it makes there
     fnreach in FILE                           the functions of a file, one line each
 
 NODE is a path or a unique tail of one (`Config::load`, `main`), or FILE.rs:LINE.
