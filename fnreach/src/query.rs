@@ -503,14 +503,30 @@ fn same_value(k: &Crate, f: &crate::model::Func, rev: &HashMap<&str, Vec<Edge>>,
     );
     makers.sort_by(|a, b| a.id.cmp(&b.id));
     for g in &makers {
-        let n = rev.get(g.id.as_str()).map_or(0, |es| es.iter().map(|e| e.0).collect::<BTreeSet<_>>().len());
+        // Where each is called, inline: an agent did not spend a call on `callers` of each.
+        let mut at: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+        for e in rev.get(g.id.as_str()).into_iter().flatten() {
+            at.entry(e.0).or_default().insert(e.1);
+            if let Some(c) = k.fns.get(e.0) {
+                at.get_mut(e.0).unwrap().extend(c.calls.iter().filter(|(t, _, _)| *t == g.id).map(|(_, l, _)| *l));
+            }
+        }
+        let sites: Vec<String> = at
+            .iter()
+            .map(|(c, ls)| {
+                let ls: Vec<String> = ls.iter().map(usize::to_string).collect();
+                format!("{} at {}:{}", short(c), k.rel(&k.fns[*c].file), ls.join(","))
+            })
+            .collect();
+        let n = sites.len();
+        let shown = if full { n } else { n.min(6) };
         out.push_str(&format!(
-            "  by {}  ({}:{}; called by {n} function{}: `fnreach callers {}`)\n",
+            "  by {}  ({}:{}), called in {}{}\n",
             g.id.trim_start_matches("crate::"),
             k.rel(&g.file),
             g.line,
-            if n == 1 { "" } else { "s" },
-            g.id.trim_start_matches("crate::")
+            if n == 0 { "no function of this crate".to_string() } else { sites[..shown].join("; ") },
+            if shown < n { format!("; and {} more (`fnreach callers {}`)", n - shown, g.id.trim_start_matches("crate::")) } else { String::new() }
         ));
     }
     direct.sort();
@@ -1190,7 +1206,7 @@ pub fn c(x: u8) -> Result<(), Error> {
         std::fs::remove_dir_all(&dir).ok();
         for l in [
             "the same `Error::GoAway` is also made without `Error::go_away`",
-            "  by Error::go_away_data  (src/lib.rs:8; called by 1 function: `fnreach callers Error::go_away_data`)\n",
+            "  by Error::go_away_data  (src/lib.rs:8), called in b at src/lib.rs:13\n",
             "  directly in c  (src/lib.rs:16)\n",
         ] {
             assert!(out.contains(l), "{l}\n{out}");
