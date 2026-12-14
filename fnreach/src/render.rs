@@ -118,6 +118,9 @@ pub struct ShowOpts<'a> {
     pub effect: Option<String>,
     /// the dependencies' summaries: calls into the workspace's other crates are listed
     pub ext: Option<&'a crate::analyze::Extern>,
+    /// one of several functions shown in one run: each effect on one line, without its places,
+    /// and `unknown` on one line, so that the next function is not far below
+    pub brief: bool,
 }
 
 const LIST_CAP: usize = 8;
@@ -233,7 +236,7 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
         if let Some(e) = ns.and_then(|s| s.effects.as_ref()) {
             out.push_str(&format!("contract: effects <= {}\n", fmt_set(e)));
         }
-        effect_lines(k, id, &m.effects, &m.unsure, o.full, None, &mut out);
+        effect_lines(k, id, &m.effects, &m.unsure, o.full, None, false, &mut out);
         unknown_line(k, id, &m.unknown, &mut out);
         given_line(k, id, &mut out);
         if !m.errors.is_empty() {
@@ -285,8 +288,15 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
         if let Some(ext) = o.ext {
             out.push_str(&workspace_calls(k, f, ext, o.full));
         }
-        effect_lines(k, id, &f.effects, &f.unsure, o.full, table.as_deref(), &mut out);
-        unknown_line(k, id, &f.unknown, &mut out);
+        effect_lines(k, id, &f.effects, &f.unsure, o.full, table.as_deref(), o.brief, &mut out);
+        if o.brief && !o.full {
+            let keys: Vec<&String> = f.unknown.keys().filter(|e| !e.contains('@')).collect();
+            if !no_effects() && !keys.is_empty() {
+                out.push_str(&format!("unknown:   {}  (not ruled out; `fnreach show` on this function alone names the calls)\n", fmt_set(&keys)));
+            }
+        } else {
+            unknown_line(k, id, &f.unknown, &mut out);
+        }
         given_line(k, id, &mut out);
         if !f.errors.is_empty() {
             out.push_str(&format!("errors:    {}\n", fmt_set(&f.errors.iter().collect::<Vec<_>>())));
@@ -439,7 +449,7 @@ fn exits_text(all: &[(usize, String, String, String)], file: &str, full: bool) -
 
 /// `table`: the `calls` table printed below, for a function. It gives each call's condition,
 /// so the first call of a chain is named here without it.
-fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<String>, full: bool, table: Option<&str>, out: &mut String) {
+fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<String>, full: bool, table: Option<&str>, brief: bool, out: &mut String) {
     if no_effects() {
         return;
     }
@@ -448,6 +458,8 @@ fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<Stri
         out.push_str("effects:   none found (see `unknown` below, if any)\n");
     } else if full {
         out.push_str("effects (derived, with witness):\n");
+    } else if brief {
+        out.push_str("effects (one way each happens; `fnreach show` on this function alone lists the other places):\n");
     } else {
         out.push_str("effects (one way it happens, then its other places; --effect NAME for the chains):\n");
     }
@@ -458,7 +470,7 @@ fn effect_lines(k: &Crate, id: &str, effects: &EffectMap, unsure: &BTreeSet<Stri
     };
     // What a reader asks of `fs`, `env`, `net` and the like is the list of places; `panic` and
     // `unsafe` have too many to be one.
-    let listed = |e: &str| !full && e != "panic" && e != "unsafe";
+    let listed = |e: &str| !full && !brief && e != "panic" && e != "unsafe";
     let n_listed = effects.keys().filter(|e| listed(e)).count().max(1);
     let cap = (PLACES_SHOWN / n_listed).clamp(5, 30);
     for e in effects.keys() {
