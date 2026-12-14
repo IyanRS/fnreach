@@ -266,15 +266,11 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
         // Those linked only by method name or as one of several implementations apart.
         let weak = |t: &str| f.calls.iter().filter(|(c, _, _)| c == t).all(|(_, _, h)| matches!(h, Hop::Name(_) | Hop::Impl(_)));
         let (maybe, callees): (Vec<&str>, Vec<&str>) = f.callees.keys().map(String::as_str).partition(|t| weak(t));
+        // The calls and the exits first: what the function does, in source order, before the
+        // effects of everything below it, which can be long.
         let table = calls_lines(k, f, &callees, o.full);
-        effect_lines(k, id, &f.effects, &f.unsure, o.full, table.as_deref(), &mut out);
-        unknown_line(k, id, &f.unknown, &mut out);
-        given_line(k, id, &mut out);
-        if !f.errors.is_empty() {
-            out.push_str(&format!("errors:    {}\n", fmt_set(&f.errors.iter().collect::<Vec<_>>())));
-        }
-        match table {
-            Some(lines) => out.push_str(&lines),
+        match &table {
+            Some(lines) => out.push_str(lines),
             None => out.push_str(&format!("calls:     {}\n", capped(&callees, o.full))),
         }
         if !maybe.is_empty() {
@@ -282,6 +278,13 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
                 "may call:  {}  (linked by method name only, or one of several implementations of a trait from elsewhere: the receiver's type is not known)\n",
                 capped(&maybe, o.full)
             ));
+        }
+        out.push_str(&exits_lines(k, f, o.full));
+        effect_lines(k, id, &f.effects, &f.unsure, o.full, table.as_deref(), &mut out);
+        unknown_line(k, id, &f.unknown, &mut out);
+        given_line(k, id, &mut out);
+        if !f.errors.is_empty() {
+            out.push_str(&format!("errors:    {}\n", fmt_set(&f.errors.iter().collect::<Vec<_>>())));
         }
         let mut cache = BTreeMap::new();
         let sites = call_sites(k, id, &mut cache);
@@ -332,6 +335,36 @@ pub fn show(k: &Crate, spec: &Spec, issues: &[Issue], id: &str, o: &ShowOpts) ->
         }
     }
     Ok(out)
+}
+
+const EXITS_SHOWN: usize = 20;
+
+/// Where `f`, and the closures written in it, return an error, panic or warn, in source order.
+fn exits_lines(k: &Crate, f: &crate::model::Func, full: bool) -> String {
+    let mut all: Vec<&(usize, String, String, String)> = f.exits.iter().collect();
+    for g in k.fns.values().filter(|g| g.owner.as_deref() == Some(f.id.as_str())) {
+        all.extend(g.exits.iter());
+    }
+    all.sort_by_key(|e| e.0);
+    // `Err(anyhow!(..))`: one exit.
+    all.dedup_by_key(|e| e.0);
+    if all.is_empty() {
+        return String::new();
+    }
+    let mut out = format!(
+        "errors and warnings ({}, in source order: the line, what, the condition it is under, the message; `?` not listed):\n",
+        all.len()
+    );
+    let n = if full { all.len() } else { all.len().min(EXITS_SHOWN) };
+    for (l, what, cond, msg) in &all[..n] {
+        let under = if cond.is_empty() { String::new() } else { format!("  under `{cond}`") };
+        let msg = if msg.is_empty() { String::new() } else { format!("  {msg}") };
+        out.push_str(&format!("  {l}  {what}{under}{msg}\n"));
+    }
+    if n < all.len() {
+        out.push_str(&format!("  ... {} more (--full)\n", all.len() - n));
+    }
+    out
 }
 
 /// `table`: the `calls` table printed below, for a function. It gives each call's condition,

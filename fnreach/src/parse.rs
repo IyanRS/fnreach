@@ -811,6 +811,7 @@ impl Func {
             struct_fns: b.struct_fns,
             value_refs,
             ptr_calls: b.ptr_calls,
+            exits: b.exits,
             value_calls: b.value_calls,
             argc: b.argc,
             field_calls: b.field_calls,
@@ -1228,6 +1229,7 @@ struct Body {
     callee_pos: BTreeSet<(usize, usize)>,
     arg_pos: BTreeSet<(usize, usize)>,
     ptr_calls: Vec<(usize, usize)>,
+    exits: Vec<(usize, String, String, String)>,
     field_calls: Vec<(String, String, usize)>,
     field_stores: Vec<(String, String, u8)>,
     param_stores: Vec<(String, String, String)>,
@@ -1298,6 +1300,40 @@ fn cond_text(x: &impl ToTokens) -> String {
         format!("{}..", t.chars().take(58).collect::<String>().trim_end())
     } else {
         t
+    }
+}
+
+/// A message: the first string literal in `t`, on one line and clipped, in quotes; without
+/// one, `t` as written.
+fn message(t: &proc_macro2::TokenStream) -> String {
+    fn lit(t: proc_macro2::TokenStream) -> Option<String> {
+        for tt in t {
+            match tt {
+                proc_macro2::TokenTree::Literal(l) => {
+                    if let Ok(s) = syn::parse2::<syn::LitStr>(proc_macro2::TokenTree::Literal(l).into()) {
+                        return Some(s.value());
+                    }
+                }
+                proc_macro2::TokenTree::Group(g) => {
+                    if let Some(s) = lit(g.stream()) {
+                        return Some(s);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    match lit(t.clone()) {
+        Some(s) => {
+            let s = s.replace('\n', "\\n").split_whitespace().collect::<Vec<_>>().join(" ");
+            if s.chars().count() > 120 {
+                format!("\"{}..\"", s.chars().take(118).collect::<String>())
+            } else {
+                format!("\"{s}\"")
+            }
+        }
+        None => cond_text(t),
     }
 }
 
@@ -1617,6 +1653,14 @@ impl BodyVisitor {
             }
             _ => None,
         }
+    }
+
+    /// A place the function stops with an error, panics or warns (see `Func::exits`), under
+    /// the conditions in scope and `extra`.
+    fn exit(&mut self, line: usize, what: String, extra: Option<String>, msg: String) {
+        let mut c: Vec<String> = self.cond[self.cond.len().saturating_sub(3)..].to_vec();
+        c.extend(extra);
+        self.body.exits.push((line, what, c.join("` and `"), msg));
     }
 
     fn at(&mut self, line: usize, col: usize) {
@@ -2205,6 +2249,12 @@ impl<'ast> Visit<'ast> for BodyVisitor {
     }
 
     fn visit_expr_call(&mut self, e: &'ast syn::ExprCall) {
+        if let syn::Expr::Path(p) = &*e.func {
+            if p.path.is_ident("Err") {
+                let line = p.path.span().start().line;
+                self.exit(line, "Err(..)".into(), None, message(&e.args.to_token_stream()));
+            }
+        }
         // `Wrapper(w)`, `Self(w)`: a parameter into a tuple struct's field.
         if let syn::Expr::Path(p) = &*e.func {
             if let Some(last) = p.path.segments.last().map(|s| s.ident.to_string()) {
@@ -2352,6 +2402,21 @@ impl<'ast> Visit<'ast> for BodyVisitor {
     fn visit_expr_method_call(&mut self, e: &'ast syn::ExprMethodCall) {
         let on_self = matches!(&*e.receiver, syn::Expr::Path(p) if p.path.is_ident("self"));
         let at = e.method.span().start();
+        let mname = e.method.to_string();
+        // A warning or an error printed for the user (`gctx.shell().warn(..)`), a context added
+        // to an error (`.with_context(|| format!(..))`).
+        let shown = match mname.as_str() {
+            "warn" => !e.args.is_empty(),
+            "error" | "note" => !e.args.is_empty() && cond_text(&e.receiver).contains("shell"),
+            "context" | "with_context" => true,
+            _ => false,
+        };
+        if shown {
+            let msg = message(&e.args.to_token_stream());
+            if mname.contains("context") == false || msg.starts_with('"') {
+                self.exit(at.line, format!(".{mname}(..)"), None, msg);
+            }
+        }
         self.note_ret((at.line, at.column), &syn::Expr::MethodCall(e.clone()));
         self.body.argc.insert((at.line, at.column), e.args.len());
         for a in &e.args {
@@ -2529,6 +2594,19 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         };
         if let Some(e) = effect {
             self.body.direct.push((e.into(), format!("{name}!"), line));
+        }
+        match name.as_str() {
+            "bail" | "panic" | "unreachable" | "anyhow" | "format_err" => self.exit(line, format!("{name}!"), None, message(&m.tokens)),
+            "ensure" | "assert" => {
+                if let Ok(args) = m.parse_body_with(Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated) {
+                    if let Some(c) = args.first() {
+                        let rest: proc_macro2::TokenStream = args.iter().skip(1).map(|a| a.to_token_stream()).collect();
+                        let msg = if rest.is_empty() { String::new() } else { message(&rest) };
+                        self.exit(line, format!("{name}!"), Some(format!("unless {}", cond_text(c))), msg);
+                    }
+                }
+            }
+            _ => {}
         }
         // `write!(w, ..)`: a write to `w`.
         if name == "write" || name == "writeln" {

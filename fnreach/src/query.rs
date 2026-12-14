@@ -1005,4 +1005,54 @@ pub fn wraps() { through(Wrapped(Action::Logout)); }
         assert!(p.starts_with("no call path") && p.contains("for the values passed") && p.contains("`action` = `Action::Get`"), "{p}");
         assert!(path(&k, "crate::login", "save").unwrap().contains("-> crate::save"));
     }
+
+    /// `show` lists where a function returns an error, panics or warns, with the condition and
+    /// the message, in its closures too, before the effects.
+    #[test]
+    fn show_lists_errors_and_warnings() {
+        let dir = std::env::temp_dir().join(format!("fnreach-test-exits-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n").unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            r#"
+pub struct Shell;
+impl Shell { pub fn warn(&mut self, m: String) { eprintln!("{m}"); } }
+pub fn check(name: &str, sh: &mut Shell) -> Result<(), String> {
+    if name.is_empty() {
+        return Err("name cannot be empty".to_string());
+    }
+    if name == "test" {
+        anyhow::bail!("invalid name `{}`: \
+                       it is reserved", name);
+    }
+    anyhow::ensure!(name.len() < 64, "too long");
+    if name.contains('X') {
+        sh.warn(format!("`{}` is not lowercase", name));
+    }
+    std::fs::write(name, "").with_context(|| format!("failed to write `{}`", name))?;
+    let _ = Some(1).map(|v| if v > 1 { panic!("no") } else { v });
+    Ok(())
+}
+"#,
+        )
+        .unwrap();
+        let mut k = crate::parse::load_crate(&dir).unwrap();
+        crate::analyze::analyze(&mut k, &BTreeMap::new(), None, &Default::default());
+        let spec = crate::spec::Spec { effect_rules: BTreeMap::new(), nodes: BTreeMap::new() };
+        let out = crate::render::show(&k, &spec, &[], "crate::check", &Default::default()).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        let at = out.find("errors and warnings (6,").unwrap_or_else(|| panic!("{out}"));
+        assert!(at < out.find("\neffects (").unwrap(), "{out}");
+        for l in [
+            "  6  Err(..)  under `if name.is_empty()`  \"name cannot be empty\"",
+            "  9  bail!  under `if name == \"test\"`  \"invalid name `{}`: it is reserved\"",
+            "  12  ensure!  under `unless name.len() < 64`  \"too long\"",
+            "  14  .warn(..)  under `if name.contains('X')`  \"`{}` is not lowercase\"",
+            "  16  .with_context(..)  \"failed to write `{}`\"",
+            "  17  panic!  under `if v > 1`  \"no\"",
+        ] {
+            assert!(out.contains(&format!("{l}\n")), "{l}\n{out}");
+        }
+    }
 }

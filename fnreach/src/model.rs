@@ -343,6 +343,11 @@ pub struct Func {
     /// Calls of a value rather than of a named function (`exec(gctx, args)`, `(self.f)(x)`):
     /// the line of the called expression and how many arguments it passes.
     pub ptr_calls: Vec<(usize, usize)>,
+    /// Where the function returns an error, panics or warns the user, in source order: (line,
+    /// what: `bail!`, `Err(..)`, `ensure!`, `panic!`, `.warn(..)`, `.context(..)` .., the
+    /// conditions it is under as in `conds`, the message: its first string literal, or the
+    /// expression as written).
+    pub exits: Vec<(usize, String, String, String)>,
     /// Calls of a function value taken out of a field by a pattern or a copy
     /// (`if let Some(Filter(f)) = &self.filter { f(x) }`): the struct (`Self`, or `*` when
     /// not known), the field, the line.

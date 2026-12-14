@@ -7,7 +7,7 @@ cargo build --release
 $fx = ".\target\release\fnreach.exe"
 & $fx --root demo/notes overview                             # the crate's parts, where I/O happens, dispatch, central types
 & $fx --root demo/notes type Note                            # who makes a Note, who takes one (&mut/&/value), which methods others call
-& $fx --root demo/notes show crate::cli::run                 # effects with their chains, callers with call sites, sibling fns
+& $fx --root demo/notes show crate::cli::run                 # calls in order, errors and warnings, effects with their chains, callers, sibling fns
 & $fx --root demo/notes show crate::cli::run --effect fs.write   # yes/no, one whole call chain, then every call that leads to it
 & $fx --root demo/notes callers storage::append              # who calls it, then every transitive caller
 & $fx --root demo/notes callers std::fs::write                # a dependency function: the calls of it that lead to an effect

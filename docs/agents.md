@@ -17,7 +17,7 @@ when the question is one of these, because one call replaces a series of searche
     fnreach callers NODE                      every caller of a function, up to `main`, with the file:line of each call
     fnreach path FROM TO                      the chain of calls from one function to another, with file:line
     fnreach show NODE --effect NAME[,NAME..]  whether a function can do an effect through any chain of calls: the chain, and every place it happens
-    fnreach show NODE [NODE..]                a function's effects, its calls in source order with the condition each is under, its callers
+    fnreach show NODE [NODE..]                a function's calls in source order with the condition each is under, where it returns an error, panics or warns (line, condition, message), its effects, its callers
     fnreach in FILE                           the functions of a file, one line each
 
 NODE is a path or a unique tail of one (`Config::load`, `main`), or FILE.rs:LINE.
@@ -28,7 +28,8 @@ A caller in the graph *can* reach the function; a call printed `under` a conditi
 arm, an `if`) runs only when it holds. Before saying that a caller does reach it through such
 a call, read that one function and check which value the caller passes.
 Add `2>/dev/null` to drop warnings. For anything else (what the code does with values,
-messages, parsing), read the source.
+parsing, a message built in another crate), read the source. Cite the line numbers fnreach or
+`grep -n` print; do not count lines in a printed range.
 ```
 
 ## What agents get wrong, and what to tell them

@@ -112,7 +112,7 @@ Run it in a crate's directory, or pass `--root DIR`.
 |---|---|
 | `fnreach overview` | The crate's design on one screen: its parts and the calls between them, where I/O happens, the entry points and the `match`es that dispatch, the types in the most signatures, the functions called from the most parts |
 | `fnreach type NAME` | Where values of one type come from and go: the functions that make one, take one (`&mut`, `&`, by value), the struct fields that hold one, its methods by how many functions in other parts call them |
-| `fnreach show NODE..` | Each effect with the places it happens, what is not ruled out, the function's calls in source order with the condition each is under, its callers |
+| `fnreach show NODE..` | The function's calls in source order with the condition each is under, where it returns an error, panics or warns (with the message), each effect with the places it happens, what is not ruled out, its callers |
 | `fnreach show NODE --effect net,process` | Yes, possible, unknown or no for each effect, with the whole chain and every other call that leads to it |
 | `fnreach callers NODE` | Who calls it, as a tree up to the entry points |
 | `fnreach path FROM TO` | A shortest chain of calls between two functions |
