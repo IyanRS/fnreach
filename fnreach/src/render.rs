@@ -359,9 +359,19 @@ const EXITS_SHOWN: usize = 20;
 fn workspace_calls(k: &Crate, f: &crate::model::Func, ext: &crate::analyze::Extern, full: bool) -> String {
     let mut by: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     let own = k.fns.values().filter(|g| g.id == f.id || g.owner.as_deref() == Some(f.id.as_str()));
+    // One function under several paths (`use` aliases of it): once, under its shortest path.
+    let mut canon: BTreeMap<(&str, &str), &str> = BTreeMap::new();
+    for (p, _) in own.clone().flat_map(|g| g.ext_calls.iter()) {
+        let Some((file, line, _)) = ext.get(&format!("at {p}")).and_then(|v| v.first()) else { continue };
+        let p = p.as_str();
+        let c = canon.entry((file.as_str(), line.as_str())).or_insert(p);
+        if (p.len(), p) < (c.len(), *c) {
+            *c = p;
+        }
+    }
     for (p, l) in own.flat_map(|g| g.ext_calls.iter()) {
-        if ext.contains_key(&format!("at {p}")) {
-            by.entry(p.as_str()).or_default().push(*l);
+        if let Some((file, line, _)) = ext.get(&format!("at {p}")).and_then(|v| v.first()) {
+            by.entry(canon[&(file.as_str(), line.as_str())]).or_default().push(*l);
         }
     }
     if by.is_empty() {
