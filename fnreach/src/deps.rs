@@ -10,8 +10,9 @@
 //! its own dependencies' keys. A path dependency's summary is cached under its sources' hash,
 //! its features, the index file, the rules and the keys of what it depends on.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::analyze::{self, Extern};
 use crate::check::witness;
@@ -275,7 +276,9 @@ const PLACES: usize = 8;
 fn places(k: &crate::model::Crate) -> BTreeMap<String, Vec<(String, String, bool)>> {
     use crate::model::Hop;
     type Set = Vec<(bool, usize, String)>;
-    let key = |s: &str| s.split(" (").next().unwrap_or(s).to_string();
+    fn key(s: &str) -> &str {
+        s.split(" (").next().unwrap_or(s)
+    }
     let add = |set: &mut Set, item: (bool, usize, String)| -> bool {
         let kk = key(&item.2);
         if let Some(i) = set.iter().position(|x| key(&x.2) == kk) {
@@ -285,15 +288,19 @@ fn places(k: &crate::model::Crate) -> BTreeMap<String, Vec<(String, String, bool
             }
             return false;
         }
+        let kk = kk.to_string();
         set.push(item);
         set.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
         set.truncate(PLACES);
         set.iter().any(|x| key(&x.2) == kk)
     };
-    let mut at: BTreeMap<(String, String), Set> = BTreeMap::new();
-    for (id, f) in &k.fns {
+    // Functions by their place in `k.fns`, so the keys are cheap.
+    let ids: Vec<&String> = k.fns.keys().collect();
+    let pos: HashMap<&str, usize> = ids.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
+    let mut at: HashMap<(usize, &str), Set> = HashMap::new();
+    for (n, f) in k.fns.values().enumerate() {
         let file = k.rel(&f.file);
-        let mut own: Vec<(String, (bool, usize, String))> = vec![];
+        let mut own: Vec<(&str, (bool, usize, String))> = vec![];
         for (e, p, line, unsure, chain) in &f.ext_sites {
             let place = match chain.rsplit(" -> ").find(|h| h.contains(" at ")) {
                 Some(end) if !chain.is_empty() => end.to_string(),
@@ -301,29 +308,44 @@ fn places(k: &crate::model::Crate) -> BTreeMap<String, Vec<(String, String, bool
                 _ if e == "env" => format!("{p}{} at {file}:{line}", crate::render::arg_note(k, f, *line, p)),
                 _ => format!("{p} at {file}:{line}"),
             };
-            own.push((e.clone(), (*unsure, place.matches("(under ").count(), place)));
+            own.push((e.as_str(), (*unsure, place.matches("(under ").count(), place)));
         }
         // Of a function's `.unwrap()`s, the summary keeps the one that is its witness: a
         // large dependency has thousands.
         for (e, source, line) in f.direct.iter().filter(|(_, s, _)| !s.starts_with('.')) {
-            own.push((e.clone(), (false, 0, format!("{source} at {file}:{line}"))));
+            own.push((e.as_str(), (false, 0, format!("{source} at {file}:{line}"))));
         }
         for (e, item) in own {
-            if f.effects.contains_key(&e) {
-                add(at.entry((id.clone(), e)).or_default(), item);
+            if let Some((e, _)) = f.effects.get_key_value(e) {
+                add(at.entry((n, e.as_str())).or_default(), item);
             }
         }
     }
+    // Each set's version, and the version of a callee's set a caller last took through a call
+    // of that kind (plain, or one of several targets): taking the same set again changes nothing (a set only gets better, so what it dropped stays out).
+    let mut ver: HashMap<(usize, &str), u32> = at.keys().map(|k| (*k, 1)).collect();
+    let mut seen: HashMap<(usize, usize, &str, bool), u32> = HashMap::new();
     for _ in 0..20 {
         let mut changed = false;
-        for (id, f) in &k.fns {
+        for (n, f) in k.fns.values().enumerate() {
             for (t, _, hop) in &f.calls {
-                let Some(g) = k.fns.get(t) else { continue };
+                let (Some(g), Some(&tn)) = (k.fns.get(t), pos.get(t.as_str())) else { continue };
                 for e in g.effects.keys().filter(|e| f.effects.contains_key(*e)) {
-                    let Some(theirs) = at.get(&(t.clone(), e.clone())).cloned() else { continue };
-                    let mine = at.entry((id.clone(), e.clone())).or_default();
+                    let e = e.as_str();
+                    let Some(&v) = ver.get(&(tn, e)) else { continue };
+                    let unsure = *hop != Hop::Call;
+                    if seen.insert((n, tn, e, unsure), v) == Some(v) {
+                        continue;
+                    }
+                    let theirs = at[&(tn, e)].clone();
+                    let mine = at.entry((n, e)).or_default();
+                    let mut grew = false;
                     for (u, c, p) in theirs {
-                        changed |= add(mine, (u || *hop != Hop::Call, c, p));
+                        grew |= add(mine, (u || unsure, c, p));
+                    }
+                    if grew {
+                        *ver.entry((n, e)).or_default() += 1;
+                        changed = true;
                     }
                 }
             }
@@ -333,9 +355,11 @@ fn places(k: &crate::model::Crate) -> BTreeMap<String, Vec<(String, String, bool
         }
     }
     let mut out: BTreeMap<String, Vec<(String, String, bool)>> = BTreeMap::new();
-    for ((id, e), set) in at {
+    let mut sets: Vec<_> = at.into_iter().collect();
+    sets.sort_by(|a, b| a.0.cmp(&b.0));
+    for ((n, e), set) in sets {
         if set.len() > 1 {
-            out.entry(id).or_default().extend(set.into_iter().map(|(u, _, p)| (e.clone(), p, u)));
+            out.entry(ids[n].clone()).or_default().extend(set.into_iter().map(|(u, _, p)| (e.to_string(), p, u)));
         }
     }
     out
@@ -502,6 +526,63 @@ pub(crate) fn skipped(name: &str) -> bool {
 }
 
 /// Summaries of the registry crates the crate at `root` depends on, transitively, into `ext`.
+/// A dependency to summarize: where it is, the features it is built with, and the summaries
+/// of the crates below it (their places in `frags`).
+struct Job<'a> {
+    slot: usize,
+    name: String,
+    version: String,
+    dir: PathBuf,
+    enabled: Option<&'a BTreeSet<String>>,
+    file: Option<PathBuf>,
+    deps: Vec<usize>,
+    missing: Extern,
+    scope: Vec<(String, String, bool)>,
+}
+
+/// Read, analyze and summarize one dependency, and write its summary to the cache.
+fn summarize(job: &Job, below: &[Arc<Extern>], rules: &BTreeMap<String, String>) -> Result<Extern, String> {
+    let Job { name, version, dir, enabled, file, .. } = job;
+    let mut k = parse::load_crate_with(dir, *enabled).map_err(|e| format!("deps: {name} {version} not read: {e}"))?;
+    // Sites inside it show as `git2-0.20.1/src/build.rs:288`: the crate, and the path under the
+    // registry's source directory.
+    if let Some(parent) = dir.parent() {
+        k.root = parent.to_path_buf();
+    }
+    // The summaries of the crates below it, in the order they were made.
+    let mut sub = job.missing.clone();
+    for fx in below {
+        sub.extend(fx.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
+    sub.insert(SCOPE.into(), job.scope.clone());
+    analyze::analyze(&mut k, rules, None, &sub);
+    sub.remove(SCOPE);
+    let prefix = format!("{name}::");
+    let mut fx = Extern::new();
+    let mut at = places(&k);
+    for (id, f) in k.fns.iter().filter(|(_, f)| f.owner.is_none()) {
+        let Some(rest) = id.strip_prefix("crate::") else { continue };
+        io_entry(f, &format!("{prefix}{rest}"), &mut fx);
+        if f.effects.is_empty() && f.unknown.is_empty() {
+            continue;
+        }
+        fx.insert(format!("{prefix}{rest}"), summary(&k, id, f, &prefix));
+        if let Some(v) = at.remove(id) {
+            fx.insert(format!("places {prefix}{rest}"), v);
+        }
+    }
+    fx.extend(analyze::alias_entries(&k, &prefix));
+    into_iter_next(&k, &prefix, &mut fx);
+    fx.insert(format!("crate {name}"), vec![]);
+    fx.extend(k.activated.iter().map(|p| (format!("calls {p}"), vec![])));
+    export_aliases(&k, &prefix, &mut fx, &sub);
+    if let Some(f) = file {
+        let _ = std::fs::create_dir_all(f.parent().unwrap());
+        let _ = std::fs::write(f, pack(&fx));
+    }
+    Ok(fx)
+}
+
 fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features, ext: &mut Extern, warnings: &mut Vec<String>) -> String {
     let Some(lock_path) = root.ancestors().map(|d| d.join("Cargo.lock")).find(|p| p.exists()) else { return String::new() };
     let Some(lock) = read_toml(&lock_path) else { return String::new() };
@@ -551,6 +632,7 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
     let mut keys: BTreeMap<usize, String> = BTreeMap::new();
     let (mut made, mut cached) = (0, 0);
     let mut substituted: Vec<String> = vec![];
+    let mut missing = Extern::new();
     let mut visiting = BTreeSet::new();
     // Post-order: a crate after the crates it depends on.
     fn visit(
@@ -585,16 +667,29 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
     // Each crate's library name, and the ones of every crate it depends on, directly or not.
     let mut names: BTreeMap<usize, String> = BTreeMap::new();
     let mut below: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
-    let (n_all, mut seen, mut said) = (order.len(), 0usize, 0u64);
+    // Each crate's summary, by its place in `order`, and the places of the crates below each
+    // crate: its analysis sees theirs only. One map of every summary made so far would make
+    // each crate cost as much as all the others (120 000 entries at the end, on cargo).
+    let mut frags: Vec<Extern> = vec![];
+    let mut below_at: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    let mut said = 0u64;
+    let mut jobs: Vec<Job> = vec![];
     for i in order {
-        seen += 1;
         let p = &pkgs[i];
         let mut b: BTreeSet<String> = BTreeSet::new();
+        let mut b_at: BTreeSet<usize> = BTreeSet::new();
         for j in p.deps.iter().filter_map(|d| resolve(d)) {
             b.extend(names.get(&j).cloned());
             b.extend(below.get(&j).into_iter().flatten().cloned());
+            if let Some(at) = below_at.get(&j) {
+                b_at.extend(at.iter().copied());
+            }
         }
         below.insert(i, b);
+        below_at.insert(i, b_at);
+        // This crate's place: empty unless it has a summary.
+        frags.push(Extern::new());
+        let slot = frags.len() - 1;
         if !p.registry {
             names.insert(i, p.name.replace('-', "_"));
             continue;
@@ -612,6 +707,7 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
             // Not downloaded (a dependency for another platform, such as `xattr` on Windows):
             // a call into it is an unknown, not nothing.
             ext.insert(format!("missing {}", p.name.replace('-', "_")), vec![]);
+            missing.insert(format!("missing {}", p.name.replace('-', "_")), vec![]);
             continue;
         };
         names.insert(i, lib_name(&dir).unwrap_or_else(|| p.name.replace('-', "_")));
@@ -632,57 +728,79 @@ fn load_registry(root: &Path, rules: &BTreeMap<String, String>, feats: &Features
             if let Some(f) = &file {
                 let _ = std::fs::File::options().write(true).open(f).and_then(|h| h.set_modified(std::time::SystemTime::now()));
             }
-            ext.extend(fx);
+            below_at.get_mut(&i).unwrap().insert(slot);
+            frags[slot] = fx;
             cached += 1;
             continue;
         }
         let Some(name) = lib_name(&dir) else { continue };
-        // The first run on a large dependency tree takes minutes: say so, and how far it is.
-        if t0.elapsed().as_secs() >= said + 5 {
-            said = t0.elapsed().as_secs();
-            eprintln!("fnreach: summarizing dependencies (once per crate version, then cached): {seen} of {n_all}, at {name} {}", p.version);
-        }
-        let mut k = match parse::load_crate_with(&dir, enabled) {
-            Ok(k) => k,
-            Err(e) => {
-                warnings.push(format!("deps: {name} {} not read: {e}", p.version));
-                continue;
-            }
-        };
-        // Sites inside it show as `git2-0.20.1/src/build.rs:288`: the crate, and the path
-        // under the registry's source directory.
-        if let Some(parent) = dir.parent() {
-            k.root = parent.to_path_buf();
-        }
+        below_at.get_mut(&i).unwrap().insert(slot);
+        let deps: Vec<usize> = below_at[&i].iter().copied().filter(|&j| j != slot).collect();
         // What a call fnreach cannot follow may run: only code of the crates it can reach.
-        ext.insert(SCOPE.into(), below[&i].iter().map(|n| (n.clone(), String::new(), false)).collect());
-        analyze::analyze(&mut k, rules, None, ext);
-        ext.remove(SCOPE);
-        let prefix = format!("{name}::");
-        let mut fx = Extern::new();
-        let mut at = places(&k);
-        for (id, f) in k.fns.iter().filter(|(_, f)| f.owner.is_none()) {
-            let Some(rest) = id.strip_prefix("crate::") else { continue };
-            io_entry(f, &format!("{prefix}{rest}"), &mut fx);
-            if f.effects.is_empty() && f.unknown.is_empty() {
-                continue;
+        let scope = below[&i].iter().map(|n| (n.clone(), String::new(), false)).collect();
+        jobs.push(Job { slot, name, version: p.version.clone(), dir, enabled, file, deps, missing: missing.clone(), scope });
+    }
+    // The crates not in the cache, each once the crates below it are done: on as many threads
+    // as there are cores. Each sees the same summaries in any order, so the result is the same.
+    let mut frags: Vec<Arc<Extern>> = frags.into_iter().map(Arc::new).collect();
+    let mut finished: Vec<bool> = vec![true; frags.len()];
+    for j in &jobs {
+        finished[j.slot] = false;
+    }
+    let n_jobs = jobs.len();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(n_jobs.max(1));
+    let (job_tx, job_rx) = std::sync::mpsc::channel::<(&Job, Vec<Arc<Extern>>)>();
+    let job_rx = std::sync::Mutex::new(job_rx);
+    std::thread::scope(|sc| {
+        let (out_tx, out_rx) = std::sync::mpsc::channel::<(usize, Result<Extern, String>)>();
+        for _ in 0..threads {
+            let (job_rx, out_tx) = (&job_rx, out_tx.clone());
+            sc.spawn(move || loop {
+                let Ok((job, below)) = job_rx.lock().unwrap().recv() else { break };
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| summarize(job, &below, rules)));
+                let r = r.unwrap_or_else(|_| Err(format!("deps: {} {} not read: fnreach panicked on it", job.name, job.version)));
+                if out_tx.send((job.slot, r)).is_err() {
+                    break;
+                }
+            });
+        }
+        drop(out_tx);
+        let mut pending: Vec<&Job> = jobs.iter().collect();
+        let (mut running, mut done_n) = (0usize, 0usize);
+        loop {
+            let ready: Vec<&Job> = pending.iter().copied().filter(|j| j.deps.iter().all(|&d| finished[d])).collect();
+            pending.retain(|j| !j.deps.iter().all(|&d| finished[d]));
+            for j in ready {
+                let below = j.deps.iter().map(|&d| frags[d].clone()).collect();
+                let _ = job_tx.send((j, below));
+                running += 1;
             }
-            fx.insert(format!("{prefix}{rest}"), summary(&k, id, f, &prefix));
-            if let Some(v) = at.remove(id) {
-                fx.insert(format!("places {prefix}{rest}"), v);
+            if running == 0 {
+                break;
+            }
+            let Ok((slot, r)) = out_rx.recv() else { break };
+            running -= 1;
+            done_n += 1;
+            finished[slot] = true;
+            match r {
+                Ok(fx) => {
+                    frags[slot] = Arc::new(fx);
+                    made += 1;
+                }
+                Err(w) => warnings.push(w),
+            }
+            // The first run on a large dependency tree takes a minute: say so, and how far it is.
+            if t0.elapsed().as_secs() >= said + 5 {
+                said = t0.elapsed().as_secs();
+                eprintln!("fnreach: summarizing dependencies (once per crate version, then cached): {done_n} of {n_jobs} done");
             }
         }
-        fx.extend(analyze::alias_entries(&k, &prefix));
-        into_iter_next(&k, &prefix, &mut fx);
-        fx.insert(format!("crate {name}"), vec![]);
-        fx.extend(k.activated.iter().map(|p| (format!("calls {p}"), vec![])));
-        export_aliases(&k, &prefix, &mut fx, ext);
-        if let Some(f) = &file {
-            let _ = std::fs::create_dir_all(f.parent().unwrap());
-            let _ = std::fs::write(f, pack(&fx));
-        }
+        drop(job_tx);
+    });
+    let frags: Vec<Extern> = frags.into_iter().map(|f| Arc::try_unwrap(f).unwrap_or_else(|f| (*f).clone())).collect();
+    // Every summary, for the crates of the workspace: later ones win, as they were made.
+    for fx in frags {
         ext.extend(fx);
-        made += 1;
     }
     if let Some(c) = &cache {
         prune_cache(c);

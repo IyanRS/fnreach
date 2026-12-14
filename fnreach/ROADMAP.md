@@ -511,3 +511,24 @@ On cargo: 23 functions gain an effect, all through libgit2 (`GitRepo::discover` 
 `GitRepo::init` and `libgit2::reset` write, `resolve_ref` reads); 3 `fs.read?` become certain.
 Functions with an unknown effect: 709 to 700; (function, effect) pairs 1536 to 1493. No change
 on just.
+
+### First run (done)
+
+A first run on cargo took 190 s, 160 of them summarizing its 364 registry crates. Now 30 s,
+16 of them for the crates. Apart from the wrong entries the first change removed, the
+summaries are the same, and so are cargo's and just's effects.
+- Each crate's analysis saw every summary made before it: 120 000 entries by the end, read in
+  full by several passes per crate, so a crate of a dozen functions took 0.35 s. It now sees
+  the summaries of the crates below it only, which is also all its cache key covers. Analysis:
+  117 s to 32 s. This fixed wrong summaries too: with two versions of a crate (rand_core 0.6
+  and 0.10), the one made last stood for both, and rand 0.10 got `?env` and the rest through
+  `BlockRng64`, which only rand_core 0.6 has. 111 summary entries in 9 crates lost a wrong
+  effect.
+- Where a dependency's effects happen (`places`) took 17 s, 9 of them on syn: a fixpoint that
+  took every callee's places again each round. A caller now takes a callee's again only when
+  they changed: 1.9 s.
+- Crates are summarized on all cores, each once the crates below it are done. A crate that
+  panics fnreach is a warning, not the end of the run.
+
+What is left on cargo: 6 s for the path dependencies (one after the other) and 5 s for cargo
+itself, which a warm run pays too.

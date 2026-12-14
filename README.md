@@ -126,8 +126,8 @@ command and option. [docs/usage.md](docs/usage.md) has the details: exact method
 with a rust-analyzer index, dependencies, your own effect rules, `--assume dry_run=true`.
 
 The first run on a crate reads its dependencies from cargo's source cache and summarizes each
-one, which takes minutes on a large dependency tree (it prints how far it is). The summaries
-are cached per crate version, and later runs take seconds: 3 on just, 15 on cargo.
+one, on all cores: 30 s for cargo's 364 on 16 cores (it prints how far it is). The summaries
+are cached per crate version, and later runs take seconds: 3 on just, 7 on cargo.
 
 ### Effects
 

@@ -66,7 +66,7 @@ functions. `changes REV` assumes the index is of REV.
 
 **Dependencies.** fnreach reads the crate's `Cargo.lock` and summarizes each registry dependency
 from cargo's source cache (`~/.cargo/registry/src`), bottom-up. The summaries are cached per
-crate version (`%LOCALAPPDATA%\fnreach\deps` or `~/.cache/fnreach/deps`). The first run on cargo (364 registry crates) took 10 minutes on a busy laptop; later runs load them in about 2 s. Binding
+crate version (`%LOCALAPPDATA%\fnreach\deps` or `~/.cache/fnreach/deps`). Crates whose dependencies are done are summarized at the same time, one per core. The first run on cargo (364 registry crates) takes 16 s for them on 16 cores, 30 s in all; later runs load them in under a second. Binding
 crates (`*-sys`) are not read; built-in rules mark the C functions that move data (curl,
 libgit2). Path dependencies (the workspace's own crates, such as `cargo-util`) are cached too,
 keyed by their sources, features, the index file and what they depend on, so an edit to one
