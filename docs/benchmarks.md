@@ -249,6 +249,26 @@ blind judge per task saw them next to the round's two grep-only answers.
   now; 9 and 10 before, 8 and 10 now): one judge's score of one answer is worth little, the
   claims behind it are what to read.
 
+### C1 and C2 once function pointers are followed (2026-12-14)
+
+fnreach then followed calls through function pointers: `path main cargo_new::mk` goes through
+`Exec::exec` and the call of the function value at cli.rs:494, and taking a function as a value
+is no longer a call. Two more fnreach runs per task, judged blind next to the same grep answers:
+
+| Task | grep and read | fnreach with the note | tokens | judge, grep | judge, fnreach |
+|---|---|---|---|---|---|
+| C1 | 369k, 364k | 213k, 211k | -42% | 9, 9 | 10, 8 |
+| C2 | 375k, 358k | 327k, 384k | -3% | 6, 7 | 5, 6.5 |
+
+- C2: both fnreach answers now give the real dispatch (`Exec::exec` calling the builtin at
+  cli.rs:494), and neither takes `expand_aliases` for it; one of the grep answers leaves that call
+  out. Tokens went from +5% to -3% against grep.
+- The C2 scores did not follow: what the judge took points for was the name validation (what
+  `PackageName::new` rejects, which checks are errors and which warnings) and line numbers off by
+  one to three, in all four answers. That part of the task is reading code, which fnreach does not
+  do. The grep answers moved again under a new judge (7.5 and 6 last time, 6 and 7 now).
+- C1 is unchanged: three fnreach calls, no file read, no false call site or chain.
+
 ## 4. Finding where to change (no gain)
 
 Eleven cargo issues: name the files a fix has to touch, from the issue's text. fnreach did not

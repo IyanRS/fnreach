@@ -29,5 +29,6 @@ are as recorded.
   report (`judge-C1.md` to `judge-C3.md`).
 - `measure5.py` and `answers5/`: C1 and C2 again after the fixes that round led to, the new
   fnreach answers next to the round's grep-only ones, judged again.
+- `measure6.py` and `answers6/`: the same once fnreach follows calls through function pointers.
 
 The transcripts themselves are not in the repository.
