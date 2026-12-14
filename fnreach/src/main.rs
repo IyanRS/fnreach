@@ -107,7 +107,9 @@ fn real_main() -> ExitCode {
     match run() {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("fnreach: {e}");
+            // On stdout, where the answer would have been: agents drop stderr to hide the
+            // warnings, and an ambiguous name then left them with no output at all.
+            println!("fnreach: {e}");
             ExitCode::from(2)
         }
     }

@@ -223,6 +223,32 @@ grep arm got cheaper) and is absent where it is not (C2). The answers were not b
 or so lower on average, within what one judge moves. The two low scores are a misread `callers`
 tree (fixed in the output) and an answer whose errors came from its own reading.
 
+### C1 and C2 after the fixes (2026-12-14)
+
+The low scores of that round went back to fnreach's output twice: a misread `callers` tree, and
+calls that failed with nothing on stdout (`main` named two functions, and the note's
+`2>/dev/null` hid the error). Fixes: lines below the first level of `callers` name what is called;
+errors go to stdout; `main` means the binary's `main`; a function taken as a value
+(`"new" => new::exec`) is printed as that in `path` and `callers`, not as a call; dynamic calls
+count their targets "in this crate". C1 and C2 were run twice more on that build, and a new
+blind judge per task saw them next to the round's two grep-only answers.
+
+| Task | grep and read | fnreach with the note | tokens | judge, grep | judge, fnreach |
+|---|---|---|---|---|---|
+| C1 | 369k, 364k | 211k, 211k | -42% | 8, 10 | 10, 9 |
+| C2 | 375k, 358k | 366k, 401k | +5% | 7.5, 6 | 7, 8.5 |
+
+- C1: no false call site and no false chain in either answer; both from three fnreach calls
+  and no file read.
+- C2: the best answer of the four was a fnreach one, and the other gave no false claim. One still
+  took `expand_aliases`, which looks the name up only to check for a clash with an alias, for
+  the dispatch: the real one calls a function pointer in `Exec::exec`, which fnreach does not
+  follow, so `path` shows the other chain. Tokens are even with grep: the task is mostly
+  reading.
+- The grep answers, judged again, moved by up to a point and a half (7 and 6 before, 7.5 and 6
+  now; 9 and 10 before, 8 and 10 now): one judge's score of one answer is worth little, the
+  claims behind it are what to read.
+
 ## 4. Finding where to change (no gain)
 
 Eleven cargo issues: name the files a fix has to touch, from the issue's text. fnreach did not

@@ -102,12 +102,21 @@ pub fn find_node(k: &Crate, name: &str) -> Result<String, String> {
             }
         }
         1 => Ok(hits[0].clone()),
+        // `main`: the binary's entry point, not `cli::main` or another function of that name.
+        _ if name == "main" && hits.iter().filter(|h| is_bin_main(h)).count() == 1 => {
+            Ok(hits.iter().find(|h| is_bin_main(h)).unwrap().to_string())
+        }
         n => {
             let shown: Vec<&str> = hits.iter().take(12).map(|s| s.as_str()).collect();
             let more = if n > 12 { format!(", and {} more", n - 12) } else { String::new() };
             Err(format!("`{name}` matches {n} nodes: {}{more}; give the full path", shown.join(", ")))
         }
     }
+}
+
+/// `crate::main` or `crate::bin_NAME::main`: where a binary starts.
+fn is_bin_main(id: &str) -> bool {
+    id == "crate::main" || id.strip_prefix("crate::").and_then(|r| r.strip_suffix("::main")).is_some_and(|m| m.starts_with("bin_") && !m.contains("::"))
 }
 
 /// For a module declared once per platform: which file fnreach read and which it did not.
@@ -206,6 +215,32 @@ fn rank(h: Hop) -> u8 {
         Hop::Drop => 3,
     }
 }
+
+/// `callee` appears on the caller's line `line` only as a value (`"new" => new::exec,`, a
+/// function passed as an argument), not called there.
+fn as_value(k: &Crate, caller: &str, line: usize, callee: &str) -> bool {
+    let Some(f) = k.fns.get(caller) else { return false };
+    let Ok(text) = std::fs::read_to_string(k.root.join(k.rel(&f.file))) else { return false };
+    let Some(code) = text.lines().nth(line.wrapping_sub(1)) else { return false };
+    let name = callee.rsplit("::").next().unwrap_or(callee);
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut seen = false;
+    for (i, _) in code.match_indices(name) {
+        let before = code[..i].chars().next_back();
+        let after = &code[i + name.len()..];
+        if before.is_some_and(word) || after.chars().next().is_some_and(word) {
+            continue;
+        }
+        let rest = after.trim_start();
+        if rest.starts_with('(') || rest.starts_with("::<") || rest.starts_with('!') {
+            return false;
+        }
+        seen = true;
+    }
+    seen
+}
+
+const VALUE_NOTE: &str = "  [not a call: the function runs where that value is called]";
 
 fn site(k: &Crate, caller: &str, line: usize) -> String {
     k.fns.get(caller).map(|f| format!("{}:{line}", k.rel(&f.file))).unwrap_or_default()
@@ -500,7 +535,10 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
             // Below the first level, name what is called: "calls it" read as a call of the function
             // asked about, and an agent listed the callers of a caller as its call sites.
             let callee = if d == 1 { "it".to_string() } else { short(id) };
-            let mut l = format!("{ind}<- {c}  (calls {callee} {}){}", sites(k, c, &all), hop_note(hop));
+            let val = all.len() == 1 && as_value(k, c, line, id);
+            let verb = if val { format!("takes {callee} as a value") } else { format!("calls {callee}") };
+            let vn = if val { VALUE_NOTE } else { "" };
+            let mut l = format!("{ind}<- {c}  ({verb} {}){}{vn}", sites(k, c, &all), hop_note(hop));
             let n_up = rev.get(c).map_or(0, |v| v.iter().filter(|e| !skip.contains(e.0)).count());
             let expand = d + 1 < depth;
             let again = seen.contains(c);
@@ -684,7 +722,8 @@ pub fn path(k: &Crate, from: &str, to: &str) -> Result<String, String> {
             for w in chain.windows(2) {
                 let (prev, _, _) = &w[0];
                 let (cur, line, hop) = &w[1];
-                out.push_str(&format!("  -> {cur}  (call at {}){}\n", site(k, prev, *line), hop_note(*hop)));
+                let v = as_value(k, prev, *line, cur);
+                out.push_str(&format!("  -> {cur}  ({} {}){}{}\n", if v { "taken as a value at" } else { "call at" }, site(k, prev, *line), hop_note(*hop), if v { VALUE_NOTE } else { "" }));
             }
             let n = chain.len() - 1;
             out.push_str(&format!("{n} call{} (a shortest chain; there may be others)\n", if n == 1 { "" } else { "s" }));
@@ -753,7 +792,8 @@ pub fn path_ext(k: &Crate, from: &str, to: &str) -> Result<String, String> {
     for w in chain.windows(2) {
         let (prev, _, _) = &w[0];
         let (cur, line, hop) = &w[1];
-        out.push_str(&format!("  -> {cur}  (call at {}){}\n", site(k, prev, *line), hop_note(*hop)));
+        let v = as_value(k, prev, *line, cur);
+                out.push_str(&format!("  -> {cur}  ({} {}){}{}\n", if v { "taken as a value at" } else { "call at" }, site(k, prev, *line), hop_note(*hop), if v { VALUE_NOTE } else { "" }));
     }
     let last = &chain[chain.len() - 1].0;
     let (_, p, line, _, c) = k.fns[last].ext_sites.iter().find(|(_, p, _, _, c)| hit(p, c)).unwrap();

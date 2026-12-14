@@ -27,5 +27,7 @@ are as recorded.
 - `measure4.py` and `answers4/`: the three tasks again on the build of 2026-12-14, with the
   note from that day: the agent ids, the answers under letters, `key.json`, and each judge's
   report (`judge-C1.md` to `judge-C3.md`).
+- `measure5.py` and `answers5/`: C1 and C2 again after the fixes that round led to, the new
+  fnreach answers next to the round's grep-only ones, judged again.
 
 The transcripts themselves are not in the repository.
