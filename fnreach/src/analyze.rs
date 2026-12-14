@@ -2299,8 +2299,37 @@ fn io_params(k: &Crate, guess: &Guess, ids: &[String], links: &[Link], ext_calls
             io.insert(f.id.clone(), s);
         }
     }
+    // A reader or writer kept in a struct: the fields the struct's methods read or write,
+    // by the struct's name. A field holds a reader or writer if its type is one of the
+    // struct's type parameters (`writer: W`) or std `Read`/`Write` behind `dyn`.
+    let param_fields: BTreeSet<(&str, &str)> =
+        k.modules.values().flat_map(|m| &m.param_fields).map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let io_field = |f: &Func, t: &RTy| -> Option<(String, String)> {
+        let RTy::Field(b, name) = t else { return None };
+        if **b != RTy::SelfTy {
+            return None;
+        }
+        let st = self_struct(f.self_ty.as_deref()?);
+        let ok = param_fields.contains(&(st, name.as_str()))
+            || matches!(guess.ty(f, t, 0), Some(Ty::Trait(tr)) if tr.starts_with("std::io::"));
+        ok.then(|| (st.to_string(), name.clone()))
+    };
+    let mut fields: BTreeSet<(String, String, bool)> = BTreeSet::new();
+    for f in k.fns.values().filter(|f| f.self_ty.is_some()) {
+        for (m, l, c, _) in &f.method_calls {
+            if let (Some(w), Some((st, n))) = (io_method(m), f.recv_rtys.get(&(*l, *c)).and_then(|t| io_field(f, t))) {
+                fields.insert((st, n, w));
+            }
+        }
+        for (_, _, t) in &f.macro_writes {
+            if let Some((st, n)) = t.as_ref().and_then(|t| io_field(f, t)) {
+                fields.insert((st, n, true));
+            }
+        }
+    }
     for _ in 0..8 {
         let mut add: Vec<(String, (usize, bool))> = vec![];
+        let mut add_f: Vec<(String, String, bool)> = vec![];
         for (id, l) in ids.iter().zip(links) {
             let f = &k.fns[id];
             for ((line, col), args) in &f.const_args {
@@ -2313,16 +2342,49 @@ fn io_params(k: &Crate, guess: &Guess, ids: &[String], links: &[Link], ext_calls
                         }
                     }
                 }
+                // `self.formatter.write_null(&mut self.writer)`: the field, handed on.
+                for (apos, t) in &args.tys {
+                    let Some((st, n)) = io_field(f, t) else { continue };
+                    let (ws, _) = callee_io(k, &io, l.4.get(&(*line, *col)), ext_calls.get(id), *line, args, *apos, ext);
+                    for w in ws {
+                        if !fields.contains(&(st.clone(), n.clone(), w)) {
+                            add_f.push((st.clone(), n.clone(), w));
+                        }
+                    }
+                }
+            }
+            // `Self { writer }`: a parameter kept in a field the struct reads or writes.
+            for (st, n, p) in &f.param_stores {
+                let st = if st == "Self" { f.self_ty.as_deref().map(self_struct).unwrap_or("") } else { st.as_str() };
+                let Some(fpos) = pos_of(f, p) else { continue };
+                for w in [true, false] {
+                    if fields.contains(&(st.to_string(), n.clone(), w)) && !io.get(id).is_some_and(|s| s.contains(&(fpos, w))) {
+                        add.push((id.clone(), (fpos, w)));
+                    }
+                }
             }
         }
-        if add.is_empty() {
+        if add.is_empty() && add_f.is_empty() {
             break;
         }
         for (id, x) in add {
             io.entry(id).or_default().insert(x);
         }
+        fields.extend(add_f);
     }
     io
+}
+
+/// An import of std's own (`std::io`, `core::fmt`, `alloc::vec`).
+fn std_module(u: &[String]) -> bool {
+    matches!(u.first().map(String::as_str), Some("std" | "core" | "alloc"))
+}
+
+/// The struct an impl is for, by its name: `Serializer` for `&'a mut Serializer<W, F>`.
+fn self_struct(t: &str) -> &str {
+    let t = t.split('<').next().unwrap_or(t);
+    let t = t.rsplit(|c: char| c.is_whitespace() || c == '&').find(|x| !x.is_empty()).unwrap_or(t);
+    last_seg(t)
 }
 
 /// A reader or writer of a known std type handed to a function that reads or writes that
@@ -3777,7 +3839,9 @@ impl<'a> Resolver<'a> {
         let k = self.k;
         let m = k.modules.get(module)?;
         let local = format!("{module}::{name}");
-        if k.fns.contains_key(&local) || k.modules.contains_key(&local) || m.types.iter().any(|t| t.name == name) {
+        // A module and an import of the same name are `cfg` alternatives: the import (see `canon`).
+        let module_only = k.modules.contains_key(&local) && m.uses.get(name).is_some_and(|u| std_module(u));
+        if k.fns.contains_key(&local) || (k.modules.contains_key(&local) && !module_only) || m.types.iter().any(|t| t.name == name) {
             return Some(split(&local));
         }
         if let Some(u) = m.uses.get(name) {
@@ -3807,7 +3871,11 @@ impl<'a> Resolver<'a> {
         let mut cur = "crate".to_string();
         for (i, s) in segs.iter().enumerate().skip(1) {
             let child = format!("{cur}::{s}");
-            if self.k.modules.contains_key(&child) {
+            // A module and an import of a std module of the same name are `cfg` alternatives
+            // (`mod imp` without std, `use std::io as imp` with it): the import, the usual build.
+            // (`mod run; pub use run::run;` is not one: a module and a function.)
+            let imported = self.k.modules.get(&cur).and_then(|m| m.uses.get(s)).is_some_and(|u| std_module(u));
+            if self.k.modules.contains_key(&child) && !imported {
                 cur = child;
                 continue;
             }
@@ -4239,6 +4307,77 @@ pub fn mine(w: &mut dyn Write) { render(w); }
         assert!(f("direct").effects.contains_key("fs.write"), "{:?}", keys("direct"));
         // A writer of its own caller's: nothing here.
         assert!(f("mine").effects.is_empty() && f("mine").unknown.is_empty(), "{:?}", keys("mine"));
+    }
+
+    #[test]
+    fn a_writer_kept_in_a_struct_is_the_callers() {
+        let dir = std::env::temp_dir().join(format!("fnreach-test-iofield-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n").unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            r#"
+use std::io::Write;
+pub trait Fmt { fn write_null<W: ?Sized + Write>(&mut self, w: &mut W) { w.write_all(b"null").ok(); } }
+pub struct Compact;
+impl Fmt for Compact {}
+pub struct Ser<W, F> { writer: W, formatter: F }
+impl<W: Write> Ser<W, Compact> { pub fn new(writer: W) -> Self { Ser::with_formatter(writer, Compact) } }
+impl<W: Write, F: Fmt> Ser<W, F> {
+    pub fn with_formatter(writer: W, formatter: F) -> Self { Ser { writer, formatter } }
+    pub fn null(&mut self) { self.formatter.write_null(&mut self.writer); }
+}
+pub fn to_writer<W: Write>(writer: W) { let mut s = Ser::new(writer); s.null(); }
+pub struct Wrap<W>(W);
+impl<W: Write> Wrap<W> { pub fn put(&mut self) { write!(self.0, "x").ok(); } }
+pub fn wrap<W: Write>(w: W) -> Wrap<W> { Wrap(w) }
+pub struct Count { n: usize }
+impl Count { pub fn new(n: usize) -> Self { Count { n } } }
+pub fn save(f: std::fs::File) { to_writer(f); }
+pub fn shown() { let e = std::io::stderr(); wrap(e); }
+pub fn buf() { let v: Vec<u8> = Vec::new(); to_writer(v); }
+"#,
+        )
+        .unwrap();
+        let mut k = crate::parse::load_crate(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        analyze(&mut k, &BTreeMap::new(), None, &Extern::new());
+        let f = |n: &str| &k.fns[&format!("crate::{n}")];
+        let keys = |n: &str| (f(n).effects.keys().cloned().collect::<Vec<_>>(), f(n).unknown.keys().cloned().collect::<Vec<_>>());
+        assert_eq!(f("Ser::with_formatter").io_params, vec![(0, true)]);
+        assert_eq!(f("to_writer").io_params, vec![(0, true)]);
+        assert_eq!(f("wrap").io_params, vec![(0, true)]);
+        assert!(f("Count::new").io_params.is_empty());
+        assert!(f("save").effects.contains_key("fs.write"), "{:?}", keys("save"));
+        assert!(f("shown").effects.contains_key("stderr"), "{:?}", keys("shown"));
+        assert!(f("buf").effects.is_empty() && f("buf").unknown.is_empty(), "{:?}", keys("buf"));
+    }
+
+    #[test]
+    fn a_writer_handed_to_a_dependency_is_the_callers() {
+        let dir = std::env::temp_dir().join(format!("fnreach-test-ioext-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n").unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            r#"
+pub fn show(v: &u8) { let e = std::io::stderr(); dep::to_writer(e, v).ok(); }
+pub fn keep(v: &u8) { let b: Vec<u8> = Vec::new(); dep::to_writer(b, v).ok(); }
+pub fn pass<W: std::io::Write>(w: W, v: &u8) { dep::to_writer(w, v).ok(); }
+"#,
+        )
+        .unwrap();
+        let mut k = crate::parse::load_crate(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut ext = Extern::new();
+        ext.insert("crate dep".into(), vec![]);
+        ext.insert("dep::to_writer".into(), vec![]);
+        ext.insert("io dep::to_writer".into(), vec![("write".into(), "0".into(), false)]);
+        analyze(&mut k, &BTreeMap::new(), None, &ext);
+        let f = |n: &str| &k.fns[&format!("crate::{n}")];
+        assert!(f("show").effects.contains_key("stderr"), "{:?}", f("show").effects.keys().collect::<Vec<_>>());
+        assert!(f("keep").effects.is_empty());
+        assert_eq!(f("pass").io_params, vec![(0, true)]);
     }
 
     #[test]

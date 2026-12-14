@@ -185,6 +185,9 @@ pub struct Module {
     pub path: String,
     /// Declared field types of the structs defined here: (struct, field or tuple index) -> type.
     pub fields: BTreeMap<(String, String), DTy>,
+    /// Fields whose type is one of the struct's own type parameters (`writer: W`, through
+    /// `&mut` or `Box`): what the user of the struct puts there.
+    pub param_fields: BTreeSet<(String, String)>,
     /// Struct -> the names of the types its fields hold by value (and so drop with it): not
     /// what a field only refers to.
     pub owns: BTreeMap<String, BTreeSet<String>>,
@@ -327,6 +330,9 @@ pub struct Func {
     /// closure written there or a function named there, 4 anything else (what a call
     /// returned, a local, another field).
     pub field_stores: Vec<(String, String, u8)>,
+    /// A parameter put as it is in a struct's field: (the struct as written, `Self` too; the
+    /// field or tuple index; the parameter). `Self { writer }`, `Wrapper(w)`.
+    pub param_stores: Vec<(String, String, String)>,
     /// Calls of a function value kept in a field that only parameters are put in: the code
     /// of the crate's user. (line, the field, the functions that take it.)
     pub given_calls: Vec<(usize, String, Vec<String>)>,

@@ -130,6 +130,16 @@ does. At a call, the effect goes to the caller and depends on what it passes:
 `render(&mut vec)` does nothing. A dependency's summary keeps these parameters, so a call into
 it gets the same treatment. Inside the function the parameter is not a hole.
 
+A writer kept in a struct counts too. serde_json's `to_writer(writer, ..)` hands the writer to
+`Serializer::new`, which stores it in the field `writer`, and `Serializer`'s methods hand
+`&mut self.writer` to `Formatter` methods that write it. A struct's methods "write a field"
+when they call `Write` methods on it, `write!` to it, or hand it to a function that writes
+that parameter. The field must be typed by one of the struct's type parameters
+(`writer: W`) or by std `Read`/`Write` behind `dyn`. A function that stores a parameter in
+such a field (`Self { writer }`, `Wrapper(w)`, `self.w = w`) writes that parameter. So
+`to_writer(file, ..)` writes a file. The writer is charged when it is stored, not when the
+methods run.
+
 Impls a `macro_rules!` writes are read once from the macro's body, with each `$var` as a name
 of its own (`fn $feature()` shows as `__feature`). aho-corasick's `SearcherT` impls come from a
 macro. Without them every regex search had `thread`, `fs.read` and `fs.write` unknown.
@@ -271,8 +281,9 @@ most answers end at.
   stored, or a closure a library calls later, is not. When such a call is in the crate, its
   answer is `unknown` rather than "no". Trait impls a library calls back are followed only as
   described above, and `Display` impls invoked implicitly are not tracked.
-- A reader or writer a function keeps in a struct (`Serializer::new(writer)`, as in
-  `serde_json::to_writer`) is not followed. Only one handed from parameter to parameter is.
+- A reader or writer kept in a struct is followed only into a field typed by one of the
+  struct's type parameters or by `dyn Read`/`dyn Write`, and only when it is stored as it is
+  (`BufWriter::new(w)` stored is not).
   `Drop` impls only give possible effects.
 - A SCIP index is a snapshot for one target and has to be remade after edits. Without one,
   method calls whose receiver's type is not written down are matched by name, and the graph

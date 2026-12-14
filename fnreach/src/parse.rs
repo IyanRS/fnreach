@@ -233,6 +233,7 @@ fn walk_module(k: &mut Crate, cx: ModCtx, attrs: &[syn::Attribute], items: &[syn
         fields: BTreeMap::new(),
         owns: BTreeMap::new(),
         derefs: BTreeMap::new(),
+        param_fields: BTreeSet::new(),
         aliases: BTreeMap::new(),
         uses_alt: BTreeMap::new(),
         trait_fns: BTreeMap::new(),
@@ -804,6 +805,7 @@ impl Func {
             argc: b.argc,
             field_calls: b.field_calls,
             field_stores: b.field_stores,
+            param_stores: b.param_stores,
             given_calls: vec![],
             n_params: None,
             cfg: String::new(),
@@ -997,7 +999,8 @@ fn path_segs(p: &syn::Path) -> Segs {
 /// The first trait in `bounds` as a `DTy::Dyn`, with its `Item = T` binding (iterators).
 fn first_trait<'a>(bounds: impl IntoIterator<Item = &'a syn::TypeParamBound>, g: &Generics) -> Option<DTy> {
     bounds.into_iter().find_map(|b| match b {
-        syn::TypeParamBound::Trait(t) => {
+        // `?Sized` says nothing of the methods.
+        syn::TypeParamBound::Trait(t) if !matches!(t.modifier, syn::TraitBoundModifier::Maybe(_)) => {
             let item = t.path.segments.last().and_then(|s| match &s.arguments {
                 syn::PathArguments::AngleBracketed(a) => a.args.iter().find_map(|x| match x {
                     syn::GenericArgument::AssocType(at) if at.ident == "Item" => dty(&at.ty, g),
@@ -1199,6 +1202,7 @@ struct Body {
     value_calls: Vec<(String, usize)>,
     field_calls: Vec<(String, String, usize)>,
     field_stores: Vec<(String, String, u8)>,
+    param_stores: Vec<(String, String, String)>,
     argc: BTreeMap<(usize, usize), usize>,
     /// Closures written directly in this body: (index in `BodyVisitor::closures`, line, column).
     closures: Vec<(usize, usize, usize)>,
@@ -1866,6 +1870,9 @@ impl<'ast> Visit<'ast> for BodyVisitor {
                 if let (syn::Member::Named(n), Some(st)) = (&f.member, e.path.segments.last()) {
                     let kind = self.store_kind(&f.expr, &n.to_string());
                     self.body.field_stores.push((st.ident.to_string(), n.to_string(), kind));
+                    if let Some(p) = self.given_param(&f.expr) {
+                        self.body.param_stores.push((st.ident.to_string(), n.to_string(), p));
+                    }
                 }
                 self.sink(&f.expr, Sink::Struct(path_segs(&e.path)));
                 // A function (not a local) as the value: `drop: object_drop::<E> as unsafe fn(..)`.
@@ -1891,6 +1898,9 @@ impl<'ast> Visit<'ast> for BodyVisitor {
         if let syn::Expr::Field(syn::ExprField { member: syn::Member::Named(n), base, .. }) = &*e.left {
             let kind = self.store_kind(&e.right, &n.to_string());
             self.body.field_stores.push((of_self(base).to_string(), n.to_string(), kind));
+            if let (true, Some(p)) = (matches!(&**base, syn::Expr::Path(b) if b.path.is_ident("self")), self.given_param(&e.right)) {
+                self.body.param_stores.push(("Self".into(), n.to_string(), p));
+            }
         }
         visit::visit_expr_assign(self, e);
     }
@@ -2129,6 +2139,18 @@ impl<'ast> Visit<'ast> for BodyVisitor {
     }
 
     fn visit_expr_call(&mut self, e: &'ast syn::ExprCall) {
+        // `Wrapper(w)`, `Self(w)`: a parameter into a tuple struct's field.
+        if let syn::Expr::Path(p) = &*e.func {
+            if let Some(last) = p.path.segments.last().map(|s| s.ident.to_string()) {
+                if last.starts_with(|c: char| c.is_ascii_uppercase()) && !["Some", "Ok", "Err"].contains(&last.as_str()) {
+                    for (i, a) in e.args.iter().enumerate() {
+                        if let Some(q) = self.given_param(a) {
+                            self.body.param_stores.push((last.clone(), i.to_string(), q));
+                        }
+                    }
+                }
+            }
+        }
         let named = match &*e.func {
             syn::Expr::Path(p) => p.path.segments.last().map(|s| s.ident.span().start()),
             _ => None,
@@ -2838,6 +2860,26 @@ fn dotted(e: &syn::Expr) -> Option<String> {
     }
 }
 
+/// `t` is one of the type parameters in `g`, maybe behind `&`, `&mut` or `Box`.
+fn param_type(t: &syn::Type, g: &Generics) -> bool {
+    match t {
+        syn::Type::Reference(r) => param_type(&r.elem, g),
+        syn::Type::Paren(p) => param_type(&p.elem, g),
+        syn::Type::Path(p) if p.qself.is_none() => {
+            if let Some(i) = p.path.get_ident() {
+                return g.contains_key(&i.to_string());
+            }
+            let Some(last) = p.path.segments.last() else { return false };
+            if last.ident != "Box" {
+                return false;
+            }
+            let syn::PathArguments::AngleBracketed(a) = &last.arguments else { return false };
+            matches!(a.args.first(), Some(syn::GenericArgument::Type(t)) if param_type(t, g))
+        }
+        _ => false,
+    }
+}
+
 /// A struct's name and the types of its fields, into its module.
 fn add_struct(s: &syn::ItemStruct, m: &mut Module) {
     m.types.push(ty_item("struct", &s.ident, &s.vis));
@@ -2845,6 +2887,9 @@ fn add_struct(s: &syn::ItemStruct, m: &mut Module) {
     generics_of(&s.generics, &mut g);
     for (i, fl) in s.fields.iter().enumerate() {
         let name = fl.ident.as_ref().map_or(i.to_string(), |n| n.to_string());
+        if param_type(&fl.ty, &g) {
+            m.param_fields.insert((s.ident.to_string(), name.clone()));
+        }
         if let Some(t) = dty(&fl.ty, &g) {
             m.fields.insert((s.ident.to_string(), name), t);
         }

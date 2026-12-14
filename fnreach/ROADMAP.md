@@ -459,8 +459,25 @@ Measured on cargo and all 364 of its dependencies:
   1567 to 1537.
 - No change on just.
 
+Then writers kept in structs (done): a struct's methods that read or write a field typed by
+one of its type parameters make the function that stores a parameter there read or write it.
+Found on cargo's dependencies, among others:
+- serde_json's `Serializer` (so `to_writer`, `to_writer_pretty` and `Serializer::new`);
+- flate2's encoders and decoders, csv's `Writer`;
+- gix's `HashWrite` and `PassThrough`, tokio's `SyncIoBridge`.
+
+Two fixes were needed on the way:
+- `W: ?Sized + Write` was read as bounded by `Sized`.
+- serde_json's `io` facade (`mod imp;` without std, `use std::io as imp;` with it) resolved to
+  the no-std module. A module and an import of a std module of the same name now resolve to
+  the import. A module and a function of the same name (`mod run; pub use run::run;`) are
+  left alone: an earlier version of the rule lost just's `main` its effects.
+
+No new effect in cargo or just: every call that hands these a value of a known std type
+already had the effect another way. Functions with an unknown effect: 710 to 709 with the
+index. The gain is in summaries: a crate calling `serde_json::to_writer(file, ..)`, or
+handing a `File` to a flate2 encoder, without opening the file in the same function.
+
 Not done:
-- A writer kept in a struct. serde_json's `to_writer` stores it in `Serializer` and writes it
-  from the serialize methods, through serde's generic callback.
 - `write!` on a `dyn Write` returned by another crate (`write!(shell.err(), ..)`, 61 calls in
   cargo). `show` already lists these as "maybe reached" through `Shell::err`.
