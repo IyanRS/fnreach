@@ -434,6 +434,97 @@ fn live<'a>(k: &'a Crate, rev: &HashMap<&'a str, Vec<Edge<'a>>>, targets: &BTree
 /// `fnreach callers NODE`: the functions that call NODE, as a tree upward to `depth` levels,
 /// then every transitive caller summed up by module. For a module, the calls into it
 /// from outside it.
+/// The variant of one of this crate's types that `f` exists to build, when it is a short
+/// function that builds only that one (`fn library_go_away(r) -> Self { Self::GoAway(.., r, ..) }`):
+/// the type's name and the variant's.
+fn made_variant(f: &crate::model::Func) -> Option<(String, String)> {
+    if f.end_line.saturating_sub(f.line) > 8 {
+        return None;
+    }
+    // The type it returns: a variant of another type in it (`Initiator::Library` passed on) is
+    // not what it makes.
+    let ret = f.display.rsplit_once("->")?.1.trim();
+    let ret = ret.strip_prefix("Result<").map_or(ret, |r| r.split(',').next().unwrap_or(r)).trim();
+    let ret = if ret == "Self" { f.self_ty.as_deref()? } else { ret };
+    let ret = ret.split('<').next()?.rsplit("::").next()?.trim();
+    let mut found: BTreeSet<(String, String)> = BTreeSet::new();
+    for (segs, _, _) in &f.refs {
+        if let Some(key) = variant_key(f, segs).filter(|(t, _)| t == ret) {
+            found.insert(key);
+        }
+    }
+    (found.len() == 1).then(|| found.into_iter().next().unwrap())
+}
+
+/// `Self::GoAway` or `Error::GoAway` in `f`: (the type, the variant), `Self` read as `f`'s type.
+fn variant_key(f: &crate::model::Func, segs: &[String]) -> Option<(String, String)> {
+    let [.., ty, v] = segs else { return None };
+    let upper = |s: &str| s.chars().next().is_some_and(|c| c.is_ascii_uppercase());
+    if !upper(v) || !upper(ty) {
+        return None;
+    }
+    let ty = if ty == "Self" {
+        let st = f.self_ty.as_deref()?;
+        st.split('<').next()?.rsplit("::").next()?.to_string()
+    } else {
+        ty.clone()
+    };
+    Some((ty, v.clone()))
+}
+
+/// For a function that builds one variant (an error made by a helper): the other functions that
+/// build the same variant, and the places that build it directly. The callers of the one helper
+/// are not all the places the value is made, and an agent took them as such.
+fn same_value(k: &Crate, f: &crate::model::Func, rev: &HashMap<&str, Vec<Edge>>, full: bool) -> String {
+    let Some(key) = made_variant(f) else { return String::new() };
+    let mut makers: Vec<&crate::model::Func> = Vec::new();
+    let mut direct: Vec<(&str, usize)> = Vec::new();
+    for g in k.fns.values() {
+        if g.id == f.id {
+            continue;
+        }
+        if made_variant(g).as_ref() == Some(&key) {
+            makers.push(g);
+            continue;
+        }
+        for (segs, l, _) in &g.refs {
+            if variant_key(g, segs).as_ref() == Some(&key) {
+                direct.push((g.id.as_str(), *l));
+            }
+        }
+    }
+    if makers.is_empty() && direct.is_empty() {
+        return String::new();
+    }
+    let (ty, v) = key;
+    let mut out = format!(
+        "the same `{ty}::{v}` is also made without `{}` (its callers above are not all the places it is made):\n",
+        f.name
+    );
+    makers.sort_by(|a, b| a.id.cmp(&b.id));
+    for g in &makers {
+        let n = rev.get(g.id.as_str()).map_or(0, |es| es.iter().map(|e| e.0).collect::<BTreeSet<_>>().len());
+        out.push_str(&format!(
+            "  by {}  ({}:{}; called by {n} function{}: `fnreach callers {}`)\n",
+            g.id.trim_start_matches("crate::"),
+            k.rel(&g.file),
+            g.line,
+            if n == 1 { "" } else { "s" },
+            g.id.trim_start_matches("crate::")
+        ));
+    }
+    direct.sort();
+    direct.dedup();
+    let cap = if full { direct.len() } else { direct.len().min(10) };
+    for (c, l) in &direct[..cap] {
+        out.push_str(&format!("  directly in {}  ({}:{l})\n", c.trim_start_matches("crate::"), k.rel(&k.fns[*c].file)));
+    }
+    if cap < direct.len() {
+        out.push_str(&format!("  ... {} more made directly (--full)\n", direct.len() - cap));
+    }
+    out
+}
+
 pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, String> {
     // A function of another crate (`cargo_util::paths::remove_dir_all`): this crate's calls of
     // it, as far as they are recorded (calls that lead to an effect).
@@ -588,6 +679,9 @@ pub fn callers(k: &Crate, id: &str, depth: usize, full: bool) -> Result<String, 
     }
     if cut {
         out.push_str(&format!("... more not shown (output is capped at {MAX_LINES} lines; use a smaller depth, or ask for one caller)\n"));
+    }
+    if let Some(f) = k.fns.get(&id) {
+        out.push_str(&same_value(k, f, &rev_all, full));
     }
 
     // Every transitive caller, by module, nearest first.
@@ -1057,6 +1151,51 @@ pub fn check(name: &str, sh: &mut Shell) -> Result<(), String> {
         ] {
             assert!(out.contains(&format!("{l}\n")), "{l}\n{out}");
         }
+    }
+
+    /// `callers` of a helper that makes an error: the other helpers and the places that make
+    /// the same variant, which its callers do not include.
+    #[test]
+    fn callers_names_other_makers_of_the_same_value() {
+        let dir = std::env::temp_dir().join(format!("fnreach-test-made-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n").unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            r#"
+pub enum Kind { Lib, Remote }
+pub enum Error { GoAway(u8, Kind), Io }
+impl Error {
+    pub fn go_away(r: u8) -> Self {
+        Self::GoAway(r, Kind::Lib)
+    }
+    pub fn go_away_data(r: u8, d: u8) -> Self {
+        Error::GoAway(r + d, Kind::Lib)
+    }
+}
+pub fn a() -> Error { Error::go_away(1) }
+pub fn b() -> Error { Error::go_away_data(1, 2) }
+pub fn c(x: u8) -> Result<(), Error> {
+    if x > 3 {
+        return Err(Error::GoAway(x, Kind::Remote));
+    }
+    match Error::Io { Error::GoAway(..) => Ok(()), _ => Ok(()) }
+}
+"#,
+        )
+        .unwrap();
+        let mut k = crate::parse::load_crate(&dir).unwrap();
+        crate::analyze::analyze(&mut k, &BTreeMap::new(), None, &Default::default());
+        let out = callers(&k, "go_away", 3, false).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        for l in [
+            "the same `Error::GoAway` is also made without `Error::go_away`",
+            "  by Error::go_away_data  (src/lib.rs:8; called by 1 function: `fnreach callers Error::go_away_data`)\n",
+            "  directly in c  (src/lib.rs:16)\n",
+        ] {
+            assert!(out.contains(l), "{l}\n{out}");
+        }
+        assert!(!out.contains("(src/lib.rs:18)"), "{out}");
     }
 
     /// `log`/`tracing` macros, stubs, `.error("..")` on any receiver (not a setter's `.error(e)`),
